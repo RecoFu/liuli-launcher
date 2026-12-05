@@ -58,7 +58,7 @@ class GlassBackdrop(
 class GlassSharp(val px: IntArray, val w: Int, val h: Int)
 
 /**
- * 一片玻璃的光學參數。名稱、意義、算法都照 snell-glass 的 GlassOptions（見 [liquidGlass] 的說明）；
+ * 一片玻璃的光學參數（背景扭曲的部分照 snell-glass 的 GlassOptions，見 [liquidGlass] 的說明）；
  * 長度的單位是 dp（snell 是 CSS px：它乘 devicePixelRatio，這裡乘 density）。
  *
  * 沒有搬過來的選項：
@@ -78,32 +78,29 @@ data class GlassParams(
     val bezel: Float = 18f,
     /** 色散：邊緣紅、藍分開多少（紅＝偏移×(1＋色散)，藍＝偏移×(1−色散)）。 */
     val dispersion: Float = .14f,
-    /** 0＝清楚、1＝全霧。中間的值是清楚與模糊兩張照比例混合。 */
-    val frost: Float = .5f,
-    /** 白霧（light：從左上斜斜往右下漸淡的漸層白；dark：由上往下的煙燻）強度，0～約 1.5。 */
-    val wash: Float = .14f,
+    /** 中間的霧：0＝清楚、1＝全霧（琉璃原本的樣子）。中間的值是清楚與模糊兩張照比例混合。 */
+    val frost: Float = 1f,
+    /**
+     * 磨圓的那一圈有多清楚（0～1）：最外緣是「清楚的背景被折射、色散」佔這個比例，往裡沿著斜面漸淡回霧。
+     * 背景的扭曲就是靠這一圈看出來的。snell 的 frost 公式在全霧時只留 15%，看不出扭曲，所以琉璃多了這個參數。
+     */
+    val edgeClear: Float = .85f,
+    /** dark 的煙燻（由上往下）強度。light 用琉璃原本的白霧（liquidGlass 的 tint／highlight），這個不作用。 */
+    val wash: Float = .35f,
     /** 透過玻璃看到的顏色飽和度。琉璃的背景小圖在引擎裡已經提高過飽和度（expose，×1.35），所以這裡預設 1。 */
     val saturation: Float = 1f,
-    /** 亮邊與反光的強度。 */
-    val shine: Float = 1f,
-    /** 光轉向「游標」的程度 0～1。電視沒有游標：有給 light（大片面板的受光位置）時，光轉向那個位置；預設 0＝固定在左上。 */
-    val lightFollow: Float = 0f,
 ) {
     companion object {
         /**
-         * 一般的玻璃（主畫面的按鈕、磚、時鐘卡、技術宅卡片）：邊緣 18dp 的折射帶、清楚與模糊各半——
-         * 邊緣看得到背景被拉彎、紅藍分開，中間還有一半的霧，上面的白字讀得到。
+         * 一般的玻璃（主畫面的按鈕、磚、時鐘卡、技術宅卡片）：外觀是琉璃原本的霧玻璃，
+         * 磨圓的那一圈（18dp）照 snell 折射清楚的背景、紅藍分開——背景在邊緣被拉彎。
          */
         val Default = GlassParams()
         /**
-         * 大片面板（側邊欄、抽屜、設定面板；面積超過 50 萬像素的自動用這組）：全霧。
-         * 上面是整排的文字清單，而且這種大小是 ÷4～÷6 粗烘的，清楚的折射細節本來就留不住；邊緣照 snell 的做法還留 15% 的清楚影像。
+         * 大片面板（側邊欄、抽屜、設定面板；面積超過 50 萬像素的自動用這組）：
+         * 這種大小是 ÷4～÷6 粗烘的，清楚的折射細節留不太住，邊緣的清楚影像少一點。
          */
-        val Panel = GlassParams(frost = 1f)
-        /** snell-glass README 的預設值（CSS px 直接當 dp）。對照用。 */
-        val Snell = GlassParams(depth = 50f, bezel = 36f, frost = 0f, wash = .35f, saturation = 1.1f, lightFollow = .8f)
-        /** snell-glass 展示頁的那顆膠囊（厚度 44、邊 30、色散 0.14、不霧、白霧 0.85）。對照用。 */
-        val Playground = GlassParams(depth = 44f, bezel = 30f, frost = 0f, wash = .85f, saturation = 1.1f, lightFollow = .8f)
+        val Panel = GlassParams(edgeClear = .5f)
     }
 }
 
@@ -128,17 +125,15 @@ val LocalGlassBackdrop = staticCompositionLocalOf { GlassBackdrop(null, { 0L }, 
  * 做法：每一片玻璃在背景執行緒「烘」成一張小圖（[GlassBake]），GPU 每格只是把這張圖填進圓角矩形——一次貼圖填色，
  * 沒有即時模糊、沒有著色器折射，Android 9 的 Mali-470 也畫得動。
  *
- * 烘出來的內容＝ snell-glass 最後一道著色器（src/shader.ts 的 FRAG，uPass＝2）逐項移植到 CPU（[GlassBake.buildGeo]／[GlassBake.shade]）：
- * - 玻璃是一塊平頂、邊緣磨圓的板子。圓角矩形的距離場求出「往外的方向」，邊緣 [GlassParams.bezel] 寬的一圈是超橢圓的斜面
- *   h(t)＝(1−(1−t)⁴)^¼；垂直往下看的視線在斜面上照 Snell 定律偏折（[GlassParams.ior]），落在 [GlassParams.depth] 底下的背景上——
- *   中間幾乎不變形，所有的彎曲都在磨圓的那一圈，往玻璃中間拉。
- * - 色散：紅、綠、藍沿同一條視線各取一次（偏移 ×(1＋色散)、×1、×(1−色散)），在「清楚」的背景（[GlassBackdrop.sharp]）上取。
- * - 霧（[GlassParams.frost]）：清楚的影像與模糊的背景小圖照比例混合，最外緣保留一點清楚的細節。
- * - 飽和度、白霧（wash）、Fresnel 反光、髮絲亮邊（0.6dp）。
- *   光影是琉璃自己的樣子（docs/ux-design.md 的「玻璃」：白色淡疊色、上緣高光、1dp 厚度邊，不要發光外框）：
- *   white 從左上斜斜往右下漸淡、亮邊沿同一道斜的漸層（左上亮、右下回亮一點，和焦點的 GlassLit 一樣）、
- *   斜面反光只留一點。snell 的光澤帶、18 次方高光、第二道反光與暗縫在電視的小按鈕上像 XP 的果凍按鈕，light 不用（dark 照原始碼）。
- * 琉璃自己另外加的：tint／highlight（一層很淡、背景越亮加得越少的白霧）、大片面板的受光（light）、抖色。
+ * 烘出來的內容（[GlassBake.buildGeo]／[GlassBake.shade]）是兩層疊在一起：
+ * - 外觀＝琉璃原本的霧玻璃：中間是霧化的背景（引擎給的 120×68 模糊小圖放大）＋很淡的白霧與由上往下的淡光；
+ *   邊緣一圈四分之一圓的斜面照 Snell 定律（折射率 1.5）在霧化的背景上偏折取樣，亮線是反射（Fresnel）：
+ *   左上方一盞柔和的白光，所以左上亮、右下暗；反射掉的光不再透過來。
+ *   （試過照搬 snell 的光影：光澤帶、髮絲亮邊、第二道反光與暗縫，在電視的小按鈕上像 XP 的果凍按鈕，所以外觀維持原本的。）
+ * - 背景的扭曲＝ snell-glass 的折射（src/shader.ts 的 FRAG，計算照原始碼）：磨圓的那一圈 [GlassParams.bezel] 是超橢圓的斜面
+ *   h(t)＝(1−(1−t)⁴)^¼，垂直往下看的視線照 Snell 定律（[GlassParams.ior]）偏折、落在 [GlassParams.depth] 底下的
+ *   「清楚」背景（[GlassBackdrop.sharp]）上，紅、綠、藍沿同一條視線各取一次（偏移 ×(1＋色散)、×1、×(1−色散)）。
+ *   清楚的影像在最外緣佔 [GlassParams.edgeClear]，沿斜面往裡漸淡回霧——背景在玻璃邊緣被拉彎、分出紅藍邊，中間還是霧的。
  * 和 snell 不同的地方（都是因為 Mali-470 上不能每格跑著色器）：結果烘成圖、幾何有快取（見 [Geo]），大片面板粗烘；
  * 模糊用背景引擎的全畫面小圖（不是每片各自高斯模糊）；「清楚」的背景解析度是引擎給的（見 BackgroundEngine.sharpScale）。
  *
@@ -325,7 +320,7 @@ private object BakeStats {
  * [idx]／[w] 模糊的背景小圖上，偏折後的取樣位置（左上角索引、雙線性權重：x、y 各 0～256，打包成一個數）；
  * [idxG]／[wG] 清楚的背景上同一個位置（綠色通道；沒有色散的像素三個通道都用它）；
  * [kf] 清楚的那張佔多少（0～256；0＝只取模糊的、256＝只取清楚的），加上 [SPLIT] 旗標＝這個像素紅、藍另外取樣；
- * [gw] 琉璃的白霧底值（背景越亮加得越少）、[xw] snell 的 wash＋大片面板的受光（都是 ×65536）、[sh] 明暗（×256）、
+ * [gw] 琉璃的白霧底值（背景越亮加得越少）、[xw] dark 的煙燻＋大片面板的受光（都是 ×65536）、[sh] 明暗（×256）、
  * [tr] 透光比例（×256）、[rf] 加進來的白光＋抖色（×256）。
  * 紅、藍另外取樣的像素（只有邊緣那一圈）照掃描順序存在 [eR]／[eRw]／[eB]／[eBw]（共 [ne] 個）：取色時用一個游標依序讀，不用每個像素都佔位置。
  */
@@ -559,7 +554,7 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             val shW = sp?.w ?: sw; val shH = sp?.h ?: sh
             // 清楚的影像在這片玻璃上最多佔多少（中間 1−frost，最外緣再加 15%·frost）：決定清楚的背景要變多少才值得重烘
             val fr = r.p.frost.coerceIn(0f, 1f)
-            val kMax = if (fr <= .001f) 1f else (1f - fr) + (if (edge) .15f * fr else 0f)
+            val kMax = if (fr <= .001f) 1f else (1f - fr) + (if (edge) r.p.edgeClear.coerceIn(0f, 1f) * fr else 0f)
             val sharpDelta = if (kMax <= .01f) 256 else (3f / kMax + .999f).toInt()
             // 幾何（取樣位置、折射、反射、受光）只跟玻璃的形狀位置有關：形狀沒變就沿用，背景換色時只重新取色——
             // 海信實測：每片玻璃每秒重算 15 次完整的折射，主畫面上十幾片加起來要吃掉兩個多 CPU 核心
@@ -646,18 +641,22 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
         //    https://github.com/masonwongcs/snell-glass，src/shader.ts 的 FRAG 與 src/glass.ts；授權全文見 assets/licenses/snell-glass-LICENSE.txt）。
         //    每一段前面附上原本的 GLSL。 ──
 
-        /** 光的方向（從玻璃指向光，畫面座標、y 往下）：glass.ts 的 LIGHT_DIR＝[-0.55, -0.85]，左上方。 */
-        const val LIGHT_X = -.55f
-        const val LIGHT_Y = -.85f
+        /** 琉璃原本玻璃的「折射率」：邊緣斜面上的折射（模糊的那張）與反光用。 */
+        const val N_G = 1.5f
+        /** 垂直入射的反射率 ((n−1)/(n+1))²。 */
+        const val R0 = .04f
 
-        /**
-         * 圓角矩形的距離場（裡面是負的）。
-         * `vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;`
-         */
-        private fun sdRoundBox(px: Float, py: Float, bx: Float, by: Float, r: Float): Float {
-            val qx = abs(px) - bx + r; val qy = abs(py) - by + r
-            val mx = max(qx, 0f); val my = max(qy, 0f)
-            return sqrt(mx * mx + my * my) + min(max(qx, qy), 0f) - r
+        /** 垂直入射的視線穿過斜率為 [slope] 的玻璃表面後，水平方向的偏移量（每單位厚度；正值＝往斜面升高的方向，也就是往玻璃裡面）。 */
+        private fun refract(slope: Float, n: Float): Float {
+            // 表面法線 N＝(-slope, 1)／len（朝外、朝觀看者），入射 I＝(0, -1)。Snell：T＝ηI＋(η·cosi − √(1 − η²(1 − cos²i)))·N
+            val inv = 1f / sqrt(1f + slope * slope)
+            val cosi = inv
+            val eta = 1f / n
+            val k = 1f - eta * eta * (1f - cosi * cosi)
+            val coef = eta * cosi - sqrt(k)
+            val tx = coef * (-slope * inv)
+            val tz = -eta + coef * inv
+            return tx / -tz
         }
 
         /** 螢幕座標換成小圖上的取樣位置（左上角索引＋雙線性權重），夾在圖裡。回傳索引，權重放在 [wOut]。 */
@@ -671,10 +670,14 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
         }
 
         /**
-         * 一片玻璃的幾何：每個像素的取樣位置（模糊的一份、清楚的紅綠藍各一份）、清楚與模糊的比例、白霧、受光、反光
-         * （只跟形狀、位置、參數有關，背景換色時不用重算）。
+         * 一片玻璃的幾何（只跟形狀、位置、參數有關，背景換色時不用重算）。兩部分疊在一起：
+         * - 外觀＝琉璃原本的霧玻璃（1.3.1）：霧化的背景（模糊的那張）＋由上往下的淡白霧、四分之一圓的斜面上的折射與
+         *   Fresnel 反光（左上方一盞柔和的白光，所以左上亮、右下暗）。
+         * - 背景的扭曲＝ snell-glass 的折射（見下面附的 GLSL）：磨圓的那一圈 [GlassParams.bezel] 是超橢圓的斜面，
+         *   垂直往下看的視線照 Snell 定律偏折、落在 [GlassParams.depth] 底下的「清楚」背景上，紅、藍沿同一條視線各自取樣（色散）。
+         *   清楚的影像在最外緣佔 [GlassParams.edgeClear]，沿斜面往裡漸淡回霧（中間照 [GlassParams.frost]）。
          * [sx]／[sy]、[sw]／[sh]：模糊的背景小圖（每個螢幕像素幾格、寬高）；[tx]／[ty]、[shW]／[shH]：清楚的那張。
-         * 長度都是實體像素：snell 的 uBezel／uDepth／uRadius＝CSS px × uDpr，這裡＝dp × density；uDpr＝density。
+         * 長度都是實體像素：snell 的 uBezel／uDepth＝CSS px × uDpr，這裡＝dp × density。
          */
         fun buildGeo(
             geo: Geo, bw: Int, bh: Int, q: Int, r: Req,
@@ -686,165 +689,132 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             val dpr = r.density
             val hw = r.w / 2f; val hh = r.h / 2f
             val half = min(hw, hh)
-            // float rad = min(min(halfSize.x, halfSize.y), uRadius);
-            // float bezel = max(min(uBezel, rad), 1.0);
-            // （琉璃的四個角可以不一樣圓：距離場用這個像素所在那一角的半徑，斜面的寬度用最圓的那一角，整片一致）
+            // ── 琉璃原本的玻璃 ──
+            val short = min(r.w, r.h)
+            // 邊緣是一圈圓弧形的斜面（像磨圓的玻璃邊）：斜面的寬度＝短邊的 17%，夾在 5～16dp；中間是平的
+            val bevel0 = if (edge) (short * .17f).coerceIn(5f * dpr, 16f * dpr) else 0f
+            val mid = if (dark) 0f else r.tint + .10f * r.hl
+            val top = if (dark) 0f else 1f - (1f - mid) * (1f - (.06f + .06f * r.hl))
+            // 一盞柔和的主光，在左上方、朝向觀看者
+            val lxk = -.50f; val lyk = -.68f; val lzk = .54f
+            // ── snell-glass 的折射 ──
+            // float rad = min(min(halfSize.x, halfSize.y), uRadius); float bezel = max(min(uBezel, rad), 1.0);
+            // （琉璃的四個角可以不一樣圓：斜面的寬度用最圓的那一角，整片一致）
             val radMax = min(half, max(max(r.radii[0], r.radii[1]), max(r.radii[2], r.radii[3])))
             val bezel = max(min(p.bezel * dpr, radMax), 1f)
             val depth = p.depth * dpr
-            val eta = 1f / max(1f, p.ior)             // gl.uniform1f(loc.ior, Math.max(1, o.ior))
+            val eta = 1f / max(1f, p.ior)
             val reach = bezel * 2f
             val disp = p.dispersion
             val frost = p.frost.coerceIn(0f, 1f)
-            val shine = p.shine
-            val wash = p.wash
-            // 光：預設在左上；lightFollow > 0 而且有給受光位置時轉向它（glass.ts：target = LIGHT_DIR·(1−follow) + 指向游標的單位向量·follow）
-            var lgx = LIGHT_X; var lgy = LIGHT_Y
-            val follow = p.lightFollow.coerceIn(0f, 1f)
-            if (follow > 0f && r.lx >= 0f) {
-                val dx = (r.lx - .5f) * r.w; val dy = (r.ly - .5f) * r.h
-                val len = sqrt(dx * dx + dy * dy)
-                if (len > 1f) { lgx = LIGHT_X * (1f - follow) + dx / len * follow; lgy = LIGHT_Y * (1f - follow) + dy / len * follow }
-            }
-            if (sqrt(lgx * lgx + lgy * lgy) < .05f) lgy -= .1f
-            // vec2 lightDir = normalize(uLight);
-            val lgl = sqrt(lgx * lgx + lgy * lgy)
-            lgx /= lgl; lgy /= lgl
-            // 漸層白的方向：從光那一側往對面（預設左上 → 右下）
-            val diagX = max(-lgx, 0f) + .001f; val diagY = max(-lgy, 0f) + .001f
-            val diagL = r.w * diagX + r.h * diagY
-            // float light = (uTone < 0.5 ? 1.0 : 0.55) * uShine;
-            val lightK = (if (dark) .55f else 1f) * shine
-            // 琉璃自己的那層白霧（tint／highlight）；dark 時不用（wash 往煙燻色洗，和白霧混不起來）
-            val mid = if (dark) 0f else r.tint + .10f * r.hl
+            val clear = p.edgeClear.coerceIn(0f, 1f)
             val sMaxX = sw - 1.001f; val sMaxY = sh - 1.001f
             val tMaxX = shW - 1.001f; val tMaxY = shH - 1.001f
-            // 離邊緣比這個遠的像素：斜面是平的（偏移 0）、亮邊與第二道反光都已經衰減到 0，整段跳過
-            val inner = max(bezel, 16f * dpr) + q
             val wt = IntArray(1)
             geo.dark = dark
             geo.sat = (p.saturation * 256f + .5f).toInt().coerceIn(0, 1024)
             for (y in 0 until bh) {
                 val py = (y + .5f) * q
                 val cy = py - hh
-                // float y = clamp(glassPx.y / uSize.y, 0.0, 1.0);
-                // light：clamp((0.2 + 0.06 * uFrost + 0.78 * pow(1.0 - y, 0.85)) * uWash, 0.0, 1.0) 往白色混
-                // dark ：clamp((0.25 + 0.5 * pow(1.0 - y, 1.3)) * uWash, 0.0, 1.0) 往 vec3(0.02) 混
-                val yn = (py / r.h).coerceIn(0f, 1f)
-                // light：琉璃改成「從左上斜斜照進來的漸層白」（見下面每個像素的 sd），不是 snell 由上往下的一層——
-                // 照搬由上往下、再加 snell 的光澤帶，按鈕上緣是一道硬的白弧，看起來像 XP 的果凍按鈕
-                val washDark = (.25f + .5f * (1f - yn).pow(1.3f)) * wash
+                // 由上往下的淡光：頂端 top → 0.6 高度處 mid
+                val g = top + (mid - top) * (py / (r.h * .6f)).coerceIn(0f, 1f)
+                // dark：snell 的煙燻 clamp((0.25 + 0.5 * pow(1.0 - y, 1.3)) * uWash, 0.0, 1.0)
+                val washDark = if (dark) ((.25f + .5f * (1f - (py / r.h).coerceIn(0f, 1f)).pow(1.3f)) * p.wash).coerceIn(0f, 1f) else 0f
                 val row = y * bw
                 for (x in 0 until bw) {
                     val px = (x + .5f) * q
                     val cx = px - hw
                     val k = row + x
-                    // 沿著光的方向（左上 → 右下）在這片玻璃上走到哪裡：0＝左上角、1＝右下角
-                    val sd = ((px * diagX + py * diagY) / diagL).coerceIn(0f, 1f)
-                    val sdi = 1f - sd
-                    val washA = if (dark) washDark.coerceIn(0f, 1f)
-                        else (wash * (.15f + .85f * sdi * sdi * sdi)).coerceIn(0f, 1f)
-                    var shx = 0f; var shy = 0f      // 取樣偏移（實體像素）
+                    var dG = 0f     // 琉璃原本的取樣偏移（像素，沿著往外的法線；負的＝往裡面）
+                    var nx = 0f; var ny = 0f
+                    var fres = 0f; var env = 0f
+                    var shx = 0f; var shy = 0f      // snell 的取樣偏移（實體像素）
                     var t = 1f
-                    var addA = 0f; var rimA = 0f; var bandA = 0f; var seamK = 0f
                     if (edge) {
+                        // 到圓角矩形邊緣的距離（裡面是負的）與往外的法線
                         val rad = if (cy < 0f) (if (cx < 0f) r.radii[0] else r.radii[1]) else (if (cx < 0f) r.radii[3] else r.radii[2])
                         val rc = min(rad, half)
-                        // float d = sdRoundBox(c, halfSize, rad);
-                        val d = sdRoundBox(cx, cy, hw, hh, rc)
-                        if (-d < inner) {
-                            // Outward direction of the silhouette, from the distance field.
-                            // float e = 0.5; vec2 grad = vec2(sd(c + (e,0)) - sd(c - (e,0)), sd(c + (0,e)) - sd(c - (0,e)));
-                            // vec2 out2 = length(grad) > 1e-5 ? normalize(grad) : vec2(0.0, -1.0);
-                            val e = .5f
-                            val gx = sdRoundBox(cx + e, cy, hw, hh, rc) - sdRoundBox(cx - e, cy, hw, hh, rc)
-                            val gy = sdRoundBox(cx, cy + e, hw, hh, rc) - sdRoundBox(cx, cy - e, hw, hh, rc)
-                            val gl = sqrt(gx * gx + gy * gy)
-                            var ox = 0f; var oy = -1f
-                            if (gl > 1e-5f) { ox = gx / gl; oy = gy / gl }
+                        val qx = abs(cx) - hw + rc; val qy = abs(cy) - hh + rc
+                        val d: Float
+                        if (qx > 0f && qy > 0f) {
+                            val l = sqrt(qx * qx + qy * qy)
+                            d = l - rc
+                            nx = qx / l * (if (cx < 0f) -1f else 1f); ny = qy / l * (if (cy < 0f) -1f else 1f)
+                        } else if (qx > qy) { d = qx - rc; nx = if (cx < 0f) -1f else 1f } else { d = qy - rc; ny = if (cy < 0f) -1f else 1f }
+                        // 斜面的寬度：底部最寬、上緣次之、兩側最窄（玻璃的形狀本身下厚上薄）
+                        val bevel = bevel0 * (.75f + .60f * max(ny, 0f) + .15f * max(-ny, 0f))
+                        if (d > -bevel) {
+                            // 斜面的剖面是四分之一圓：高度 h＝B·√(1−(1−t)²)，t＝離邊緣的距離／斜面寬度。越靠邊越陡
+                            var tb = -d / bevel
+                            if (tb < .04f) tb = .04f
+                            val w1 = 1f - tb
+                            val root = sqrt(1f - w1 * w1)
+                            val slope = w1 / root
+                            // 光線在玻璃裡走的厚度＝這一點的高度＋底下那一層平的玻璃
+                            val thick = bevel * (root + 1.2f)
+                            dG = -refract(slope, N_G) * thick
+                            // 反射（Fresnel，Schlick 近似）：越斜的地方反射越多；反射進眼睛的是那盞主光加一點環境光。
+                            // 最陡的那一圈比一個像素還窄，所以在這個像素涵蓋的範圍內取三點平均（大片面板烘得粗，一個像素涵蓋更寬）
+                            val fp = max(q.toFloat(), 1.5f) / bevel
+                            var fSum = 0f; var rSum = 0f
+                            for (kk in -1..1) {
+                                var tt = -d / bevel + kk * .4f * fp
+                                if (tt < .01f) tt = .01f else if (tt > 1f) tt = 1f
+                                val wk = 1f - tt
+                                val sl = wk / sqrt(1f - wk * wk)
+                                val inv = 1f / sqrt(1f + sl * sl)
+                                val om = 1f - inv
+                                val f = R0 + (1f - R0) * om * om * om * om * om
+                                // 反射方向 R＝I＋2cosi·N，N＝(往外的法線·斜率, 1)·inv
+                                val k2 = 2f * inv * inv
+                                var sp = k2 * sl * (nx * lxk + ny * lyk) + (-1f + k2) * lzk
+                                if (sp < 0f) sp = 0f
+                                fSum += f; rSum += f * (.16f + .84f * sp * sp * sp)
+                            }
+                            fres = fSum / 3f
+                            env = rSum / fSum
+                        }
+                        if (-d < bezel) {
+                            // ── snell-glass（src/shader.ts）──
                             // Squircle bezel: h(t) = (1 - (1 - t)^4)^(1/4), t = 0 at the rim, 1 where the top goes flat.
                             // float t = clamp(-d / bezel, 0.0, 1.0); float s = 1.0 - t; float s3 = s * s * s;
                             // float slope = min(s3 * pow(max(1.0 - s3 * s, 1e-4), -0.75), 10.0);
                             // vec3 n = normalize(vec3(out2 * slope * (uDepth / bezel) * 0.65, 1.0));
+                            // （out2＝往外的方向：snell 用距離場的差分，這裡是圓角矩形的解析法線 nx、ny，同一個方向）
                             t = (-d / bezel).coerceIn(0f, 1f)
                             val s = 1f - t
                             val s3 = s * s * s
                             val slope = min(s3 * max(1f - s3 * s, 1e-4f).pow(-.75f), 10f)
                             val kn = slope * (depth / bezel) * .65f
-                            val ninv = 1f / sqrt(kn * kn * (ox * ox + oy * oy) + 1f)
-                            val nx = ox * kn * ninv; val ny = oy * kn * ninv; val nz = ninv
-                            // A ray looking straight down bends at the curved top (Snell's law) and lands on the page uDepth below.
+                            val ninv = 1f / sqrt(kn * kn * (nx * nx + ny * ny) + 1f)
+                            val mx = nx * kn * ninv; val my = ny * kn * ninv; val mz = ninv
                             // vec3 r = refract(vec3(0.0, 0.0, -1.0), n, 1.0 / uIor);
                             //   GLSL refract(I, N, eta)：k = 1 − eta²(1 − dot(N,I)²)；k < 0 回傳 0，否則 eta·I − (eta·dot(N,I) + √k)·N
                             // vec2 shift = r.xy / max(-r.z, 0.25) * uDepth;
                             // float reach = bezel * 2.0; if (length(shift) > reach) shift = normalize(shift) * reach;
-                            val ndi = -nz
+                            val ndi = -mz
                             val kk = 1f - eta * eta * (1f - ndi * ndi)
                             if (kk >= 0f) {
                                 val c = eta * ndi + sqrt(kk)
-                                val rx = -c * nx; val ry = -c * ny; val rz = -eta - c * nz
+                                val rx = -c * mx; val ry = -c * my; val rz = -eta - c * mz
                                 val div = max(-rz, .25f)
                                 shx = rx / div * depth; shy = ry / div * depth
                                 val sl = sqrt(shx * shx + shy * shy)
                                 if (sl > reach) { shx = shx / sl * reach; shy = shy / sl * reach }
                             }
-                            // Lighting. uLight points from the glass toward the light.
-                            // float fres = pow(1.0 - n.z, 2.0); float facing = dot(out2, lightDir);
-                            // float key = pow(max(facing, 0.0), 2.0); float fill = pow(max(-facing, 0.0), 2.0) * 0.12;
-                            // col += vec3(fres * (key + fill) * 0.3 * light);
-                            // col += vec3(fres * pow(max(facing, 0.0), 18.0) * 0.35 * light);
-                            val fres = (1f - nz) * (1f - nz)
-                            val facing = ox * lgx + oy * lgy
-                            val fp = max(facing, 0f); val fn = max(-facing, 0f)
-                            val key = fp * fp; val fill = fn * fn * .12f
-                            // 琉璃：斜面的反光只留很淡的一點（snell 的 ×0.3 加 18 次方高光，在電視的小按鈕上是一道亮白的光澤弧，像 XP）
-                            addA = fres * (key + fill) * .08f * lightK
-                            // Hairline rim: bright all round, brightest on the side facing the light.
-                            // float line = exp(-max(-d, 0.0) / (0.6 * uDpr)); float lit = 0.5 + 0.5 * facing;
-                            // float rim = (uTone < 0.5 ? mix(0.25, 0.8, lit * lit) : mix(0.08, 0.45, lit * lit)) * uShine;
-                            // col = mix(col, vec3(1.0), clamp(line * rim, 0.0, 1.0));
-                            // （粗烘的大片面板一個像素涵蓋 q 個實體像素：亮線只有 0.6dp，在這個範圍裡取三點平均；q＝1 時就是原本的一點）
-                            var line: Float
-                            if (q == 1) line = exp(-max(-d, 0f) / (.6f * dpr))
-                            else {
-                                line = 0f
-                                for (j in -1..1) line += exp(-max(-d + j * .33f * q, 0f) / (.6f * dpr))
-                                line /= 3f
-                            }
-                            val lit = .5f + .5f * facing
-                            val l2 = lit * lit
-                            // 琉璃：亮邊的強弱照位置走一道斜的漸層（和焦點的亮邊 GlassLit 同一個樣子：左上最亮、中段淡、右下回亮一點），
-                            // 不照每段邊的朝向——照朝向的話，圓角那一小段會突然亮起來，像一顆塑膠鈕
-                            val rim = if (dark) (.08f + (.45f - .08f) * l2) * shine
-                                else (.10f + .38f * sdi * sdi + .10f * sd * sd * sd) * shine
-                            rimA = (line * rim).coerceIn(0f, 1f)
-                            // Thick glass catches a second, softer reflection a few px inside the rim, with a faint dark seam between the two.
-                            // float inset = -d / uDpr;
-                            // float band = exp(-pow((inset - 6.0) / 3.0, 2.0)); float seam = exp(-pow((inset - 2.6) / 1.2, 2.0));
-                            // col = mix(col, vec3(1.0), clamp(band * pow(max(facing, 0.0), 1.5) * (uTone < 0.5 ? 0.2 : 0.1) * uShine, 0.0, 1.0));
-                            // col *= 1.0 - seam * (uTone < 0.5 ? 0.10 : 0.18) * (1.0 - 0.5 * lit);
-                            val inset = -d / dpr
-                            val bz = (inset - 6f) / 3f
-                            val sz = (inset - 2.6f) / 1.2f
-                            // 琉璃：第二道反光和暗縫拿掉（亮線＋暗縫＋亮帶疊在一起，就是 XP 按鈕的立體邊）；dark 照 snell
-                            if (dark) {
-                                bandA = (exp(-bz * bz) * fp * sqrt(fp) * .1f * shine).coerceIn(0f, 1f)
-                                seamK = exp(-sz * sz) * .18f * (1f - .5f * lit)
-                            }
                         }
                     }
+                    val ax = r.ox + px; val ay = r.oy + py
+                    // 霧化的背景：琉璃原本的取樣位置
+                    geo.idx[k] = tap(ax + nx * dG, ay + ny * dG, sx, sy, sw, sMaxX, sMaxY, wt); geo.w[k] = wt[0]
                     // Red bends less than blue: split the channels along the same ray.
-                    // vec2 at = glassPx + uPad;
                     // sharp = (sampleAt(uSharp, at + shift * (1.0 + uDispersion)).r, sampleAt(uSharp, at + shift).g,
                     //          sampleAt(uSharp, at + shift * (1.0 - uDispersion)).b)
-                    // vec3 soft = uFrost > 0.001 ? sampleAt(uTex, at + shift) : sharp;
                     // float edge = 1.0 - smoothstep(0.0, 1.0, t);
-                    // vec3 col = mix(soft, sharp, mix(1.0, 0.15 * edge, uFrost));
-                    val ax = r.ox + px; val ay = r.oy + py
-                    geo.idx[k] = tap(ax + shx, ay + shy, sx, sy, sw, sMaxX, sMaxY, wt); geo.w[k] = wt[0]
+                    // 清楚的比例：中間 1−frost；磨圓的那一圈往外漸增到 edgeClear（snell 的 mix(1, .15·edge, frost) 在全霧時只有 15%）
                     geo.idxG[k] = tap(ax + shx, ay + shy, tx, ty, shW, tMaxX, tMaxY, wt); geo.wG[k] = wt[0]
                     val edgeV = 1f - t * t * (3f - 2f * t)
-                    val ks = if (frost <= .001f) 256 else ((1f + (.15f * edgeV - 1f) * frost) * 256f + .5f).toInt().coerceIn(0, 256)
+                    val ks = (((1f - frost) + frost * clear * edgeV) * 256f + .5f).toInt().coerceIn(0, 256)
                     var flags = 0
                     if (ks > 0 && disp != 0f && (shx != 0f || shy != 0f)) {
                         val ri = tap(ax + shx * (1f + disp), ay + shy * (1f + disp), tx, ty, shW, tMaxX, tMaxY, wt); val rw = wt[0]
@@ -853,11 +823,11 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                         flags = Geo.SPLIT
                     }
                     geo.kf[k] = ks or flags
-                    geo.gw[k] = (mid * 65536f).toInt()
-                    var extra = washA
+                    geo.gw[k] = (g * 65536f).toInt()
+                    var extra = washDark
                     var shade = 1f
                     if (r.lx >= 0f) {
-                        // 大片面板的受光（琉璃自己的）：上緣一道光、一片柔光（跟著焦點那一欄）、往下漸暗
+                        // 大片面板的受光：上緣一道光、一片柔光（跟著焦點那一欄）、往下漸暗
                         val tyy = py / r.h
                         val tg = 1f - tyy / .5f
                         if (tg > 0f && !dark) extra += .09f * tg * tg
@@ -868,14 +838,11 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                     }
                     geo.xw[k] = (min(extra, 1f) * 65536f).toInt()
                     geo.sh[k] = (shade * 256f).toInt()
-                    // 光影合成一次乘加（都是對顏色的線性運算，照著色器的順序疊起來）：
-                    // col += A → mix(col, 1, rim) → mix(col, 1, band) → col *= 1 − seam
-                    val keep = (1f - rimA) * (1f - bandA) * (1f - seamK)
-                    val add = ((addA * (1f - rimA) + rimA) * (1f - bandA) + bandA) * (1f - seamK)
-                    geo.tr[k] = (keep * 256f).toInt()
+                    // 能量守恆：反射掉的部分不再透過來；反射進來的是白光（沒有顏色）
+                    geo.tr[k] = ((1f - fres) * 256f).toInt()
                     // 抖色：寫成 8 位元之前加不到一階的規則噪點，大面積的緩漸層不會斷成一條一條
                     val dn = (((x * 5 + y * 11) and 15) + .5f) / 16f
-                    geo.rf[k] = ((255f * add + dn) * 256f).toInt()
+                    geo.rf[k] = ((255f * fres * env + dn) * 256f).toInt()
                 }
             }
         }

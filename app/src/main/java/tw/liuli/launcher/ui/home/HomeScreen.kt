@@ -1043,7 +1043,7 @@ fun HomeScreen(
                 SheetItem("Subframe（aurora-curtain、truchet-ribbon）", subtitle = "MIT License・Copyright (c) 2026 Subframe") { },
                 SheetItem("Subframe 改寫的部分", subtitle = "「極光簾」背景：簾腳與細絲改在 CPU 逐欄算好、顏色跟著主色；「特魯謝緞帶」的樣子：改成向量路徑繪製、顏色跟著主色") { },
                 SheetItem("snell-glass", subtitle = "MIT License・Copyright (c) 2026 Mason Wong・github.com/masonwongcs/snell-glass") { },
-                SheetItem("snell-glass 移植的部分", subtitle = "毛玻璃的光學計算（邊緣照 Snell 定律折射、色散、霧、白霧、亮邊與反光）：從 WebGL 著色器移植成在 CPU 上烘成圖，幾何有快取、背景換色時只重新取色。授權全文附在 App 裡（assets/licenses）") { },
+                SheetItem("snell-glass 移植的部分", subtitle = "毛玻璃邊緣的背景扭曲（照 Snell 定律折射、紅藍色散）：從 WebGL 著色器移植成在 CPU 上烘成圖，幾何有快取、背景換色時只重新取色。授權全文附在 App 裡（assets/licenses）") { },
             ),
             key = "licenses", reopen = { licenseSheet() },
         ), gearReq)
@@ -1064,7 +1064,7 @@ fun HomeScreen(
                 ) { Updater.press(context) },
                 SheetItem("專案網址", subtitle = "github.com/candy999/liuli-launcher") { },
                 SheetItem("授權", "MIT・開源") { },
-                SheetItem("第三方授權", "部分背景改寫自 Paper Shaders、Subframe；毛玻璃移植自 snell-glass") { licenseSheet() },
+                SheetItem("第三方授權", "部分背景改寫自 Paper Shaders、Subframe；毛玻璃的折射移植自 snell-glass") { licenseSheet() },
             ),
             key = "about", reopen = { aboutSheet() },
             header = { AboutHeader(Updater.PROJECT_URL) },
