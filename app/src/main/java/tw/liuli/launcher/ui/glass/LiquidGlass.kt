@@ -34,79 +34,19 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/**
- * 玻璃需要的背景：給玻璃取樣的小張背景（模糊的，frost 用）、它的版本（換色時遞增）、整個畫面的大小，
- * 以及同一個畫面「清楚」的那一張（[sharp]，邊緣的折射與色散在這張上取樣；沒有就退回用模糊的那張）。
- */
+/** 玻璃需要的背景：給玻璃取樣的小張背景、它的版本（換色時遞增）、整個畫面的大小。 */
 @Immutable
 class GlassBackdrop(
     val image: ImageBitmap?,
     val version: () -> Long,
     val screen: Size,
     val lensing: Boolean,
-    val sharp: () -> GlassSharp? = { null },
 )
-
-/** 清楚（沒有模糊）的背景像素：整個畫面縮成 [w]×[h]。內容由背景引擎的執行緒寫入，兩張輪替。 */
-class GlassSharp(val px: IntArray, val w: Int, val h: Int)
-
-/**
- * 一片玻璃的光學參數（背景扭曲的部分照 snell-glass 的 GlassOptions，見 [liquidGlass] 的說明）；
- * 長度的單位是 dp（snell 是 CSS px：它乘 devicePixelRatio，這裡乘 density）。
- *
- * 沒有搬過來的選項：
- * - blur（frost 的模糊半徑，snell 預設 σ＝9 CSS px）：琉璃的模糊是背景引擎做的一張全畫面小圖（σ≈39 個 1080p 像素≈20dp），
- *   所有玻璃共用，不能每片各自設定。
- * - radius：用 Compose 的 shape；backdrop／background／liveInterval／paused：背景由背景引擎提供。
- */
-@Immutable
-data class GlassParams(
-    /** tone：false＝'light'（往白色洗）、true＝'dark'（往煙燻色洗；這時 liquidGlass 的 tint／highlight 不作用）。 */
-    val dark: Boolean = false,
-    /** 折射率。1＝不偏折，玻璃約 1.5。 */
-    val ior: Float = 1.5f,
-    /** 玻璃的厚度（dp）：邊緣的視線可以伸到多遠去取它看到的東西。 */
-    val depth: Float = 30f,
-    /** 磨圓的邊有多寬（dp）：所有的偏折都發生在這一圈。不會超過圓角半徑。 */
-    val bezel: Float = 20f,
-    /** 色散：邊緣紅、藍分開多少（紅＝偏移×(1＋色散)，藍＝偏移×(1−色散)）。 */
-    val dispersion: Float = .14f,
-    /** 中間的霧：0＝清楚、1＝全霧（琉璃原本的樣子）。中間的值是清楚與模糊兩張照比例混合。 */
-    val frost: Float = 1f,
-    /**
-     * 磨圓的那一圈有多清楚（0～1）：最外緣是「清楚的背景被折射、色散」佔這個比例，往裡沿著斜面漸淡回霧。
-     * 背景的扭曲就是靠這一圈看出來的。snell 的 frost 公式在全霧時只留 15%，看不出扭曲，所以琉璃多了這個參數。
-     */
-    val edgeClear: Float = 0f,
-    /** dark 的煙燻（由上往下）強度。light 用琉璃原本的白霧（liquidGlass 的 tint／highlight），這個不作用。 */
-    val wash: Float = .35f,
-    /** 透過玻璃看到的顏色飽和度。琉璃的背景小圖在引擎裡已經提高過飽和度（expose，×1.35），所以這裡預設 1。 */
-    val saturation: Float = 1f,
-) {
-    /**
-     * 鏡片模式（預設）：全霧、邊緣不另外變清楚——外觀完全是琉璃原本的霧玻璃，只是霧化的背景在接近邊緣的地方
-     * 像透過鏡片的邊緣一樣被折射拉彎（照 snell 的算法），色散也在同一張上取。不需要清楚的背景。
-     */
-    val lens: Boolean get() = frost >= 1f && edgeClear <= 0f
-
-    companion object {
-        /**
-         * 一般的玻璃（主畫面的按鈕、磚、時鐘卡、技術宅卡片）：鏡片模式——外觀是琉璃原本的霧玻璃，
-         * 磨圓的那一圈（20dp）像鏡片的邊緣，霧化的背景照 snell 的算法被拉彎。
-         * （試過讓邊緣那一圈取清楚的背景：外觀變成一圈透明的框，不如原本的霧玻璃好看。）
-         */
-        val Default = GlassParams()
-        /** 大片面板（側邊欄、抽屜、設定面板；面積超過 50 萬像素的自動用這組）：和一般的一樣。 */
-        val Panel = GlassParams()
-    }
-}
 
 /**
  * 這一區的玻璃目前完全看不到（主畫面被抽屜蓋住、透明度 0）＝true：不重畫、不重烘。
@@ -128,23 +68,12 @@ val LocalGlassBackdrop = staticCompositionLocalOf { GlassBackdrop(null, { 0L }, 
  *
  * 做法：每一片玻璃在背景執行緒「烘」成一張小圖（[GlassBake]），GPU 每格只是把這張圖填進圓角矩形——一次貼圖填色，
  * 沒有即時模糊、沒有著色器折射，Android 9 的 Mali-470 也畫得動。
- *
- * 烘出來的內容（[GlassBake.buildGeo]／[GlassBake.shade]）是兩層疊在一起：
- * - 外觀＝琉璃原本的霧玻璃：中間是霧化的背景（引擎給的 120×68 模糊小圖放大）＋很淡的白霧與由上往下的淡光；
- *   邊緣一圈四分之一圓的斜面照 Snell 定律（折射率 1.5）在霧化的背景上偏折取樣，亮線是反射（Fresnel）：
- *   左上方一盞柔和的白光，所以左上亮、右下暗；反射掉的光不再透過來。
- *   （試過照搬 snell 的光影：光澤帶、髮絲亮邊、第二道反光與暗縫，在電視的小按鈕上像 XP 的果凍按鈕，所以外觀維持原本的。）
- * - 背景的扭曲＝ snell-glass 的折射（src/shader.ts 的 FRAG，計算照原始碼）：磨圓的那一圈 [GlassParams.bezel] 是超橢圓的斜面
- *   h(t)＝(1−(1−t)⁴)^¼，垂直往下看的視線照 Snell 定律（[GlassParams.ior]）偏折、落在 [GlassParams.depth] 底下的
- *   「清楚」背景（[GlassBackdrop.sharp]）上，紅、綠、藍沿同一條視線各取一次（偏移 ×(1＋色散)、×1、×(1−色散)）。
- *   清楚的影像在最外緣佔 [GlassParams.edgeClear]，沿斜面往裡漸淡回霧——背景在玻璃邊緣被拉彎、分出紅藍邊，中間還是霧的。
- *   預設是鏡片模式（[GlassParams.lens]）：不取清楚的背景，直接把霧化的背景在邊緣拉彎——外觀不變，只多了鏡片邊緣的光學變形。
- * 和 snell 不同的地方（都是因為 Mali-470 上不能每格跑著色器）：結果烘成圖、幾何有快取（見 [Geo]），大片面板粗烘；
- * 模糊用背景引擎的全畫面小圖（不是每片各自高斯模糊）；「清楚」的背景解析度是引擎給的（見 BackgroundEngine.sharpScale）。
- *
- * snell-glass：Copyright (c) 2026 Mason Wong，MIT License，https://github.com/masonwongcs/snell-glass
- * （授權全文見 assets/licenses/snell-glass-LICENSE.txt）。
- *
+ * 烘出來的內容（全部在玻璃「裡面」，外框是乾淨的圓角，不往外暈）：
+ * - 中間：霧化的背景（引擎給的 120×68 小圖放大）＋很淡的白霧與由上往下的淡光。
+ * - 邊緣照物理算，沒有任何「畫上去」的顏色：邊緣是一圈圓弧形的斜面（磨圓的玻璃邊，底部最寬），
+ *   每個像素依斜面的斜率用 Snell 定律（折射率 1.5）算視線偏折了多少，到霧化的背景上那個位置取樣——安靜、不搶眼。
+ *   不做色散（試過折射清楚的背景、分色，邊緣會一格一格地跳，不如沒有）。
+ * - 邊緣的亮線是反射（Fresnel）：越斜的地方反射越多，反射的是左上方一盞柔和的白光，所以左上亮、右下暗；反射掉的光不再透過來。
  * 只有背景小圖更新、玻璃的位置或大小改變時才重烘（背景在動時每秒最多十幾次，在背景執行緒）；
  * 焦點動畫只改圖層屬性，不會重烘、也不會重畫。
  */
@@ -166,15 +95,12 @@ fun Modifier.liquidGlass(
     light: (() -> Offset)? = null,
     /** 第一張烘好時通知（面板等它烘好才開始滑入）。 */
     gate: GlassGate? = null,
-    /** 光學參數；null＝依大小自動選（超過 50 萬像素的大片面板用 [GlassParams.Panel]，其餘 [GlassParams.Default]）。 */
-    glass: GlassParams? = null,
 ): Modifier = composed {
     val backdrop = LocalGlassBackdrop.current
     val hidden = LocalGlassHidden.current
     val fadeOk = LocalGlassFade.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     val bake = remember(backdrop.image) { GlassBake(backdrop, edge) }
-    bake.params = glass
     bake.gate = gate
     LaunchedEffect(bake) { bake.run() }
     LaunchedEffect(bake) { bake.animateFades() }
@@ -275,27 +201,16 @@ class GlassGate {
     var baked by mutableStateOf(false)
 }
 
-/** 給所有玻璃共用的背景小圖像素（每個版本只讀一次），和同一個版本的清楚背景。只在主執行緒寫入。 */
+/** 給所有玻璃共用的背景小圖像素（每個版本只讀一次）。 */
 private object BackdropPixels {
     var px = IntArray(0); var w = 0; var h = 0
-    /** 清楚的背景（引擎還沒給的時候是 null：退回用模糊的那張）。 */
-    var sharp: GlassSharp? = null
-    private var sharpPx = IntArray(0)
     private var version = Long.MIN_VALUE
-    fun sync(image: ImageBitmap, v: Long, sharpNow: GlassSharp?) {
+    fun sync(image: ImageBitmap, v: Long) {
         if (v == version && px.isNotEmpty()) return
         val b = image.asAndroidBitmap()
         if (px.size != b.width * b.height) px = IntArray(b.width * b.height)
         w = b.width; h = b.height
         b.getPixels(px, 0, w, 0, 0, w, h)
-        // 清楚的那張也複製一份（和上面模糊的那張一樣）：引擎的兩份輪替在轉場中（版本不變）還是會一直換，
-        // 不複製的話，玻璃可能讀到引擎正在寫的那一份
-        sharp = sharpNow?.takeIf { it.w >= 2 && it.h >= 2 && it.px.size >= it.w * it.h }?.let { s ->
-            val n = s.w * s.h
-            if (sharpPx.size != n) sharpPx = IntArray(n)
-            System.arraycopy(s.px, 0, sharpPx, 0, n)
-            GlassSharp(sharpPx, s.w, s.h)
-        }
         version = v
     }
 }
@@ -321,38 +236,14 @@ private object BakeStats {
 }
 
 /**
- * 一片玻璃的幾何快取（每個像素十個整數，定點數：電視的 CPU 上整數運算比浮點快得多）：
- * [idx]／[w] 模糊的背景小圖上，偏折後的取樣位置（左上角索引、雙線性權重：x、y 各 0～256，打包成一個數）；
- * [idxG]／[wG] 清楚的背景上同一個位置（綠色通道；沒有色散的像素三個通道都用它）；
- * [kf] 清楚的那張佔多少（0～256；0＝只取模糊的、256＝只取清楚的），加上 [SPLIT] 旗標＝這個像素紅、藍另外取樣；
- * [gw] 琉璃的白霧底值（背景越亮加得越少）、[xw] dark 的煙燻＋大片面板的受光（都是 ×65536）、[sh] 明暗（×256）、
- * [tr] 透光比例（×256）、[rf] 加進來的白光＋抖色（×256）。
- * 紅、藍另外取樣的像素（只有邊緣那一圈）照掃描順序存在 [eR]／[eRw]／[eB]／[eBw]（共 [ne] 個）：取色時用一個游標依序讀，不用每個像素都佔位置。
+ * 一片玻璃的幾何快取（每個像素七個整數，定點數：電視的 CPU 上整數運算比浮點快得多）：
+ * [idx] 背景小圖取樣的左上角索引、[w] 雙線性權重（x、y 各 0～256，打包成一個數）、
+ * [gw]／[xw] 白霧底值與受光（×65536）、[sh] 明暗（×256）、[tr] 透光比例（×256）、[rf] 反射進來的白光＋抖色（×256）。
  */
 private class Geo(val n: Int) {
     val idx = IntArray(n); val w = IntArray(n)
-    val idxG = IntArray(n); val wG = IntArray(n); val kf = IntArray(n)
     val gw = IntArray(n); val xw = IntArray(n); val sh = IntArray(n)
     val tr = IntArray(n); val rf = IntArray(n)
-    var eR = IntArray(0); var eRw = IntArray(0); var eB = IntArray(0); var eBw = IntArray(0)
-    var ne = 0
-    /** tone＝dark：wash 往煙燻色（0.02）洗，不是往白色。 */
-    var dark = false
-    /** 飽和度（×256）。 */
-    var sat = 256
-
-    fun addSplit(ri: Int, rw: Int, bi: Int, bwt: Int) {
-        if (ne == eR.size) {
-            val cap = max(256, ne * 2)
-            eR = eR.copyOf(cap); eRw = eRw.copyOf(cap); eB = eB.copyOf(cap); eBw = eBw.copyOf(cap)
-        }
-        eR[ne] = ri; eRw[ne] = rw; eB[ne] = bi; eBw[ne] = bwt
-        ne++
-    }
-
-    companion object {
-        const val SPLIT = 1 shl 16
-    }
 }
 
 /** 一片玻璃的烘焙：參數改變時在背景執行緒重算，算好寫回點陣圖。 */
@@ -360,20 +251,17 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
     var tick by mutableIntStateOf(0)
         private set
     var gate: GlassGate? = null
-    /** 光學參數（null＝依大小自動選）。組合階段寫入。 */
-    var params: GlassParams? = null
     val baked: Boolean get() = bakedFor != null
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     private class Req(
         val ox: Float, val oy: Float, val w: Float, val h: Float, val radii: FloatArray,
         val tint: Float, val hl: Float, val version: Long, val density: Float, val lx: Float, val ly: Float,
-        val p: GlassParams,
     ) {
         fun same(o: Req?) = sameGeo(o) && version == o!!.version
         /** 幾何（位置、大小、圓角、霧、光）都一樣，只差背景版本：可以沿用快取的幾何，只重新取色。 */
         fun sameGeo(o: Req?) = o != null && ox == o.ox && oy == o.oy && w == o.w && h == o.h && tint == o.tint && hl == o.hl &&
-            lx == o.lx && ly == o.ly && density == o.density && p == o.p && radii.contentEquals(o.radii)
+            lx == o.lx && ly == o.ly && density == o.density && radii.contentEquals(o.radii)
     }
 
     private var wanted: Req? = null
@@ -395,7 +283,6 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             o.hl != r.hl -> "hl"
             o.lx != r.lx || o.ly != r.ly -> "light"
             o.tint != r.tint -> "tint"
-            o.p != r.p -> "params"
             else -> "other"
         }
     }
@@ -424,70 +311,21 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
         }
         return false
     }
-
-    /** 上一次烘的時候，清楚的背景在這片玻璃範圍裡的像素（只存這一塊）。 */
-    private var lastSharp = IntArray(0)
-    private var lsX0 = 0; private var lsY0 = 0; private var lsW = 0; private var lsH = 0
-    private var lsMapW = 0; private var lsMapH = 0
-
-    /** 這片玻璃在清楚的背景上涵蓋的範圍（多留 3 格）。回傳 x0、y0、寬、高。 */
-    private fun sharpRegion(r: Req, sp: GlassSharp, out: IntArray) {
-        val tx = sp.w / backdrop.screen.width; val ty = sp.h / backdrop.screen.height
-        val x0 = ((r.ox * tx).toInt() - 3).coerceIn(0, sp.w - 1); val x1 = (((r.ox + r.w) * tx).toInt() + 3).coerceIn(0, sp.w - 1)
-        val y0 = ((r.oy * ty).toInt() - 3).coerceIn(0, sp.h - 1); val y1 = (((r.oy + r.h) * ty).toInt() + 3).coerceIn(0, sp.h - 1)
-        out[0] = x0; out[1] = y0; out[2] = max(0, x1 - x0 + 1); out[3] = max(0, y1 - y0 + 1)
-    }
-    private val region = IntArray(4)
-
-    private fun rememberSharp(r: Req, sp: GlassSharp?) {
-        if (sp == null) { lsW = 0; lsH = 0; return }
-        sharpRegion(r, sp, region)
-        val x0 = region[0]; val y0 = region[1]; val rw = region[2]; val rh = region[3]
-        if (lastSharp.size < rw * rh) lastSharp = IntArray(rw * rh)
-        for (y in 0 until rh) System.arraycopy(sp.px, (y0 + y) * sp.w + x0, lastSharp, y * rw, rw)
-        lsX0 = x0; lsY0 = y0; lsW = rw; lsH = rh; lsMapW = sp.w; lsMapH = sp.h
-    }
-
-    /**
-     * 清楚的背景在這片玻璃的範圍裡，任一通道跟上次烘的時候差 [delta] 階以上。
-     * [delta]＝3 ÷ 清楚影像最多佔的比例：全霧的面板邊緣只有 15% 是清楚的，清楚的背景要變 20 階，玻璃上才差 3 階。
-     */
-    private fun sharpChanged(r: Req, sp: GlassSharp?, delta: Int): Boolean {
-        if (sp == null) return false
-        sharpRegion(r, sp, region)
-        val x0 = region[0]; val y0 = region[1]; val rw = region[2]; val rh = region[3]
-        if (x0 != lsX0 || y0 != lsY0 || rw != lsW || rh != lsH || sp.w != lsMapW || sp.h != lsMapH || lastSharp.size < rw * rh) return true
-        val src = sp.px; val last = lastSharp
-        for (y in 0 until rh) {
-            val row = (y0 + y) * sp.w + x0; val lrow = y * rw
-            for (x in 0 until rw) {
-                val a = src[row + x]; val b = last[lrow + x]
-                if (a == b) continue
-                if (abs(((a shr 16) and 255) - ((b shr 16) and 255)) >= delta ||
-                    abs(((a shr 8) and 255) - ((b shr 8) and 255)) >= delta ||
-                    abs((a and 255) - (b and 255)) >= delta) return true
-            }
-        }
-        return false
-    }
     private var geoFor: Req? = null
     private var geoQ = 0
     private var geoSw = 0
     private var geoSh = 0
-    private var geoTw = 0
-    private var geoTh = 0
 
     fun request(origin: Offset, size: Size, radii: FloatArray, tint: Float, hl: Float, version: Long, density: Float, lx: Float, ly: Float) {
         val image = backdrop.image ?: return
         if (size.width < 2f || size.height < 2f) return
-        val p = params ?: if (size.width * size.height > 500_000f) GlassParams.Panel else GlassParams.Default
-        val r = Req(origin.x, origin.y, size.width, size.height, radii, tint, hl, version, density, lx, ly, p)
+        val r = Req(origin.x, origin.y, size.width, size.height, radii, tint, hl, version, density, lx, ly)
         if (r.same(wanted)) {
             // 參數沒變、但有人在等「烘好了」的通知（面板重新打開）：叫醒一下，讓它回報
             if (gate?.baked == false) wake.trySend(Unit)
             return
         }
-        BackdropPixels.sync(image, version, backdrop.sharp())
+        BackdropPixels.sync(image, version)
         wanted = r
         wake.trySend(Unit)
     }
@@ -554,21 +392,13 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             val out = buf
             val sx = BackdropPixels.w / backdrop.screen.width; val sy = BackdropPixels.h / backdrop.screen.height
             val sw = BackdropPixels.w; val sh = BackdropPixels.h
-            // 清楚的背景：這一張烘的時候從頭到尾用同一份（陣列和大小一起拿，引擎換解析度時不會對不上）。
-            // 鏡片模式（全霧、邊緣不另外變清楚）不用它：折射、色散都在霧化的那張上取
-            val sp = if (r.p.lens) null else BackdropPixels.sharp
-            val shW = sp?.w ?: sw; val shH = sp?.h ?: sh
-            // 清楚的影像在這片玻璃上最多佔多少（中間 1−frost，最外緣再加 15%·frost）：決定清楚的背景要變多少才值得重烘
-            val fr = r.p.frost.coerceIn(0f, 1f)
-            val kMax = if (fr <= .001f) 1f else (1f - fr) + (if (edge) r.p.edgeClear.coerceIn(0f, 1f) * fr else 0f)
-            val sharpDelta = if (kMax <= .01f) 256 else (3f / kMax + .999f).toInt()
             // 幾何（取樣位置、折射、反射、受光）只跟玻璃的形狀位置有關：形狀沒變就沿用，背景換色時只重新取色——
             // 海信實測：每片玻璃每秒重算 15 次完整的折射，主畫面上十幾片加起來要吃掉兩個多 CPU 核心
             val g0 = geo
-            val reuse = g0 != null && r.sameGeo(geoFor) && g0.n == bw * bh && geoQ == nq && geoSw == sw && geoSh == sh && geoTw == shW && geoTh == shH
+            val reuse = g0 != null && r.sameGeo(geoFor) && g0.n == bw * bh && geoQ == nq && geoSw == sw && geoSh == sh
             // 形狀沒變、這片玻璃後面的背景和上次烘的時候差不到 3 階：看不出差別，不烘（差異會累積，超過門檻才烘下一張）。
             // 慢慢流動的背景，大部分的更新都是這種
-            if (reuse && !backdropChanged(r, sx, sy, sw, sh) && !sharpChanged(r, sp, sharpDelta)) {
+            if (reuse && !backdropChanged(r, sx, sy, sw, sh)) {
                 bakedFor = r
                 gate?.baked = true
                 BakeStats.note(0, 0)
@@ -578,16 +408,13 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             withContext(Dispatchers.Default) {
                 val t0 = android.os.SystemClock.currentThreadTimeMillis()
                 val n0 = android.os.Debug.threadCpuTimeNanos()
-                val g = if (reuse) g0!! else Geo(bw * bh).also {
-                    buildGeo(it, bw, bh, nq, r, sx, sy, sw, sh, shW / backdrop.screen.width, shH / backdrop.screen.height, shW, shH, edge)
-                }
-                shade(out, g, bw, bh, sp?.px ?: BackdropPixels.px, shW)
+                val g = if (reuse) g0!! else Geo(bw * bh).also { buildGeo(it, bw, bh, nq, r, sx, sy, sw, sh, edge) }
+                shade(out, g, bw, bh)
                 BakeStats.ns += (android.os.SystemClock.currentThreadTimeMillis() - t0) * 1_000_000L
                 GlassRate.addCpu(android.os.Debug.threadCpuTimeNanos() - n0)
-                if (!reuse) { geo = g; geoFor = r; geoQ = nq; geoSw = sw; geoSh = sh; geoTw = shW; geoTh = shH }
+                if (!reuse) { geo = g; geoFor = r; geoQ = nq; geoSw = sw; geoSh = sh }
             }
             rememberBackdrop()
-            rememberSharp(r, sp)
             val nowMs = android.os.SystemClock.uptimeMillis()
             val gap = nowMs - lastBakeMs
             lastBakeMs = nowMs
@@ -643,11 +470,7 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
     }
 
     private companion object {
-        // ── 以下的光學計算移植自 snell-glass（Copyright (c) 2026 Mason Wong，MIT License，
-        //    https://github.com/masonwongcs/snell-glass，src/shader.ts 的 FRAG 與 src/glass.ts；授權全文見 assets/licenses/snell-glass-LICENSE.txt）。
-        //    每一段前面附上原本的 GLSL。 ──
-
-        /** 琉璃原本玻璃的「折射率」：邊緣斜面上的折射（模糊的那張）與反光用。 */
+        // 玻璃的折射率（一般的玻璃）。色散看起來不自然、已經拿掉：三個顏色用同一個折射率，邊緣不會有色邊
         const val N_G = 1.5f
         /** 垂直入射的反射率 ((n−1)/(n+1))²。 */
         const val R0 = .04f
@@ -665,81 +488,36 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             return tx / -tz
         }
 
-        /** 螢幕座標換成小圖上的取樣位置（左上角索引＋雙線性權重），夾在圖裡。回傳索引，權重放在 [wOut]。 */
-        private fun tap(xs: Float, ys: Float, kx: Float, ky: Float, mw: Int, maxX: Float, maxY: Float, wOut: IntArray): Int {
-            val u = xs * kx - .5f; val v = ys * ky - .5f
-            val uu = if (u < 0f) 0f else if (u > maxX) maxX else u
-            val vv = if (v < 0f) 0f else if (v > maxY) maxY else v
-            val ix = uu.toInt(); val iy = vv.toInt()
-            wOut[0] = ((uu - ix) * 256f).toInt() or (((vv - iy) * 256f).toInt() shl 16)
-            return iy * mw + ix
-        }
-
-        /**
-         * 一片玻璃的幾何（只跟形狀、位置、參數有關，背景換色時不用重算）。兩部分疊在一起：
-         * - 外觀＝琉璃原本的霧玻璃（1.3.1）：霧化的背景（模糊的那張）＋由上往下的淡白霧、四分之一圓的斜面上的折射與
-         *   Fresnel 反光（左上方一盞柔和的白光，所以左上亮、右下暗）。
-         * - 背景的扭曲＝ snell-glass 的折射（見下面附的 GLSL）：磨圓的那一圈 [GlassParams.bezel] 是超橢圓的斜面，
-         *   垂直往下看的視線照 Snell 定律偏折、落在 [GlassParams.depth] 底下的「清楚」背景上，紅、藍沿同一條視線各自取樣（色散）。
-         *   清楚的影像在最外緣佔 [GlassParams.edgeClear]，沿斜面往裡漸淡回霧（中間照 [GlassParams.frost]）。
-         * [sx]／[sy]、[sw]／[sh]：模糊的背景小圖（每個螢幕像素幾格、寬高）；[tx]／[ty]、[shW]／[shH]：清楚的那張。
-         * 長度都是實體像素：snell 的 uBezel／uDepth＝CSS px × uDpr，這裡＝dp × density。
-         */
-        fun buildGeo(
-            geo: Geo, bw: Int, bh: Int, q: Int, r: Req,
-            sx: Float, sy: Float, sw: Int, sh: Int, tx: Float, ty: Float, shW: Int, shH: Int, edge: Boolean,
-        ) {
-            if (sw < 2 || sh < 2 || shW < 2 || shH < 2) return
-            val p = r.p
-            val dark = p.dark
-            val dpr = r.density
+        /** 一片玻璃的幾何：每個像素的取樣位置、白霧底值、受光、明暗、反射（只跟形狀位置有關，背景換色時不用重算）。 */
+        fun buildGeo(geo: Geo, bw: Int, bh: Int, q: Int, r: Req, sx: Float, sy: Float, sw: Int, sh: Int, edge: Boolean) {
+            if (sw < 2 || sh < 2) return
             val hw = r.w / 2f; val hh = r.h / 2f
-            val half = min(hw, hh)
-            // ── 琉璃原本的玻璃 ──
             val short = min(r.w, r.h)
             // 邊緣是一圈圓弧形的斜面（像磨圓的玻璃邊）：斜面的寬度＝短邊的 17%，夾在 5～16dp；中間是平的
-            val bevel0 = if (edge) (short * .17f).coerceIn(5f * dpr, 16f * dpr) else 0f
-            val mid = if (dark) 0f else r.tint + .10f * r.hl
-            val top = if (dark) 0f else 1f - (1f - mid) * (1f - (.06f + .06f * r.hl))
+            val bevel0 = if (edge) (short * .17f).coerceIn(5f * r.density, 16f * r.density) else 0f
+            val mid = r.tint + .10f * r.hl
+            val top = 1f - (1f - mid) * (1f - (.06f + .06f * r.hl))
+            val maxX = sw - 1.001f; val maxY = sh - 1.001f
             // 一盞柔和的主光，在左上方、朝向觀看者
             val lxk = -.50f; val lyk = -.68f; val lzk = .54f
-            // ── snell-glass 的折射 ──
-            // float rad = min(min(halfSize.x, halfSize.y), uRadius); float bezel = max(min(uBezel, rad), 1.0);
-            // （琉璃的四個角可以不一樣圓：斜面的寬度用最圓的那一角，整片一致）
-            val radMax = min(half, max(max(r.radii[0], r.radii[1]), max(r.radii[2], r.radii[3])))
-            val bezel = max(min(p.bezel * dpr, radMax), 1f)
-            val depth = p.depth * dpr
-            val eta = 1f / max(1f, p.ior)
-            val reach = bezel * 2f
-            val disp = p.dispersion
-            val frost = p.frost.coerceIn(0f, 1f)
-            val clear = p.edgeClear.coerceIn(0f, 1f)
-            val sMaxX = sw - 1.001f; val sMaxY = sh - 1.001f
-            val tMaxX = shW - 1.001f; val tMaxY = shH - 1.001f
-            val wt = IntArray(1)
-            geo.dark = dark
-            geo.sat = (p.saturation * 256f + .5f).toInt().coerceIn(0, 1024)
             for (y in 0 until bh) {
                 val py = (y + .5f) * q
                 val cy = py - hh
                 // 由上往下的淡光：頂端 top → 0.6 高度處 mid
                 val g = top + (mid - top) * (py / (r.h * .6f)).coerceIn(0f, 1f)
-                // dark：snell 的煙燻 clamp((0.25 + 0.5 * pow(1.0 - y, 1.3)) * uWash, 0.0, 1.0)
-                val washDark = if (dark) ((.25f + .5f * (1f - (py / r.h).coerceIn(0f, 1f)).pow(1.3f)) * p.wash).coerceIn(0f, 1f) else 0f
                 val row = y * bw
                 for (x in 0 until bw) {
                     val px = (x + .5f) * q
                     val cx = px - hw
-                    val k = row + x
-                    var dG = 0f     // 琉璃原本的取樣偏移（像素，沿著往外的法線；負的＝往裡面）
+                    val u = (r.ox + px) * sx - .5f
+                    val v = (r.oy + py) * sy - .5f
+                    var dG = 0f     // 取樣偏移（像素，沿著往外的法線；負的＝往裡面）
                     var nx = 0f; var ny = 0f
                     var fres = 0f; var env = 0f
-                    var shx = 0f; var shy = 0f      // snell 的取樣偏移（實體像素）
-                    var t = 1f
                     if (edge) {
                         // 到圓角矩形邊緣的距離（裡面是負的）與往外的法線
                         val rad = if (cy < 0f) (if (cx < 0f) r.radii[0] else r.radii[1]) else (if (cx < 0f) r.radii[3] else r.radii[2])
-                        val rc = min(rad, half)
+                        val rc = min(rad, min(hw, hh))
                         val qx = abs(cx) - hw + rc; val qy = abs(cy) - hh + rc
                         val d: Float
                         if (qx > 0f && qy > 0f) {
@@ -751,13 +529,14 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                         val bevel = bevel0 * (.75f + .60f * max(ny, 0f) + .15f * max(-ny, 0f))
                         if (d > -bevel) {
                             // 斜面的剖面是四分之一圓：高度 h＝B·√(1−(1−t)²)，t＝離邊緣的距離／斜面寬度。越靠邊越陡
-                            var tb = -d / bevel
-                            if (tb < .04f) tb = .04f
-                            val w1 = 1f - tb
+                            var t = -d / bevel
+                            if (t < .04f) t = .04f
+                            val w1 = 1f - t
                             val root = sqrt(1f - w1 * w1)
                             val slope = w1 / root
                             // 光線在玻璃裡走的厚度＝這一點的高度＋底下那一層平的玻璃
                             val thick = bevel * (root + 1.2f)
+                            // 折射（Snell）：偏移的方向是往玻璃裡面
                             dG = -refract(slope, N_G) * thick
                             // 反射（Fresnel，Schlick 近似）：越斜的地方反射越多；反射進眼睛的是那盞主光加一點環境光。
                             // 最陡的那一圈比一個像素還窄，所以在這個像素涵蓋的範圍內取三點平均（大片面板烘得粗，一個像素涵蓋更寬）
@@ -780,70 +559,28 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                             fres = fSum / 3f
                             env = rSum / fSum
                         }
-                        if (-d < bezel) {
-                            // ── snell-glass（src/shader.ts）──
-                            // Squircle bezel: h(t) = (1 - (1 - t)^4)^(1/4), t = 0 at the rim, 1 where the top goes flat.
-                            // float t = clamp(-d / bezel, 0.0, 1.0); float s = 1.0 - t; float s3 = s * s * s;
-                            // float slope = min(s3 * pow(max(1.0 - s3 * s, 1e-4), -0.75), 10.0);
-                            // vec3 n = normalize(vec3(out2 * slope * (uDepth / bezel) * 0.65, 1.0));
-                            // （out2＝往外的方向：snell 用距離場的差分，這裡是圓角矩形的解析法線 nx、ny，同一個方向）
-                            t = (-d / bezel).coerceIn(0f, 1f)
-                            val s = 1f - t
-                            val s3 = s * s * s
-                            val slope = min(s3 * max(1f - s3 * s, 1e-4f).pow(-.75f), 10f)
-                            val kn = slope * (depth / bezel) * .65f
-                            val ninv = 1f / sqrt(kn * kn * (nx * nx + ny * ny) + 1f)
-                            val mx = nx * kn * ninv; val my = ny * kn * ninv; val mz = ninv
-                            // vec3 r = refract(vec3(0.0, 0.0, -1.0), n, 1.0 / uIor);
-                            //   GLSL refract(I, N, eta)：k = 1 − eta²(1 − dot(N,I)²)；k < 0 回傳 0，否則 eta·I − (eta·dot(N,I) + √k)·N
-                            // vec2 shift = r.xy / max(-r.z, 0.25) * uDepth;
-                            // float reach = bezel * 2.0; if (length(shift) > reach) shift = normalize(shift) * reach;
-                            val ndi = -mz
-                            val kk = 1f - eta * eta * (1f - ndi * ndi)
-                            if (kk >= 0f) {
-                                val c = eta * ndi + sqrt(kk)
-                                val rx = -c * mx; val ry = -c * my; val rz = -eta - c * mz
-                                val div = max(-rz, .25f)
-                                shx = rx / div * depth; shy = ry / div * depth
-                                val sl = sqrt(shx * shx + shy * shy)
-                                if (sl > reach) { shx = shx / sl * reach; shy = shy / sl * reach }
-                            }
-                        }
                     }
-                    val ax = r.ox + px; val ay = r.oy + py
-                    // 霧化的背景：琉璃原本的取樣位置
-                    geo.idx[k] = tap(ax + nx * dG, ay + ny * dG, sx, sy, sw, sMaxX, sMaxY, wt); geo.w[k] = wt[0]
-                    // Red bends less than blue: split the channels along the same ray.
-                    // sharp = (sampleAt(uSharp, at + shift * (1.0 + uDispersion)).r, sampleAt(uSharp, at + shift).g,
-                    //          sampleAt(uSharp, at + shift * (1.0 - uDispersion)).b)
-                    // float edge = 1.0 - smoothstep(0.0, 1.0, t);
-                    // 清楚的比例：中間 1−frost；磨圓的那一圈往外漸增到 edgeClear（snell 的 mix(1, .15·edge, frost) 在全霧時只有 15%）
-                    geo.idxG[k] = tap(ax + shx, ay + shy, tx, ty, shW, tMaxX, tMaxY, wt); geo.wG[k] = wt[0]
-                    val edgeV = 1f - t * t * (3f - 2f * t)
-                    // 鏡片模式：整片都走這條（這時「清楚的背景」就是霧化的那張），霧化的背景本身在邊緣被拉彎、分出淡淡的紅藍
-                    val ks = if (p.lens) 256 else (((1f - frost) + frost * clear * edgeV) * 256f + .5f).toInt().coerceIn(0, 256)
-                    var flags = 0
-                    if (ks > 0 && disp != 0f && (shx != 0f || shy != 0f)) {
-                        val ri = tap(ax + shx * (1f + disp), ay + shy * (1f + disp), tx, ty, shW, tMaxX, tMaxY, wt); val rw = wt[0]
-                        val bi = tap(ax + shx * (1f - disp), ay + shy * (1f - disp), tx, ty, shW, tMaxX, tMaxY, wt)
-                        geo.addSplit(ri, rw, bi, wt[0])
-                        flags = Geo.SPLIT
-                    }
-                    geo.kf[k] = ks or flags
+                    val k = row + x
+                    val u1 = u + nx * dG * sx; val v1 = v + ny * dG * sy
+                    val uu = if (u1 < 0f) 0f else if (u1 > maxX) maxX else u1
+                    val vv = if (v1 < 0f) 0f else if (v1 > maxY) maxY else v1
+                    val ix = uu.toInt(); val iy = vv.toInt()
+                    geo.idx[k] = iy * sw + ix
+                    geo.w[k] = ((uu - ix) * 256f).toInt() or (((vv - iy) * 256f).toInt() shl 16)
                     geo.gw[k] = (g * 65536f).toInt()
-                    var extra = washDark
+                    var extra = 0f
                     var shade = 1f
                     if (r.lx >= 0f) {
                         // 大片面板的受光：上緣一道光、一片柔光（跟著焦點那一欄）、往下漸暗
-                        val tyy = py / r.h
-                        val tg = 1f - tyy / .5f
-                        if (tg > 0f && !dark) extra += .09f * tg * tg
-                        val ddx = (px / r.w - r.lx) / .34f; val ddy = (tyy - r.ly) / .62f
+                        val ty = py / r.h
+                        val tg = 1f - ty / .5f
+                        if (tg > 0f) extra += .09f * tg * tg
+                        val ddx = (px / r.w - r.lx) / .34f; val ddy = (ty - r.ly) / .62f
                         val dd2 = ddx * ddx + ddy * ddy
-                        if (dd2 < 4f && !dark) { val kq = 1f - dd2 / 4f; extra += .13f * kq * kq * kq }
-                        shade = 1f - .22f * tyy * sqrt(tyy)
+                        if (dd2 < 4f) { val kk = 1f - dd2 / 4f; extra += .13f * kk * kk * kk }
+                        shade = 1f - .22f * ty * sqrt(ty)
                     }
-                    geo.xw[k] = (min(extra, 1f) * 65536f).toInt()
+                    geo.xw[k] = (extra * 65536f).toInt()
                     geo.sh[k] = (shade * 256f).toInt()
                     // 能量守恆：反射掉的部分不再透過來；反射進來的是白光（沒有顏色）
                     geo.tr[k] = ((1f - fres) * 256f).toInt()
@@ -854,96 +591,34 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             }
         }
 
-        /**
-         * 依目前的背景取色、混合清楚與模糊、疊白霧與光影，寫出這片玻璃（每次背景換色都要做，只剩取樣和幾個乘加）。
-         * [shp]／[shW]：清楚的背景像素與寬度（沒有清楚的背景時就是模糊的那張）。
-         */
-        fun shade(out: IntArray, geo: Geo, bw: Int, bh: Int, shp: IntArray, shW: Int) {
+        /** 依目前的背景小圖取色、疊白霧與反射，寫出這片玻璃（每次背景換色都要做，但只剩取樣和幾個乘加）。 */
+        fun shade(out: IntArray, geo: Geo, bw: Int, bh: Int) {
             val src = BackdropPixels.px; val sw = BackdropPixels.w
-            if (src.isEmpty() || sw < 2 || shW < 2) return
-            val idx = geo.idx; val wv = geo.w; val idxG = geo.idxG; val wG = geo.wG; val kfA = geo.kf
-            val gw = geo.gw; val xw = geo.xw; val sh = geo.sh; val trA = geo.tr; val rfA = geo.rf
-            val eR = geo.eR; val eRw = geo.eRw; val eB = geo.eB; val eBw = geo.eBw
-            val sat = geo.sat
-            // wash 往哪個顏色洗：light＝白（255），dark＝vec3(0.02)（5）
-            val wk = if (geo.dark) 5 else 255
-            val wk256 = wk * 256
-            var ep = 0
+            if (src.isEmpty() || sw < 2) return
+            val idx = geo.idx; val wv = geo.w; val gw = geo.gw; val xw = geo.xw; val sh = geo.sh; val trA = geo.tr; val rfA = geo.rf
             val n = bw * bh
             for (k in 0 until n) {
-                val kf = kfA[k]
-                val ks = kf and 0x1FF
-                var cr: Int; var cg: Int; var cb: Int
-                if (ks != 0) {
-                    // 清楚的背景（雙線性取樣，定點數，權重 0～256）
-                    val i = idxG[k]
-                    val wp = wG[k]
-                    val wx = wp and 0xFFFF; val wy = wp ushr 16
-                    val ix = 256 - wx; val iy = 256 - wy
-                    val a = shp[i]; val b = shp[i + 1]; val c = shp[i + shW]; val d = shp[i + shW + 1]
-                    cg = ((((a shr 8) and 255) * ix + ((b shr 8) and 255) * wx) * iy + (((c shr 8) and 255) * ix + ((d shr 8) and 255) * wx) * wy) ushr 16
-                    if ((kf and Geo.SPLIT) != 0) {
-                        // 色散：紅、藍各在自己的位置取
-                        val i2 = eR[ep]; val w2 = eRw[ep]
-                        val wx2 = w2 and 0xFFFF; val wy2 = w2 ushr 16
-                        val ix2 = 256 - wx2; val iy2 = 256 - wy2
-                        cr = ((((shp[i2] shr 16) and 255) * ix2 + ((shp[i2 + 1] shr 16) and 255) * wx2) * iy2 +
-                            (((shp[i2 + shW] shr 16) and 255) * ix2 + ((shp[i2 + shW + 1] shr 16) and 255) * wx2) * wy2) ushr 16
-                        val i3 = eB[ep]; val w3 = eBw[ep]
-                        val wx3 = w3 and 0xFFFF; val wy3 = w3 ushr 16
-                        val ix3 = 256 - wx3; val iy3 = 256 - wy3
-                        cb = (((shp[i3] and 255) * ix3 + (shp[i3 + 1] and 255) * wx3) * iy3 +
-                            ((shp[i3 + shW] and 255) * ix3 + (shp[i3 + shW + 1] and 255) * wx3) * wy3) ushr 16
-                        ep++
-                    } else {
-                        cr = ((((a shr 16) and 255) * ix + ((b shr 16) and 255) * wx) * iy + (((c shr 16) and 255) * ix + ((d shr 16) and 255) * wx) * wy) ushr 16
-                        cb = (((a and 255) * ix + (b and 255) * wx) * iy + ((c and 255) * ix + (d and 255) * wx) * wy) ushr 16
-                    }
-                    if (ks != 256) {
-                        // col = mix(soft, sharp, ks)
-                        val j = idx[k]
-                        val vp = wv[k]
-                        val vx = vp and 0xFFFF; val vy = vp ushr 16
-                        val jx = 256 - vx; val jy = 256 - vy
-                        val a2 = src[j]; val b2 = src[j + 1]; val c2 = src[j + sw]; val d2 = src[j + sw + 1]
-                        val sr = ((((a2 shr 16) and 255) * jx + ((b2 shr 16) and 255) * vx) * jy + (((c2 shr 16) and 255) * jx + ((d2 shr 16) and 255) * vx) * vy) ushr 16
-                        val sg = ((((a2 shr 8) and 255) * jx + ((b2 shr 8) and 255) * vx) * jy + (((c2 shr 8) and 255) * jx + ((d2 shr 8) and 255) * vx) * vy) ushr 16
-                        val sb = (((a2 and 255) * jx + (b2 and 255) * vx) * jy + ((c2 and 255) * jx + (d2 and 255) * vx) * vy) ushr 16
-                        cr = sr + ((cr - sr) * ks shr 8)
-                        cg = sg + ((cg - sg) * ks shr 8)
-                        cb = sb + ((cb - sb) * ks shr 8)
-                    }
-                } else {
-                    // 只有模糊的背景
-                    val j = idx[k]
-                    val vp = wv[k]
-                    val vx = vp and 0xFFFF; val vy = vp ushr 16
-                    val jx = 256 - vx; val jy = 256 - vy
-                    val a2 = src[j]; val b2 = src[j + 1]; val c2 = src[j + sw]; val d2 = src[j + sw + 1]
-                    cr = ((((a2 shr 16) and 255) * jx + ((b2 shr 16) and 255) * vx) * jy + (((c2 shr 16) and 255) * jx + ((d2 shr 16) and 255) * vx) * vy) ushr 16
-                    cg = ((((a2 shr 8) and 255) * jx + ((b2 shr 8) and 255) * vx) * jy + (((c2 shr 8) and 255) * jx + ((d2 shr 8) and 255) * vx) * vy) ushr 16
-                    cb = (((a2 and 255) * jx + (b2 and 255) * vx) * jy + ((c2 and 255) * jx + (d2 and 255) * vx) * vy) ushr 16
-                }
-                if (sat != 256) {
-                    // float luma = dot(col, vec3(0.2126, 0.7152, 0.0722)); col = mix(vec3(luma), col, uSaturation);
-                    val luma = (cr * 54 + cg * 183 + cb * 19) shr 8
-                    cr = luma + ((cr - luma) * sat shr 8); cg = luma + ((cg - luma) * sat shr 8); cb = luma + ((cb - luma) * sat shr 8)
-                    if (cr > 255) cr = 255 else if (cr < 0) cr = 0
-                    if (cg > 255) cg = 255 else if (cg < 0) cg = 0
-                    if (cb > 255) cb = 255 else if (cb < 0) cb = 0
-                }
-                // 琉璃自己的一點白霧：背景越亮加得越少（亮背景上不會整片發白）；再加 snell 的 wash 與面板受光。white 是 ×65536 的定點數
+                val i = idx[k]
+                val wp = wv[k]
+                val wx = wp and 0xFFFF; val wy = wp ushr 16
+                val ix = 256 - wx; val iy = 256 - wy
+                val a = src[i]; val b = src[i + 1]; val c = src[i + sw]; val d = src[i + sw + 1]
+                // 雙線性取樣（定點數，權重 0～256）
+                val cr = ((((a shr 16) and 255) * ix + ((b shr 16) and 255) * wx) * iy + (((c shr 16) and 255) * ix + ((d shr 16) and 255) * wx) * wy) ushr 16
+                val cg = ((((a shr 8) and 255) * ix + ((b shr 8) and 255) * wx) * iy + (((c shr 8) and 255) * ix + ((d shr 8) and 255) * wx) * wy) ushr 16
+                val cb = (((a and 255) * ix + (b and 255) * wx) * iy + ((c and 255) * ix + (d and 255) * wx) * wy) ushr 16
+                // 玻璃本身的一點白霧：背景越亮加得越少（亮背景上不會整片發白）；white 是 ×65536 的定點數
                 val lum = (cr * 3 + cg * 6 + cb) * 6554 ushr 16          // ÷10
                 var white = ((gw[k].toLong() * (65536 - lum * 128)) ushr 16).toInt() + xw[k]
                 if (white > 65536) white = 65536
                 val shd = sh[k]
                 val r0 = cr * shd ushr 8; val g0 = cg * shd ushr 8; val b0 = cb * shd ushr 8
-                // col = mix(col, 白或煙燻色, white)；再乘透光比例、加白光（×256 的定點數）
+                // 白霧用 screen 疊上去：255−(255−c)(1−white)；再乘透光比例、加反射的白光（×256 的定點數）
                 val inv = (65536 - white) ushr 8                          // 0～256
                 val tr = trA[k]; val rf = rfA[k]
-                var rr = ((wk256 - (wk - r0) * inv) * tr ushr 8) + rf
-                var gg = ((wk256 - (wk - g0) * inv) * tr ushr 8) + rf
-                var bb = ((wk256 - (wk - b0) * inv) * tr ushr 8) + rf
+                var rr = ((65280 - (255 - r0) * inv) * tr ushr 8) + rf
+                var gg = ((65280 - (255 - g0) * inv) * tr ushr 8) + rf
+                var bb = ((65280 - (255 - b0) * inv) * tr ushr 8) + rf
                 rr = rr shr 8; gg = gg shr 8; bb = bb shr 8
                 if (rr > 255) rr = 255 else if (rr < 0) rr = 0
                 if (gg > 255) gg = 255 else if (gg < 0) gg = 0

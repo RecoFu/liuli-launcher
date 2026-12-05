@@ -325,7 +325,7 @@ object GlBackground {
                     ts.sort()
                     res.append(" ${sz[0]}x${sz[1]}=%.1fms".format(ts[3] / 1e6f))
                 }
-                ensureGl(BackgroundEngine.SHARP_W, BackgroundEngine.SHARP_H)
+                ensureGl(BackgroundEngine.GLASS_W, BackgroundEngine.GLASS_H)
                 Log.i(TAG, "bench ${style.id}:$res")
             } catch (t: Throwable) { Log.w(TAG, "bench", t) }
         }
@@ -584,10 +584,8 @@ void main() {
         if (style == BgStyle.LIQUID) LiquidEther.simulate()
         if (ctx != EGL14.EGL_NO_CONTEXT) uploadData(style)
         if (t != null && windowOk) {
-            // 直接顯示：全螢幕那張畫進 TextureView（交換緩衝），玻璃另外畫一張小圖讀回
-            // （大小＝玻璃邊緣折射用的「清楚」背景，預設 240×136；引擎再把它縮成 120×68 去模糊，見 BackgroundEngine.runGlass）
-            val glassW = BackgroundEngine.SHARP_W; val glassH = BackgroundEngine.SHARP_H
-            ensureGl(glassW, glassH)
+            // 直接顯示：全螢幕那張畫進 TextureView（交換緩衝），玻璃另外畫一張 120×68 的小圖讀回
+            ensureGl(BackgroundEngine.GLASS_W, BackgroundEngine.GLASS_H)
             if (win == EGL14.EGL_NO_SURFACE) {
                 val sf = android.view.Surface(t)
                 win = EGL14.eglCreateWindowSurface(dpy, config, sf, intArrayOf(EGL14.EGL_NONE), 0)
@@ -639,8 +637,8 @@ void main() {
                 if (now - lastGlassNs >= ((tw.liuli.launcher.ui.glass.GlassRate.intervalMs - 8f) * 1e6f).toLong() || current == null) {
                     lastGlassNs = now
                     if (!EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) throw IllegalStateException("eglMakeCurrent(pbuffer)")
-                    pass(prog, glassW, glassH, flipY = false)
-                    bmp = readBack(glassW, glassH)
+                    pass(prog, BackgroundEngine.GLASS_W, BackgroundEngine.GLASS_H, flipY = false)
+                    bmp = readBack(BackgroundEngine.GLASS_W, BackgroundEngine.GLASS_H)
                 }
                 if (timed && split == (style in SPLIT && !splitFailed && lv > 0)) measure(style, lv, w, h, tg - t0, t1 - tg, SystemClock.elapsedRealtimeNanos() - t1, direct = true)
                 return bmp

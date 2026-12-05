@@ -390,19 +390,11 @@ class BackgroundEngine {
     var glassVersion by mutableLongStateOf(0L)
         private set
 
-    /**
-     * 給玻璃邊緣折射／色散取樣的「清楚」背景（[SHARP_W]×[SHARP_H]，沒有模糊、同樣過曝）：和 [glass] 是同一張畫出來的。
-     * 兩份輪替（玻璃的烘焙執行緒讀這一份時，背景執行緒寫另一份）。只在主執行緒換。
-     */
-    @Volatile var glassSharp: tw.liuli.launcher.ui.glass.GlassSharp? = null
-        private set
-    private var sharpBack: tw.liuli.launcher.ui.glass.GlassSharp? = null
-
-    // ── 背景執行緒專用：把樣式畫到這張小圖（清楚的那張的大小）、縮小、模糊，結果放在 px ──
-    private var workImage = ImageBitmap(GLASS_W, GLASS_H)
+    // ── 背景執行緒專用：把樣式畫到這張小圖、模糊，結果放在 px ──
+    private val workImage = ImageBitmap(GLASS_W, GLASS_H)
     private val workScope = CanvasDrawScope()
-    private var workCanvas = Canvas(workImage)
-    private var workBitmap = workImage.asAndroidBitmap()
+    private val workCanvas = Canvas(workImage)
+    private val workBitmap = workImage.asAndroidBitmap()
     private val workState = BgState()
     private val px = IntArray(GLASS_W * GLASS_H)
     private val tmp = IntArray(GLASS_W * GLASS_H)
@@ -1012,9 +1004,7 @@ class BackgroundEngine {
 
     /**
      * 玻璃更新迴圈（由 LaunchedEffect 在主執行緒啟動）。
-     * 在主執行緒拍快照 → 背景執行緒畫一張清楚的小圖（[SHARP_W]×[SHARP_H]，給玻璃邊緣的折射／色散取樣）→
-     * 把它縮成 120×68＋三次盒狀模糊（≈高斯）→ 兩張都過曝 → 回主執行緒寫進 [glass] 與 [glassSharp]。
-     * 樣式只畫一次：模糊的那張是從清楚的那張縮出來的。
+     * 在主執行緒拍快照 → 背景執行緒畫 120×68 小圖＋三次盒狀模糊（≈高斯）＋過曝 → 回主執行緒寫進 [glass]。
      * 電視 CPU 上這一套約 30～40ms，以前放在主執行緒會讓每次背景更新都卡一格；現在 UI 完全不等它。
      */
     suspend fun runGlass() {
@@ -1026,10 +1016,6 @@ class BackgroundEngine {
             workState.copyFrom(st)
             val s = style
             val revealed = started.isCompleted
-            val sc = sharpScale.coerceIn(1, 4)
-            val shW = GLASS_W * sc; val shH = GLASS_H * sc
-            val back = sharpBack?.takeIf { it.w == shW && it.h == shH } ?: tw.liuli.launcher.ui.glass.GlassSharp(IntArray(shW * shH), shW, shH)
-            val spx = back.px
             withContext(Dispatchers.Default) {
                 val c0 = android.os.SystemClock.currentThreadTimeMillis()
                 val n0 = android.os.Debug.threadCpuTimeNanos()
@@ -1037,29 +1023,20 @@ class BackgroundEngine {
                 if (!revealed) {
                     // 冷啟動、背景還是黑的：玻璃也只透出黑色（不然時鐘的焦點玻璃會先露出彩色背景）
                     px.fill(0xFF000000.toInt())
-                    spx.fill(0xFF000000.toInt())
                 } else {
-                    if (workBitmap.width != shW || workBitmap.height != shH) {
-                        workImage = ImageBitmap(shW, shH)
-                        workCanvas = Canvas(workImage)
-                        workBitmap = workImage.asAndroidBitmap()
-                    }
-                    workScope.draw(Density(1f), LayoutDirection.Ltr, workCanvas, Size(shW.toFloat(), shH.toFloat())) {
-                        scale(shW / LOGICAL_W, shH / LOGICAL_H, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+                    workScope.draw(Density(1f), LayoutDirection.Ltr, workCanvas, Size(GLASS_W.toFloat(), GLASS_H.toFloat())) {
+                        scale(GLASS_W / LOGICAL_W, GLASS_H / LOGICAL_H, pivot = androidx.compose.ui.geometry.Offset.Zero) {
                             drawStyle(s, workState, dither = false)
                         }
                     }
-                    workBitmap.getPixels(spx, 0, shW, 0, 0, shW, shH)
+                    workBitmap.getPixels(px, 0, GLASS_W, 0, 0, GLASS_W, GLASS_H)
                     g1 = System.nanoTime()
-                    // 模糊的那張：清楚的那張每 sc×sc 格平均成一格，再模糊
-                    shrink(spx, shW, px, GLASS_W, GLASS_H, sc)
                     repeat(3) {
                         boxBlurH(px, tmp, GLASS_W, GLASS_H, BLUR_R)
                         boxBlurV(tmp, px, GLASS_W, GLASS_H, BLUR_R)
                     }
                 }
                 expose(px)
-                exposeFast(spx)
                 } finally {
                     gCpu += android.os.SystemClock.currentThreadTimeMillis() - c0
                     tw.liuli.launcher.ui.glass.GlassRate.addCpu(android.os.Debug.threadCpuTimeNanos() - n0)
@@ -1074,9 +1051,6 @@ class BackgroundEngine {
                 gN = 0; gDraw = 0; gRest = 0; gCpu = 0
             }
             glassBitmap.setPixels(px, 0, GLASS_W, 0, 0, GLASS_W, GLASS_H)
-            // 清楚的那張：剛寫好的換到前面，原本前面的那份下一次拿來寫
-            sharpBack = glassSharp
-            glassSharp = back
             // 轉場中：等下一格背景一起重畫（省一次整個畫面的重繪）；靜止時立刻更新
             tw.liuli.launcher.ui.bg.UiTrace.hit("glassImg")
             if (moving) glassDirty = true else glassVersion++
@@ -1222,16 +1196,6 @@ class BackgroundEngine {
         // 以前是 240×135、半徑 5（σ ≈ 44 像素），模糊程度幾乎一樣，CPU 每張要算的像素只剩 1／4。
         const val GLASS_W = 120
         const val GLASS_H = 68
-        /**
-         * 玻璃邊緣折射／色散用的「清楚」背景＝玻璃小圖的幾倍（1～4）：2＝240×136（1080p 上一格 8 像素）、4＝480×272（一格 4 像素）。
-         * 越大，邊緣折射出來的細節、紅藍分開的色邊越清楚；成本是這張圖要畫的像素（CPU 樣式是軟體繪圖，照像素數成長；
-         * 著色器樣式是多畫、多讀回這麼大的一張）。1＝和玻璃小圖一樣大（最省，折射看不太出來）。
-         * 預設 1：玻璃預設是鏡片模式（GlassParams.lens），只在霧化的那張上取樣，用不到清楚的背景；2 倍時樣式的繪圖成本是 4 倍。
-         * adb ACTION=glasssharp:N 可以即時切換比較（不存）。
-         */
-        @Volatile var sharpScale = 1
-        val SHARP_W: Int get() = GLASS_W * sharpScale.coerceIn(1, 4)
-        val SHARP_H: Int get() = GLASS_H * sharpScale.coerceIn(1, 4)
         /** 冷啟動等第一個焦點最多多久（毫秒），之後從中央開始擴散。 */
         private const val REVEAL_FALLBACK_MS = 4000L
         /** 彈跳點的速度（畫面寬／高的比例，每秒）：橫越一次約 25 秒，慢得不會有急迫感。 */
@@ -1450,43 +1414,6 @@ private fun boxBlurVDither(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int,
             sb += (inn and 0xFF) - (out and 0xFF)
             idx += w
         }
-    }
-}
-
-/** 把 [sw] 寬的圖每 [f]×[f] 格平均成一格，寫進 [dw]×[dh] 的 [dst]（[sw]＝[dw]×[f]）。 */
-private fun shrink(src: IntArray, sw: Int, dst: IntArray, dw: Int, dh: Int, f: Int) {
-    if (f <= 1) { System.arraycopy(src, 0, dst, 0, dw * dh); return }
-    val n = f * f
-    val half = n / 2
-    for (y in 0 until dh) {
-        for (x in 0 until dw) {
-            var r = 0; var g = 0; var b = 0
-            for (j in 0 until f) {
-                var i = (y * f + j) * sw + x * f
-                for (k in 0 until f) {
-                    val c = src[i++]
-                    r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
-                }
-            }
-            dst[y * dw + x] = (0xFF shl 24) or (((r + half) / n) shl 16) or (((g + half) / n) shl 8) or ((b + half) / n)
-        }
-    }
-}
-
-/** [expose] 的整數版（清楚的那張比較大，用整數算；結果和浮點版差不到一階）。 */
-private fun exposeFast(px: IntArray) {
-    for (i in px.indices) {
-        val c = px[i]
-        var r = (c shr 16) and 0xFF; var g = (c shr 8) and 0xFF; var b = c and 0xFF
-        val l = (r * 77 + g * 150 + b * 29) shr 8
-        // 飽和度 ×1.35（346／256）
-        r = l + ((r - l) * 346 shr 8); g = l + ((g - l) * 346 shr 8); b = l + ((b - l) * 346 shr 8)
-        if (r < 0) r = 0 else if (r > 255) r = 255
-        if (g < 0) g = 0 else if (g > 255) g = 255
-        if (b < 0) b = 0 else if (b > 255) b = 255
-        // 濾色往白色推 0.22：1 − (1 − c)·0.78（200／256）
-        r = 255 - ((255 - r) * 200 shr 8); g = 255 - ((255 - g) * 200 shr 8); b = 255 - ((255 - b) * 200 shr 8)
-        px[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 }
 

@@ -1035,15 +1035,13 @@ fun HomeScreen(
     // 第三方授權：改寫自其他開源專案的部分（Apache-2.0 要附上授權、NOTICE 與修改說明；授權全文在 assets/licenses）
     fun licenseSheet() {
         open(SheetSpec(
-            "第三方授權", "琉璃本身是 MIT 授權；以下部分改寫、移植自其他開源專案。",
+            "第三方授權", "琉璃本身是 MIT 授權；以下部分改寫自其他開源專案。",
             listOf(
                 SheetItem("Paper Shaders", subtitle = "Apache License 2.0・github.com/paper-design/shaders") { },
                 SheetItem("Powered by Paper Shaders", subtitle = "https://shaders.paper.design") { },
                 SheetItem("Paper 改寫的部分", subtitle = "「網格漸層」「色塊雜訊」「扭曲色帶」背景：改寫成 OpenGL ES 2.0、時間與軌跡改在 CPU 計算、雜訊改成查貼圖、顏色跟著主色。授權全文附在 App 裡（assets/licenses）") { },
                 SheetItem("Subframe（aurora-curtain、truchet-ribbon）", subtitle = "MIT License・Copyright (c) 2026 Subframe") { },
                 SheetItem("Subframe 改寫的部分", subtitle = "「極光簾」背景：簾腳與細絲改在 CPU 逐欄算好、顏色跟著主色；「特魯謝緞帶」的樣子：改成向量路徑繪製、顏色跟著主色") { },
-                SheetItem("snell-glass", subtitle = "MIT License・Copyright (c) 2026 Mason Wong・github.com/masonwongcs/snell-glass") { },
-                SheetItem("snell-glass 移植的部分", subtitle = "毛玻璃邊緣的背景扭曲（照 Snell 定律折射、紅藍色散）：從 WebGL 著色器移植成在 CPU 上烘成圖，幾何有快取、背景換色時只重新取色。授權全文附在 App 裡（assets/licenses）") { },
             ),
             key = "licenses", reopen = { licenseSheet() },
         ), gearReq)
@@ -1064,7 +1062,7 @@ fun HomeScreen(
                 ) { Updater.press(context) },
                 SheetItem("專案網址", subtitle = "github.com/candy999/liuli-launcher") { },
                 SheetItem("授權", "MIT・開源") { },
-                SheetItem("第三方授權", "部分背景改寫自 Paper Shaders、Subframe；毛玻璃的折射移植自 snell-glass") { licenseSheet() },
+                SheetItem("第三方授權", "部分背景改寫自 Paper Shaders、Subframe") { licenseSheet() },
             ),
             key = "about", reopen = { aboutSheet() },
             header = { AboutHeader(Updater.PROJECT_URL) },
@@ -1160,8 +1158,6 @@ fun HomeScreen(
                 "glassfade" -> tw.liuli.launcher.ui.glass.GlassRate.fade = arg != "0"
                 // glassmax:N＝毛玻璃每秒最多 N 次（0＝照負載；量測對照用，不存）
                 "glassmax" -> tw.liuli.launcher.ui.glass.GlassRate.debugMax = arg.toFloatOrNull() ?: 0f
-                // glasssharp:N＝玻璃邊緣折射用的清楚背景＝玻璃小圖的 N 倍（1～4；1＝120×68、2＝240×136、4＝480×272；量測對照用，不存）
-                "glasssharp" -> tw.liuli.launcher.ui.bg.BackgroundEngine.sharpScale = (arg.toIntOrNull() ?: 2).coerceIn(1, 4)
                 // glassdump＝把玻璃取樣的小圖（模糊前的 GL 小圖與模糊後的玻璃圖）存成 PNG（files/shots/），檢查玻璃顏色對不對
                 "glassdump" -> Thread {
                     runCatching {
