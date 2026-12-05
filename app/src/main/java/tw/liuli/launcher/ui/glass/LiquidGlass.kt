@@ -34,6 +34,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -70,10 +71,12 @@ val LocalGlassBackdrop = staticCompositionLocalOf { GlassBackdrop(null, { 0L }, 
  * 沒有即時模糊、沒有著色器折射，Android 9 的 Mali-470 也畫得動。
  * 烘出來的內容（全部在玻璃「裡面」，外框是乾淨的圓角，不往外暈）：
  * - 中間：霧化的背景（引擎給的 120×68 小圖放大）＋很淡的白霧與由上往下的淡光。
- * - 邊緣照物理算，沒有任何「畫上去」的顏色：邊緣是一圈圓弧形的斜面（磨圓的玻璃邊，底部最寬），
+ * - 邊緣是一圈超橢圓的斜面（磨圓的厚玻璃邊，底部最寬；中間平、坡度集中在最外圈），
  *   每個像素依斜面的斜率用 Snell 定律（折射率 1.5）算視線偏折了多少，到霧化的背景上那個位置取樣——安靜、不搶眼。
  *   不做色散（試過折射清楚的背景、分色，邊緣會一格一格地跳，不如沒有）。
  * - 邊緣的亮線是反射（Fresnel）：越斜的地方反射越多，反射的是左上方一盞柔和的白光，所以左上亮、右下暗；反射掉的光不再透過來。
+ * - 厚玻璃的邊（光影參考 snell-glass，MIT，只參考做法、沒有搬程式碼）：最外緣一條 0.6dp 的髮絲亮邊（整圈都有、朝光的那側最亮），
+ *   往裡約 6dp 第二道比較柔的反光（只在朝光的那側），兩者之間夾一條淡淡的暗縫。
  * 只有背景小圖更新、玻璃的位置或大小改變時才重烘（背景在動時每秒最多十幾次，在背景執行緒）；
  * 焦點動畫只改圖層屬性，不會重烘、也不會重畫。
  */
@@ -474,6 +477,24 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
         const val N_G = 1.5f
         /** 垂直入射的反射率 ((n−1)/(n+1))²。 */
         const val R0 = .04f
+        /** 主光在畫面上的方向（左上，單位向量）：決定髮絲亮邊、第二道反光哪一側亮。 */
+        const val LX2 = -.592f
+        const val LY2 = -.806f
+
+        /** 超橢圓斜面的高度（0～1）：h(t)＝(1−s⁴)^¼，s＝1−t。 */
+        private fun squircleH(t: Float): Float {
+            val s = 1f - t
+            val s2 = s * s
+            return sqrt(sqrt(max(1f - s2 * s2, 0f)))
+        }
+
+        /** 超橢圓斜面的斜率 dh/dt＝s³·(1−s⁴)^(−¾)，最陡夾在 10。 */
+        private fun squircleSlope(t: Float): Float {
+            val s = 1f - t
+            val s3 = s * s * s
+            val m = max(1f - s3 * s, 1e-4f)
+            return min(s3 / (sqrt(m) * sqrt(sqrt(m))), 10f)
+        }
 
         /** 垂直入射的視線穿過斜率為 [slope] 的玻璃表面後，水平方向的偏移量（每單位厚度；正值＝往斜面升高的方向，也就是往玻璃裡面）。 */
         private fun refract(slope: Float, n: Float): Float {
@@ -493,8 +514,9 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             if (sw < 2 || sh < 2) return
             val hw = r.w / 2f; val hh = r.h / 2f
             val short = min(r.w, r.h)
-            // 邊緣是一圈圓弧形的斜面（像磨圓的玻璃邊）：斜面的寬度＝短邊的 17%，夾在 5～16dp；中間是平的
-            val bevel0 = if (edge) (short * .17f).coerceIn(5f * r.density, 16f * r.density) else 0f
+            // 邊緣是一圈超橢圓的斜面（像磨圓的厚玻璃邊）：斜面的寬度＝短邊的 20%，夾在 6～20dp；中間是平的。
+            // 超橢圓的坡度集中在最外圈，所以比以前的四分之一圓寬一點，看起來的彎曲範圍差不多
+            val bevel0 = if (edge) (short * .20f).coerceIn(6f * r.density, 20f * r.density) else 0f
             val mid = r.tint + .10f * r.hl
             val top = 1f - (1f - mid) * (1f - (.06f + .06f * r.hl))
             val maxX = sw - 1.001f; val maxY = sh - 1.001f
@@ -514,6 +536,7 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                     var dG = 0f     // 取樣偏移（像素，沿著往外的法線；負的＝往裡面）
                     var nx = 0f; var ny = 0f
                     var fres = 0f; var env = 0f
+                    var rimA = 0f; var bandA = 0f; var seamK = 0f
                     if (edge) {
                         // 到圓角矩形邊緣的距離（裡面是負的）與往外的法線
                         val rad = if (cy < 0f) (if (cx < 0f) r.radii[0] else r.radii[1]) else (if (cx < 0f) r.radii[3] else r.radii[2])
@@ -527,26 +550,27 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                         } else if (qx > qy) { d = qx - rc; nx = if (cx < 0f) -1f else 1f } else { d = qy - rc; ny = if (cy < 0f) -1f else 1f }
                         // 斜面的寬度：底部最寬、上緣次之、兩側最窄（玻璃的形狀本身下厚上薄）
                         val bevel = bevel0 * (.75f + .60f * max(ny, 0f) + .15f * max(-ny, 0f))
+                        // 這個像素涵蓋的寬度（像素）：大片面板烘得粗，一個像素涵蓋更寬，細的亮線要在這個範圍裡取平均
+                        val foot = max(q.toFloat(), 1.5f)
                         if (d > -bevel) {
-                            // 斜面的剖面是四分之一圓：高度 h＝B·√(1−(1−t)²)，t＝離邊緣的距離／斜面寬度。越靠邊越陡
+                            // 斜面的剖面是超橢圓：高度 h＝B·(1−(1−t)⁴)^¼，t＝離邊緣的距離／斜面寬度。
+                            // 中間幾乎是平的，坡度集中在最外面那一小圈（以前是四分之一圓，整條斜面都在彎，邊緣糊成一片）
                             var t = -d / bevel
                             if (t < .04f) t = .04f
-                            val w1 = 1f - t
-                            val root = sqrt(1f - w1 * w1)
-                            val slope = w1 / root
-                            // 光線在玻璃裡走的厚度＝這一點的高度＋底下那一層平的玻璃
-                            val thick = bevel * (root + 1.2f)
+                            val hgt = squircleH(t)
+                            val slope = squircleSlope(t)
+                            // 光線在玻璃裡走的厚度＝這一點的高度＋底下那一層平的玻璃；偏移最多兩個斜面寬
+                            val thick = bevel * (hgt + 1.2f)
                             // 折射（Snell）：偏移的方向是往玻璃裡面
-                            dG = -refract(slope, N_G) * thick
+                            dG = max(-refract(slope, N_G) * thick, -2f * bevel)
                             // 反射（Fresnel，Schlick 近似）：越斜的地方反射越多；反射進眼睛的是那盞主光加一點環境光。
-                            // 最陡的那一圈比一個像素還窄，所以在這個像素涵蓋的範圍內取三點平均（大片面板烘得粗，一個像素涵蓋更寬）
-                            val fp = max(q.toFloat(), 1.5f) / bevel
+                            // 最陡的那一圈比一個像素還窄，所以在這個像素涵蓋的範圍內取三點平均
+                            val fp = foot / bevel
                             var fSum = 0f; var rSum = 0f
                             for (kk in -1..1) {
                                 var tt = -d / bevel + kk * .4f * fp
                                 if (tt < .01f) tt = .01f else if (tt > 1f) tt = 1f
-                                val wk = 1f - tt
-                                val sl = wk / sqrt(1f - wk * wk)
+                                val sl = squircleSlope(tt)
                                 val inv = 1f / sqrt(1f + sl * sl)
                                 val om = 1f - inv
                                 val f = R0 + (1f - R0) * om * om * om * om * om
@@ -558,6 +582,23 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                             }
                             fres = fSum / 3f
                             env = rSum / fSum
+                        }
+                        // 厚玻璃的邊（參考 snell-glass 的光影）：離邊緣 12dp 以內。facing＝這段邊緣朝向那盞主光的程度（−1～1）
+                        val dp = r.density
+                        if (-d < 12f * dp) {
+                            val facing = nx * LX2 + ny * LY2
+                            val lit = .5f + .5f * facing
+                            // 髮絲亮邊：最外緣一條 0.6dp 的亮線，整圈都有、朝光的那邊最亮。在這個像素涵蓋的範圍內取三點平均
+                            var line = 0f
+                            for (kk in -1..1) line += exp(-max(-d + kk * .4f * foot, 0f) / (.6f * dp))
+                            rimA = (line / 3f * (.15f + .50f * lit * lit)).coerceIn(0f, 1f)
+                            // 往裡約 6dp 第二道比較柔的反光（只在朝光的那邊），和亮邊之間夾一條淡淡的暗縫
+                            val inset = -d / dp
+                            val bz = (inset - 6f) / 3f
+                            val f0 = max(facing, 0f)
+                            bandA = (exp(-bz * bz) * f0 * sqrt(f0) * .16f).coerceIn(0f, 1f)
+                            val sz = (inset - 2.6f) / 1.2f
+                            seamK = exp(-sz * sz) * .12f * (1f - .5f * lit)
                         }
                     }
                     val k = row + x
@@ -583,10 +624,16 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                     geo.xw[k] = (extra * 65536f).toInt()
                     geo.sh[k] = (shade * 256f).toInt()
                     // 能量守恆：反射掉的部分不再透過來；反射進來的是白光（沒有顏色）
-                    geo.tr[k] = ((1f - fres) * 256f).toInt()
+                    var trF = 1f - fres
+                    var rfF = 255f * fres * env
+                    // 第二道反光、髮絲亮邊：往白色混（透過來的少一點、白光多一點）；暗縫：兩者一起變暗
+                    trF *= 1f - bandA; rfF = rfF * (1f - bandA) + 255f * bandA
+                    trF *= 1f - rimA; rfF = rfF * (1f - rimA) + 255f * rimA
+                    trF *= 1f - seamK; rfF *= 1f - seamK
+                    geo.tr[k] = (trF * 256f).toInt()
                     // 抖色：寫成 8 位元之前加不到一階的規則噪點，大面積的緩漸層不會斷成一條一條
                     val dn = (((x * 5 + y * 11) and 15) + .5f) / 16f
-                    geo.rf[k] = ((255f * fres * env + dn) * 256f).toInt()
+                    geo.rf[k] = ((rfF + dn) * 256f).toInt()
                 }
             }
         }
