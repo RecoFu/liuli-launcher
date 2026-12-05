@@ -73,9 +73,9 @@ data class GlassParams(
     /** 折射率。1＝不偏折，玻璃約 1.5。 */
     val ior: Float = 1.5f,
     /** 玻璃的厚度（dp）：邊緣的視線可以伸到多遠去取它看到的東西。 */
-    val depth: Float = 26f,
+    val depth: Float = 30f,
     /** 磨圓的邊有多寬（dp）：所有的偏折都發生在這一圈。不會超過圓角半徑。 */
-    val bezel: Float = 18f,
+    val bezel: Float = 20f,
     /** 色散：邊緣紅、藍分開多少（紅＝偏移×(1＋色散)，藍＝偏移×(1−色散)）。 */
     val dispersion: Float = .14f,
     /** 中間的霧：0＝清楚、1＝全霧（琉璃原本的樣子）。中間的值是清楚與模糊兩張照比例混合。 */
@@ -84,23 +84,27 @@ data class GlassParams(
      * 磨圓的那一圈有多清楚（0～1）：最外緣是「清楚的背景被折射、色散」佔這個比例，往裡沿著斜面漸淡回霧。
      * 背景的扭曲就是靠這一圈看出來的。snell 的 frost 公式在全霧時只留 15%，看不出扭曲，所以琉璃多了這個參數。
      */
-    val edgeClear: Float = .85f,
+    val edgeClear: Float = 0f,
     /** dark 的煙燻（由上往下）強度。light 用琉璃原本的白霧（liquidGlass 的 tint／highlight），這個不作用。 */
     val wash: Float = .35f,
     /** 透過玻璃看到的顏色飽和度。琉璃的背景小圖在引擎裡已經提高過飽和度（expose，×1.35），所以這裡預設 1。 */
     val saturation: Float = 1f,
 ) {
+    /**
+     * 鏡片模式（預設）：全霧、邊緣不另外變清楚——外觀完全是琉璃原本的霧玻璃，只是霧化的背景在接近邊緣的地方
+     * 像透過鏡片的邊緣一樣被折射拉彎（照 snell 的算法），色散也在同一張上取。不需要清楚的背景。
+     */
+    val lens: Boolean get() = frost >= 1f && edgeClear <= 0f
+
     companion object {
         /**
-         * 一般的玻璃（主畫面的按鈕、磚、時鐘卡、技術宅卡片）：外觀是琉璃原本的霧玻璃，
-         * 磨圓的那一圈（18dp）照 snell 折射清楚的背景、紅藍分開——背景在邊緣被拉彎。
+         * 一般的玻璃（主畫面的按鈕、磚、時鐘卡、技術宅卡片）：鏡片模式——外觀是琉璃原本的霧玻璃，
+         * 磨圓的那一圈（20dp）像鏡片的邊緣，霧化的背景照 snell 的算法被拉彎。
+         * （試過讓邊緣那一圈取清楚的背景：外觀變成一圈透明的框，不如原本的霧玻璃好看。）
          */
         val Default = GlassParams()
-        /**
-         * 大片面板（側邊欄、抽屜、設定面板；面積超過 50 萬像素的自動用這組）：
-         * 這種大小是 ÷4～÷6 粗烘的，清楚的折射細節留不太住，邊緣的清楚影像少一點。
-         */
-        val Panel = GlassParams(edgeClear = .5f)
+        /** 大片面板（側邊欄、抽屜、設定面板；面積超過 50 萬像素的自動用這組）：和一般的一樣。 */
+        val Panel = GlassParams()
     }
 }
 
@@ -134,6 +138,7 @@ val LocalGlassBackdrop = staticCompositionLocalOf { GlassBackdrop(null, { 0L }, 
  *   h(t)＝(1−(1−t)⁴)^¼，垂直往下看的視線照 Snell 定律（[GlassParams.ior]）偏折、落在 [GlassParams.depth] 底下的
  *   「清楚」背景（[GlassBackdrop.sharp]）上，紅、綠、藍沿同一條視線各取一次（偏移 ×(1＋色散)、×1、×(1−色散)）。
  *   清楚的影像在最外緣佔 [GlassParams.edgeClear]，沿斜面往裡漸淡回霧——背景在玻璃邊緣被拉彎、分出紅藍邊，中間還是霧的。
+ *   預設是鏡片模式（[GlassParams.lens]）：不取清楚的背景，直接把霧化的背景在邊緣拉彎——外觀不變，只多了鏡片邊緣的光學變形。
  * 和 snell 不同的地方（都是因為 Mali-470 上不能每格跑著色器）：結果烘成圖、幾何有快取（見 [Geo]），大片面板粗烘；
  * 模糊用背景引擎的全畫面小圖（不是每片各自高斯模糊）；「清楚」的背景解析度是引擎給的（見 BackgroundEngine.sharpScale）。
  *
@@ -549,8 +554,9 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             val out = buf
             val sx = BackdropPixels.w / backdrop.screen.width; val sy = BackdropPixels.h / backdrop.screen.height
             val sw = BackdropPixels.w; val sh = BackdropPixels.h
-            // 清楚的背景：這一張烘的時候從頭到尾用同一份（陣列和大小一起拿，引擎換解析度時不會對不上）
-            val sp = BackdropPixels.sharp
+            // 清楚的背景：這一張烘的時候從頭到尾用同一份（陣列和大小一起拿，引擎換解析度時不會對不上）。
+            // 鏡片模式（全霧、邊緣不另外變清楚）不用它：折射、色散都在霧化的那張上取
+            val sp = if (r.p.lens) null else BackdropPixels.sharp
             val shW = sp?.w ?: sw; val shH = sp?.h ?: sh
             // 清楚的影像在這片玻璃上最多佔多少（中間 1−frost，最外緣再加 15%·frost）：決定清楚的背景要變多少才值得重烘
             val fr = r.p.frost.coerceIn(0f, 1f)
@@ -814,7 +820,8 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                     // 清楚的比例：中間 1−frost；磨圓的那一圈往外漸增到 edgeClear（snell 的 mix(1, .15·edge, frost) 在全霧時只有 15%）
                     geo.idxG[k] = tap(ax + shx, ay + shy, tx, ty, shW, tMaxX, tMaxY, wt); geo.wG[k] = wt[0]
                     val edgeV = 1f - t * t * (3f - 2f * t)
-                    val ks = (((1f - frost) + frost * clear * edgeV) * 256f + .5f).toInt().coerceIn(0, 256)
+                    // 鏡片模式：整片都走這條（這時「清楚的背景」就是霧化的那張），霧化的背景本身在邊緣被拉彎、分出淡淡的紅藍
+                    val ks = if (p.lens) 256 else (((1f - frost) + frost * clear * edgeV) * 256f + .5f).toInt().coerceIn(0, 256)
                     var flags = 0
                     if (ks > 0 && disp != 0f && (shx != 0f || shy != 0f)) {
                         val ri = tap(ax + shx * (1f + disp), ay + shy * (1f + disp), tx, ty, shW, tMaxX, tMaxY, wt); val rw = wt[0]

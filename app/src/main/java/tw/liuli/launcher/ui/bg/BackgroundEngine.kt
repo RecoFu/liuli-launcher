@@ -1226,10 +1226,10 @@ class BackgroundEngine {
          * 玻璃邊緣折射／色散用的「清楚」背景＝玻璃小圖的幾倍（1～4）：2＝240×136（1080p 上一格 8 像素）、4＝480×272（一格 4 像素）。
          * 越大，邊緣折射出來的細節、紅藍分開的色邊越清楚；成本是這張圖要畫的像素（CPU 樣式是軟體繪圖，照像素數成長；
          * 著色器樣式是多畫、多讀回這麼大的一張）。1＝和玻璃小圖一樣大（最省，折射看不太出來）。
-         * 預設 2：樣式的繪圖成本是以前 120×68 的 4 倍（[tw.liuli.launcher.ui.glass.GlassRate] 會照實測的 CPU 自動調低玻璃每秒更新的次數）。
+         * 預設 1：玻璃預設是鏡片模式（GlassParams.lens），只在霧化的那張上取樣，用不到清楚的背景；2 倍時樣式的繪圖成本是 4 倍。
          * adb ACTION=glasssharp:N 可以即時切換比較（不存）。
          */
-        @Volatile var sharpScale = 2
+        @Volatile var sharpScale = 1
         val SHARP_W: Int get() = GLASS_W * sharpScale.coerceIn(1, 4)
         val SHARP_H: Int get() = GLASS_H * sharpScale.coerceIn(1, 4)
         /** 冷啟動等第一個焦點最多多久（毫秒），之後從中央開始擴散。 */
