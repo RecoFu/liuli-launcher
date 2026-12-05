@@ -80,8 +80,8 @@ data class GlassParams(
     val dispersion: Float = .14f,
     /** 0＝清楚、1＝全霧。中間的值是清楚與模糊兩張照比例混合。 */
     val frost: Float = .5f,
-    /** 由上往下的白霧（dark＝煙燻）強度，0～約 1.5。 */
-    val wash: Float = .10f,
+    /** 白霧（light：從左上斜斜往右下漸淡的漸層白；dark：由上往下的煙燻）強度，0～約 1.5。 */
+    val wash: Float = .14f,
     /** 透過玻璃看到的顏色飽和度。琉璃的背景小圖在引擎裡已經提高過飽和度（expose，×1.35），所以這裡預設 1。 */
     val saturation: Float = 1f,
     /** 亮邊與反光的強度。 */
@@ -134,8 +134,10 @@ val LocalGlassBackdrop = staticCompositionLocalOf { GlassBackdrop(null, { 0L }, 
  *   中間幾乎不變形，所有的彎曲都在磨圓的那一圈，往玻璃中間拉。
  * - 色散：紅、綠、藍沿同一條視線各取一次（偏移 ×(1＋色散)、×1、×(1−色散)），在「清楚」的背景（[GlassBackdrop.sharp]）上取。
  * - 霧（[GlassParams.frost]）：清楚的影像與模糊的背景小圖照比例混合，最外緣保留一點清楚的細節。
- * - 飽和度、由上往下的白霧（wash）、Fresnel 反光、髮絲亮邊（0.6dp，整圈都有、朝光的那側最亮）、
- *   往裡約 6dp 第二道柔的反光與中間的暗縫——係數全部照原始碼。
+ * - 飽和度、白霧（wash）、Fresnel 反光、髮絲亮邊（0.6dp）。
+ *   光影是琉璃自己的樣子（docs/ux-design.md 的「玻璃」：白色淡疊色、上緣高光、1dp 厚度邊，不要發光外框）：
+ *   white 從左上斜斜往右下漸淡、亮邊沿同一道斜的漸層（左上亮、右下回亮一點，和焦點的 GlassLit 一樣）、
+ *   斜面反光只留一點。snell 的光澤帶、18 次方高光、第二道反光與暗縫在電視的小按鈕上像 XP 的果凍按鈕，light 不用（dark 照原始碼）。
  * 琉璃自己另外加的：tint／highlight（一層很淡、背景越亮加得越少的白霧）、大片面板的受光（light）、抖色。
  * 和 snell 不同的地方（都是因為 Mali-470 上不能每格跑著色器）：結果烘成圖、幾何有快取（見 [Geo]），大片面板粗烘；
  * 模糊用背景引擎的全畫面小圖（不是每片各自高斯模糊）；「清楚」的背景解析度是引擎給的（見 BackgroundEngine.sharpScale）。
@@ -708,6 +710,9 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
             // vec2 lightDir = normalize(uLight);
             val lgl = sqrt(lgx * lgx + lgy * lgy)
             lgx /= lgl; lgy /= lgl
+            // 漸層白的方向：從光那一側往對面（預設左上 → 右下）
+            val diagX = max(-lgx, 0f) + .001f; val diagY = max(-lgy, 0f) + .001f
+            val diagL = r.w * diagX + r.h * diagY
             // float light = (uTone < 0.5 ? 1.0 : 0.55) * uShine;
             val lightK = (if (dark) .55f else 1f) * shine
             // 琉璃自己的那層白霧（tint／highlight）；dark 時不用（wash 往煙燻色洗，和白霧混不起來）
@@ -726,13 +731,19 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                 // light：clamp((0.2 + 0.06 * uFrost + 0.78 * pow(1.0 - y, 0.85)) * uWash, 0.0, 1.0) 往白色混
                 // dark ：clamp((0.25 + 0.5 * pow(1.0 - y, 1.3)) * uWash, 0.0, 1.0) 往 vec3(0.02) 混
                 val yn = (py / r.h).coerceIn(0f, 1f)
-                val washA = (if (dark) (.25f + .5f * (1f - yn).pow(1.3f)) * wash
-                    else (.2f + .06f * frost + .78f * (1f - yn).pow(.85f)) * wash).coerceIn(0f, 1f)
+                // light：琉璃改成「從左上斜斜照進來的漸層白」（見下面每個像素的 sd），不是 snell 由上往下的一層——
+                // 照搬由上往下、再加 snell 的光澤帶，按鈕上緣是一道硬的白弧，看起來像 XP 的果凍按鈕
+                val washDark = (.25f + .5f * (1f - yn).pow(1.3f)) * wash
                 val row = y * bw
                 for (x in 0 until bw) {
                     val px = (x + .5f) * q
                     val cx = px - hw
                     val k = row + x
+                    // 沿著光的方向（左上 → 右下）在這片玻璃上走到哪裡：0＝左上角、1＝右下角
+                    val sd = ((px * diagX + py * diagY) / diagL).coerceIn(0f, 1f)
+                    val sdi = 1f - sd
+                    val washA = if (dark) washDark.coerceIn(0f, 1f)
+                        else (wash * (.15f + .85f * sdi * sdi * sdi)).coerceIn(0f, 1f)
                     var shx = 0f; var shy = 0f      // 取樣偏移（實體像素）
                     var t = 1f
                     var addA = 0f; var rimA = 0f; var bandA = 0f; var seamK = 0f
@@ -786,7 +797,8 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                             val facing = ox * lgx + oy * lgy
                             val fp = max(facing, 0f); val fn = max(-facing, 0f)
                             val key = fp * fp; val fill = fn * fn * .12f
-                            addA = fres * (key + fill) * .3f * lightK + fres * fp.pow(18f) * .35f * lightK
+                            // 琉璃：斜面的反光只留很淡的一點（snell 的 ×0.3 加 18 次方高光，在電視的小按鈕上是一道亮白的光澤弧，像 XP）
+                            addA = fres * (key + fill) * .08f * lightK
                             // Hairline rim: bright all round, brightest on the side facing the light.
                             // float line = exp(-max(-d, 0.0) / (0.6 * uDpr)); float lit = 0.5 + 0.5 * facing;
                             // float rim = (uTone < 0.5 ? mix(0.25, 0.8, lit * lit) : mix(0.08, 0.45, lit * lit)) * uShine;
@@ -801,7 +813,10 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                             }
                             val lit = .5f + .5f * facing
                             val l2 = lit * lit
-                            val rim = (if (dark) .08f + (.45f - .08f) * l2 else .25f + (.8f - .25f) * l2) * shine
+                            // 琉璃：亮邊的強弱照位置走一道斜的漸層（和焦點的亮邊 GlassLit 同一個樣子：左上最亮、中段淡、右下回亮一點），
+                            // 不照每段邊的朝向——照朝向的話，圓角那一小段會突然亮起來，像一顆塑膠鈕
+                            val rim = if (dark) (.08f + (.45f - .08f) * l2) * shine
+                                else (.10f + .38f * sdi * sdi + .10f * sd * sd * sd) * shine
                             rimA = (line * rim).coerceIn(0f, 1f)
                             // Thick glass catches a second, softer reflection a few px inside the rim, with a faint dark seam between the two.
                             // float inset = -d / uDpr;
@@ -811,8 +826,11 @@ private class GlassBake(private val backdrop: GlassBackdrop, private val edge: B
                             val inset = -d / dpr
                             val bz = (inset - 6f) / 3f
                             val sz = (inset - 2.6f) / 1.2f
-                            bandA = (exp(-bz * bz) * fp * sqrt(fp) * (if (dark) .1f else .2f) * shine).coerceIn(0f, 1f)
-                            seamK = exp(-sz * sz) * (if (dark) .18f else .10f) * (1f - .5f * lit)
+                            // 琉璃：第二道反光和暗縫拿掉（亮線＋暗縫＋亮帶疊在一起，就是 XP 按鈕的立體邊）；dark 照 snell
+                            if (dark) {
+                                bandA = (exp(-bz * bz) * fp * sqrt(fp) * .1f * shine).coerceIn(0f, 1f)
+                                seamK = exp(-sz * sz) * .18f * (1f - .5f * lit)
+                            }
                         }
                     }
                     // Red bends less than blue: split the channels along the same ray.
