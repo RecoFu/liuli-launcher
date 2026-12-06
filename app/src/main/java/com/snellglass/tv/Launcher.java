@@ -240,7 +240,8 @@ final class Launcher {
     private boolean minimal, bounced;
     private float minT, idleT, driftT, bpx, bpy, bvx, bvy, revealT = -1f;
     private int swallow;
-    private float liveT, introT;
+    private float liveT, introT, dimK = 1f, panelDim = 1f;
+    private GlassRenderer.Tex discTex;
     private GlassRenderer.Tex[] cornerTex;
     private int bakedR = -1;
     private long minute = -1;
@@ -882,6 +883,9 @@ final class Launcher {
         r.opaque[1] = (DR_TOP + dy) * u + rd + 2f;
         r.opaque[2] = solid ? DR_W * u - 4f : 0f;
         r.opaque[3] = H;
+        // 壓暗：面板後面 35%、簡潔模式的微光。背景在貼到螢幕那一趟直接乘，介面的貼圖畫的時候乘
+        panelDim = 1f - 0.35f * Math.max(0f, Math.min(1f, panelS.x));
+        r.bgGain = panelDim * (1f - SCRIM[conf.dim] * minT);
         if (r.epoch != bakedEpoch) bake();
         if (conf.frameR != bakedR || (cornerTex != null && cornerTex[0] != null && cornerTex[0].epoch != r.epoch)) bakeFrame();
         if (panelDirty && shown != null) {
@@ -915,9 +919,11 @@ final class Launcher {
 
     void draw() {
         float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f);
+        dimK = panelDim;
         if (home > 0.01f) drawHome(home);
         if (minT > 0f) drawMinimal();
         if (drawerS.x > 0.01f) drawDrawer();
+        dimK = 1f;
         if (panelS.x > 0.01f) drawPanel();
         if (r.fps > 0 && panelS.x > 0.5f) {
             fpsTxt.set(r.fps + " fps");
@@ -928,7 +934,6 @@ final class Launcher {
 
     /** 簡潔模式：左下時間與日期、右下天氣，各自用一兩分鐘的週期慢慢飄（防烙印）；整個畫面可以壓暗。 */
     private void drawMinimal() {
-        if (conf.dim > 0) r.fill(0, 0, W, H, 0f, 0f, 0f, SCRIM[conf.dim] * minT);
         float v = Math.max(0f, Math.min(1f, (minT - 0.35f) / 0.65f));
         if (v < 0.01f) return;
         float k = conf.drift ? 1f : 0f, w1 = driftT * 6.2831853f / 97f, w2 = driftT * 6.2831853f / 71f;
@@ -995,8 +1000,10 @@ final class Launcher {
         text(city, ox - city.w, oy + 96f, al * 0.62f);
         // 圓形按鈕
         r.glass(netG);
+        shade(netI, al);
         icon(wifiTex, netI, al);
         r.glass(gearG);
+        shade(gearI, al);
         icon(gearTex, gearI, al);
         // 常用列：焦點那一張最後畫，蓋在鄰居上面
         for (int pass = 0; pass < 2; pass++) {
@@ -1016,6 +1023,13 @@ final class Launcher {
             prep(hint);
             text(hint, DW * 0.5f - hint.w * 0.5f, 498f, al * 0.6f);
         }
+    }
+
+    /** 面板開著時圓形按鈕的玻璃也要跟著暗下來（玻璃本身不吃壓暗）。 */
+    private void shade(Item it, float al) {
+        if (dimK > 0.995f) return;
+        float s = it.w * it.s.x;
+        r.sprite(discTex, (it.cx() - s * 0.5f) * u, (it.cy() - s * 0.5f) * u, s * u, s * u, 0f, 0f, 0f, (1f - dimK) * al);
     }
 
     private void icon(GlassRenderer.Tex t, Item it, float al) {
@@ -1048,6 +1062,11 @@ final class Launcher {
         text(sWeather, DW - GRID_X - sWeather.w, 51f, st * 0.8f);
 
         r.glass(drawerG);
+        if (dimK < 0.995f) {      // 抽屜開著又開面板（App 的選單）：抽屜的玻璃補上壓暗，圓角的兩個小方塊不補
+            float rd = drawerG.r[0], x0 = DR_X * u, y0 = (DR_TOP + dy) * u, w0 = DR_W * u;
+            r.fill(x0 + rd, y0, w0 - 2f * rd, rd, 0f, 0f, 0f, (1f - dimK) * al);
+            r.fill(x0, y0 + rd, w0, H - y0 - rd, 0f, 0f, 0f, (1f - dimK) * al);
+        }
         prep(drTitle);
         prep(drCount);
         prep(drHint);
@@ -1076,16 +1095,6 @@ final class Launcher {
 
     private void drawPanel() {
         float open = panelS.x, al = Math.min(1f, open * 1.6f), px = (1f - open) * (PW + 30f);
-        // 後面壓暗：面板蓋住的地方不必畫（只補四個圓角外的小方塊），少一大片混色
-        float sa = 0.35f * Math.min(1f, open), sx = (PX + px) * u, sy = PY * u, sw = PW * u, sh = PH * u, cr = panelG.r[0] + u;
-        r.fill(0, 0, sx, H, 0f, 0f, 0f, sa);
-        r.fill(sx, 0, W - sx, sy, 0f, 0f, 0f, sa);
-        r.fill(sx, sy + sh, W - sx, H - sy - sh, 0f, 0f, 0f, sa);
-        r.fill(sx + sw, sy, Math.max(0f, W - sx - sw), sh, 0f, 0f, 0f, sa);
-        r.fill(sx, sy, cr, cr, 0f, 0f, 0f, sa);
-        r.fill(sx + sw - cr, sy, cr, cr, 0f, 0f, 0f, sa);
-        r.fill(sx, sy + sh - cr, cr, cr, 0f, 0f, 0f, sa);
-        r.fill(sx + sw - cr, sy + sh - cr, cr, cr, 0f, 0f, 0f, sa);
         r.glass(panelG);
         if (shown != null && !shown.rows.isEmpty()) {
             spr(hlTex, PX + px + 10f, PY + hlY.x, PW - 20f, ROW_H, al * 0.15f);
@@ -1094,7 +1103,7 @@ final class Launcher {
     }
 
     private void spr(GlassRenderer.Tex t, float x, float y, float w, float h, float a) {
-        r.sprite(t, x * u, y * u, w * u, h * u, a);
+        r.sprite(t, x * u, y * u, w * u, h * u, dimK, dimK, dimK, a);
     }
 
     // ---------------------------------------------------------------- 文字與圖示
@@ -1133,7 +1142,7 @@ final class Launcher {
     private void text(Txt t, float x, float y, float a) {
         prep(t);
         if (t.tex == null) return;
-        r.sprite(t.tex, x * u - t.pad, y * u - t.pad, t.tex.w, t.tex.h, a);
+        r.sprite(t.tex, x * u - t.pad, y * u - t.pad, t.tex.w, t.tex.h, dimK, dimK, dimK, a);
     }
 
     /** 固定的小圖：焦點外框、面板的亮條、圖示。GL 環境重建或解析度變了就重畫。 */
@@ -1163,6 +1172,11 @@ final class Launcher {
         b = Bitmap.createBitmap(Math.round((PW - 20f) * u), Math.round(ROW_H * u), Bitmap.Config.ARGB_8888);
         new Canvas(b).drawRoundRect(new RectF(0, 2f * u, b.getWidth(), b.getHeight() - 2f * u), 14f * u, 14f * u, p);
         hlTex = r.tex(b);
+        b.recycle();
+        // 圓形按鈕的壓暗
+        b = Bitmap.createBitmap(Math.round(44f * u), Math.round(44f * u), Bitmap.Config.ARGB_8888);
+        new Canvas(b).drawCircle(b.getWidth() * 0.5f, b.getWidth() * 0.5f, b.getWidth() * 0.5f, p);
+        discTex = r.tex(b);
         b.recycle();
         // 齒輪
         int n = Math.round(44f * u);

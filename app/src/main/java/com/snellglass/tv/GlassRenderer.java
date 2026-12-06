@@ -101,6 +101,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private Target q1, scene;
     private float bgDt;
     private boolean skipBg;
+    /** 背景貼到螢幕時的亮度（面板後面的壓暗、簡潔模式的微光都併在這一趟，不另外蓋一層半透明的黑）。 */
+    float bgGain = 1f;
+    private float wallGain = 1f;
     private int bgPhase;
     private int sceneStyle = -1, sceneEpoch = -1;
     private final Target[] qb = new Target[Conf.GROUPS];
@@ -382,6 +385,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glViewport(0, 0, W, H);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
         GLES20.glEnableVertexAttribArray(1);
+        wallGain = bgGain;
         if (opaque[2] > 0f) {
             // 被不透明玻璃整個蓋住的那一塊不貼：分成上、下、左、右四條
             int ox = clampI(Math.round(opaque[0]), 0, W), oy = clampI(Math.round(opaque[1]), 0, H);
@@ -395,6 +399,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         } else {
             drawWall(1f);
         }
+        wallGain = 1f;
         GLES20.glDisableVertexAttribArray(1);
 
         // 介面
@@ -688,6 +693,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         wallUv.put(wallUvA).position(0);
         GLES20.glUseProgram(texProg.id);
         GLES20.glUniform1i(texProg.u("uWall"), 0);
+        GLES20.glUniform1f(texProg.u("uGain"), wallGain);
         GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 0, wallPos);
         GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 0, wallUv);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
