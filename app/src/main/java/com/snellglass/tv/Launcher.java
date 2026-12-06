@@ -174,7 +174,7 @@ final class Launcher {
         Runnable onBack, onMove;
         Painter painter;
         Adj dir;                          // 沒有列的頁：方向鍵交給它
-        boolean previewDrawer, live;      // live：每秒重新整理一次（系統資訊）
+        boolean previewDrawer, live, bright;   // bright：這一頁在挑背景，後面不壓暗（預覽要跟平常一樣）      // live：每秒重新整理一次（系統資訊）
 
         Page(String title, String sub, Fill fill) {
             this.title = title;
@@ -241,7 +241,7 @@ final class Launcher {
     private boolean minimal, bounced;
     private float minT, idleT, driftT, bpx, bpy, bvx, bvy, revealT = -1f;
     private int swallow;
-    private float liveT, introT, dimK = 1f, panelDim = 1f;
+    private float liveT, introT, dimK = 1f, panelDim = 1f, brightK;
     private GlassRenderer.Tex discTex;
     private GlassRenderer.Tex[] cornerTex;
     private int bakedR = -1;
@@ -739,8 +739,7 @@ final class Launcher {
         } else if (zone == DRAWER) {
             closeDrawer();
         } else if (!dock.isEmpty()) {
-            zone = DOCK;
-            dockSel = 0;
+            zone = DOCK;                 // 回到常用列上次停留的那一個
             focusChanged(0, 0);
         }
     }
@@ -1188,7 +1187,9 @@ final class Launcher {
         if (wxDirty || (wxTex != null && wxTex.epoch != r.epoch)) bakeWx();
         host.update(dt, full, this, r, W, H, u);
         // 壓暗：面板後面 35%、簡潔模式的微光。背景在貼到螢幕那一趟直接乘，介面的貼圖畫的時候乘
-        panelDim = 1f - 0.35f * Math.max(0f, Math.min(1f, panelS.x));
+        boolean bright = !stack.isEmpty() && stack.get(stack.size() - 1).bright;
+        brightK += ((bright ? 1f : 0f) - brightK) * Math.min(1f, dt * 8f);
+        panelDim = 1f - 0.35f * (1f - brightK) * Math.max(0f, Math.min(1f, panelS.x));
         r.bgGain = panelDim * (1f - SCRIM[conf.dim] * minT);
         if (r.epoch != bakedEpoch) bake();
         if (conf.frameR != bakedR || (cornerTex != null && cornerTex[0] != null && cornerTex[0].epoch != r.epoch)) bakeFrame();

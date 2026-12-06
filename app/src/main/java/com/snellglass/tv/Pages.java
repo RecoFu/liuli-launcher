@@ -31,6 +31,7 @@ final class Pages {
 
     private Launcher.Page appearance() {
         return new Launcher.Page("外觀", null, p -> {
+            p.bright = true;
             p.nav("背景樣式", null, () -> ui.open(bgStyle())).val = () -> (conf.bgRandom ? "隨機・" : "") + Backdrop.NAMES[conf.bg];
             if (BgParams.PARS[conf.bg].length > 0) p.nav("背景參數", Backdrop.NAMES[conf.bg] + " 的細部調整", () -> ui.open(bgParams(conf.bg)));
             toggle(p, "自動色彩", "背景顏色跟著焦點上的 App", () -> conf.follow, () -> conf.follow = !conf.follow);
@@ -55,6 +56,7 @@ final class Pages {
         final int before = conf.bg;
         final boolean[] kept = {false};
         Launcher.Page page = new Launcher.Page("背景樣式", "上下移動直接預覽　確定：選用　返回：取消", p -> {
+            p.bright = true;
             Launcher.Row rnd = p.nav("隨機", "每次重新啟動時換一個", () -> ui.open(randomPool()));
             rnd.val = () -> conf.bgRandom ? "使用中・" + conf.pool.size() + " 個" : conf.pool.size() + " 個";
             for (int i = 0; i < Backdrop.COUNT; i++) {
@@ -79,6 +81,7 @@ final class Pages {
 
     private Launcher.Page randomPool() {
         return new Launcher.Page("隨機背景", "勾選要加入隨機的樣式", p -> {
+            p.bright = true;
             Launcher.Row use = p.add("使用隨機", "從 " + conf.pool.size() + " 個樣式裡抽");
             use.val = () -> conf.bgRandom ? "開" : "關";
             use.adj = (dir, rep) -> conf.bgRandom = !conf.bgRandom;
@@ -125,6 +128,7 @@ final class Pages {
 
     private Launcher.Page timeOfDay() {
         return new Launcher.Page("時光", "玉山星軌等會隨時間變化的背景", p -> {
+            p.bright = true;
             Launcher.Row m = p.add("時間", null);
             m.val = () -> conf.timeFixed < 0 ? "實時" : "固定";
             m.adj = (dir, rep) -> conf.timeFixed = conf.timeFixed < 0 ? conf.timeSim : -1;
@@ -212,6 +216,7 @@ final class Pages {
 
     private Launcher.Page bgParams(final int style) {
         return new Launcher.Page("背景參數", Backdrop.NAMES[style], p -> {
+            p.bright = true;
             BgParams.Par[] ps = BgParams.PARS[style];
             for (int i = 0; i < ps.length; i++) {
                 final int k = i;
