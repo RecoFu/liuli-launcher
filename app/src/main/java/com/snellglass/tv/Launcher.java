@@ -1110,6 +1110,10 @@ final class Launcher {
             Item it = dockItems.get(dockSel);
             float cx = Math.max(16f + appName.w * 0.5f, Math.min(DW - 16f - appName.w * 0.5f, it.x + it.w * 0.5f));
             text(appName, cx - appName.w * 0.5f, 426f, al * it.fa);
+        }
+        // 底下的提示：常用列是空的時候說明怎麼加
+        hint.set(dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
+        if (zone == DOCK || dock.isEmpty()) {
             prep(hint);
             text(hint, DW * 0.5f - hint.w * 0.5f, 498f, al * 0.6f);
         }
