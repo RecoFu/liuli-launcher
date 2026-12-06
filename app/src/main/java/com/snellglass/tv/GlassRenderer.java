@@ -99,6 +99,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private int wallTex;
     private Tex white;
     private Target q1, scene;
+    private float bgDt;
+    private boolean skipBg;
+    private int bgPhase;
+    private int sceneStyle = -1, sceneEpoch = -1;
     private final Target[] qb = new Target[Conf.GROUPS];
     final Backdrop backdrop = new Backdrop();
     private int bgStyle;
@@ -190,6 +194,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         q1 = target(q1, qw, qh);
         for (int i = 0; i < qb.length; i++) qb[i] = target(qb[i], qw, qh);
         scene = target(scene, W, H);
+        sceneStyle = -1;
         backdrop.resize(W, H);
         ui.resize(W, H);
     }
@@ -244,10 +249,24 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             wc[0] = gwx; wc[1] = gwy; wc[2] = w0;
         } else {
             // 其他背景先畫進一張和螢幕一樣大的貼圖，玻璃從那張取樣，貼圖座標就是螢幕座標
-            backdrop.pv = conf.bgPar;
-            backdrop.sat = ui.bgSat;
-            if (ui.takePulse()) backdrop.pulse = 1f;
-            backdrop.update(bgStyle, dt, ws, ui.bgHue, ui.bgX, ui.bgY, ui.takeBounce());
+            // 頂點很多的背景（玉山約三萬四千個頂點，這台電視一格算不完）隔一格才重畫一次：背景那張圖留著沿用，
+            // 介面與玻璃照樣每格畫。星軌與山嵐動得慢，30fps 看不出差別
+            bgDt += dt;
+            // 抽屜或面板開著時玻璃本身就吃掉不少，背景再放慢成每三格一次
+            boolean big = false;
+            for (int i = 0; i < ui.glasses.size(); i++) {
+                Glass g = ui.glasses.get(i);
+                if (g.visible && g.alpha > 0.002f && (float) g.w * g.h > 0.08f * W * H) big = true;
+            }
+            bgPhase = (int) (frameNo % (big ? 3 : 2));
+            skipBg = bgStyle == Backdrop.YUSHAN && bgPhase != 0 && sceneStyle == bgStyle && sceneEpoch == epoch;
+            if (!skipBg) {
+                backdrop.pv = conf.bgPar;
+                backdrop.sat = ui.bgSat;
+                if (ui.takePulse()) backdrop.pulse = 1f;
+                backdrop.update(bgStyle, bgDt, ws, ui.bgHue, ui.bgX, ui.bgY, ui.takeBounce());
+                bgDt = 0f;
+            }
             nx[0] = 1f / W; nx[1] = 0f; nx[2] = 0f;
             ny[0] = 0f; ny[1] = 1f / H; ny[2] = 0f;
             wc[0] = 0f; wc[1] = 0f; wc[2] = 1f;
@@ -291,9 +310,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glEnableVertexAttribArray(1);
         bound = 0;
 
-        if (!wallBg) {
+        if (!wallBg && !skipBg) {
             bind(scene);
             backdrop.draw(-1f);
+            sceneStyle = bgStyle;
+            sceneEpoch = epoch;
         }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
 
@@ -309,7 +330,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 if (g.group != grp || !g.visible || g.alpha <= 0.002f) continue;
                 // 大片玻璃（抽屜、面板）停著不動時，模糊圖隔一格才更新一次：背景動得慢，看不出來，省下一半
                 boolean still = g.blurCx == g.cx && g.blurCy == g.cy && g.blurSigma == sigma && g.blurEpoch == epoch;
-                if (still && g.w * g.h > 0.08f * W * H && ((frameNo + i) & 1) == 0) continue;
+                boolean halfBg = sceneStyle == Backdrop.YUSHAN && !wallBg;
+                if (halfBg) {
+                    // 背景隔格重畫時：停著的玻璃只在背景沒重畫的那一格更新模糊（把兩件重的事錯開）
+                    if (still && bgPhase != 1) continue;
+                } else if (still && g.w * g.h > 0.08f * W * H && ((frameNo + i) & 1) == 0) continue;
                 g.blurCx = g.cx;
                 g.blurCy = g.cy;
                 g.blurSigma = sigma;
