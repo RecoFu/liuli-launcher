@@ -1,5 +1,6 @@
 package com.snellglass.tv;
 
+import com.nlf.calendar.JieQi;
 import com.nlf.calendar.Lunar;
 import com.nlf.calendar.LunarMonth;
 import com.nlf.calendar.LunarTime;
@@ -7,129 +8,222 @@ import com.nlf.calendar.Solar;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashMap;
 import java.util.List;
 
 /**
- * 農民曆：農曆日期、節氣、宜忌、沖煞、吉時、節日。農曆的一天從 23:00（子時）起算，國曆節日照國曆。
- * 曆法由 lunar 函式庫算（輸出簡體字，這裡用小對照表轉成正體）。一天只算一次。
+ * 農民曆：農曆日期、節氣、宜忌、沖煞、吉時、節日。曆法由 lunar 函式庫算（輸出簡體字，這裡用小對照表轉成正體）。
+ * 一個 Almanac 是「某個國曆日」的資料；主畫面用 [now]：農曆的一天從 23:00（子時）起算，國曆節日照國曆。
  */
 final class Almanac {
-    String year = "";        // 丙午年（馬）
+    int y, m, d;             // 國曆
+    String year = "";        // 丙午年
+    String zodiac = "";      // 馬
+    String month = "";       // 十月 / 閏六月
+    String dayText = "";     // 廿九
     String date = "";        // 十月廿九
-    String term;             // 今天是節氣才有
+    int lunarMonth, day;     // 農曆月（閏月為負）、日
+    boolean monthEnd;
+    String term;             // 這一天是節氣才有
     String nextTerm = "";    // 冬至　12月22日
-    String yi = "", ji = "", chong = "", hours = "";
-    String festival;         // 今天的節日（可能好幾個，用・隔開）
-    int day;                 // 農曆日
+    final List<String> yiList = new ArrayList<>(), jiList = new ArrayList<>(), fests = new ArrayList<>();
+    String chong = "", hours = "";
+    String festival;         // 節日（好幾個用・隔開），沒有是 null
+    // 主畫面用
+    String tag;              // 金色標籤：今天的節日／初一十五／節氣，都沒有就看明天
+    String shichen = "";     // 現在的時辰
 
-    /** 主畫面第二行：今天最值得提的一件事，沒有就給宜忌。 */
-    String line() {
-        if (festival != null) return festival;
-        if (day == 1 || day == 15) return "今日" + (day == 1 ? "初一" : "十五") + "・拜拜";
-        if (term != null) return "今日" + term;
-        String a = head(yi, 3), b = head(ji, 2);
-        if (a.isEmpty() && b.isEmpty()) return "";
-        return (a.isEmpty() ? "" : "宜 " + a) + (a.isEmpty() || b.isEmpty() ? "" : "　") + (b.isEmpty() ? "" : "忌 " + b);
+    boolean baiBai() {
+        return day == 1 || day == 15;
     }
 
-    private static String head(String s, int n) {
-        String[] p = s.split("・");
+    boolean zuoYa() {
+        return day == 2 || day == 16;
+    }
+
+    /** 月曆格子的小字：節日 > 節氣 > 初一顯示月份 > 農曆日。 */
+    String cell() {
+        if (!fests.isEmpty()) return fests.get(0);
+        if (term != null) return term;
+        return day == 1 ? month : dayText;
+    }
+
+    boolean cellGold() {
+        return !fests.isEmpty() || term != null;
+    }
+
+    static String head(List<String> l, int n) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < p.length && i < n; i++) {
-            if (p[i].isEmpty()) continue;
-            if (sb.length() > 0) sb.append("・");
-            sb.append(p[i]);
-        }
-        return sb.toString();
+        for (int i = 0; i < l.size() && i < n; i++) sb.append(i > 0 ? "・" : "").append(l.get(i));
+        return sb.length() == 0 ? "—" : sb.toString();
     }
 
-    private static long cacheKey = -1;
-    private static Almanac cache;
+    static String shiChen(int hour) {
+        return "子丑寅卯辰巳午未申酉戌亥".charAt(((hour + 1) / 2) % 12) + "時";
+    }
 
-    static Almanac of(Calendar now) {
-        Calendar l = (Calendar) now.clone();
-        if (l.get(Calendar.HOUR_OF_DAY) >= 23) l.add(Calendar.DAY_OF_MONTH, 1);
-        long key = (now.get(Calendar.YEAR) * 400L + now.get(Calendar.DAY_OF_YEAR)) * 2 + (now.get(Calendar.HOUR_OF_DAY) >= 23 ? 1 : 0);
-        if (key == cacheKey && cache != null) return cache;
-        Almanac a = new Almanac();
+    private static final HashMap<Integer, Almanac> cache = new HashMap<>();
+
+    /** 只看算過的；還沒算就回 null（不等正在算的那一天）。 */
+    static Almanac peek(int y, int m, int d) {
+        return done.get(y * 500 + m * 32 + d);
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Almanac> done = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 某個國曆日的農民曆（整天，不管子時換日）。算過的留著。 */
+    static synchronized Almanac day(int y, int m, int d) {
+        int key = y * 500 + m * 32 + d;
+        Almanac a = cache.get(key);
+        if (a != null) return a;
+        if (cache.size() > 400) {
+            cache.clear();
+            done.clear();
+        }
+        a = new Almanac();
+        a.y = y;
+        a.m = m;
+        a.d = d;
         try {
-            Lunar lu = Solar.fromYmd(l.get(Calendar.YEAR), l.get(Calendar.MONTH) + 1, l.get(Calendar.DAY_OF_MONTH)).getLunar();
+            Lunar lu = Solar.fromYmd(y, m, d).getLunar();
             a.day = lu.getDay();
-            a.year = lu.getYearInGanZhi() + "年（" + hant(lu.getYearShengXiao()) + "）";
-            a.date = hant(lu.getMonthInChinese()) + "月" + hant(lu.getDayInChinese());
+            a.lunarMonth = lu.getMonth();
+            a.year = lu.getYearInGanZhi() + "年";
+            a.zodiac = hant(lu.getYearShengXiao());
+            a.month = hant(lu.getMonthInChinese()) + "月";
+            a.dayText = hant(lu.getDayInChinese());
+            a.date = a.month + a.dayText;
             String jq = lu.getJieQi();
             a.term = jq == null || jq.isEmpty() ? null : hant(jq);
             // 下一個節氣：從明天算起（今天就是節氣時不要再報今天）
-            Calendar t = (Calendar) l.clone();
+            Calendar t = Calendar.getInstance();
+            t.clear();
+            t.set(y, m - 1, d);
             t.add(Calendar.DAY_OF_MONTH, 1);
-            com.nlf.calendar.JieQi nj = Solar.fromYmd(t.get(Calendar.YEAR), t.get(Calendar.MONTH) + 1, t.get(Calendar.DAY_OF_MONTH)).getLunar().getNextJieQi(true);
+            JieQi nj = Solar.fromYmd(t.get(Calendar.YEAR), t.get(Calendar.MONTH) + 1, t.get(Calendar.DAY_OF_MONTH)).getLunar().getNextJieQi(true);
             Solar ns = nj.getSolar();
             a.nextTerm = hant(nj.getName()) + "　" + ns.getMonth() + "月" + ns.getDay() + "日";
-            a.yi = join(lu.getDayYi());
-            a.ji = join(lu.getDayJi());
+            for (String s : lu.getDayYi()) a.yiList.add(hant(s));
+            for (String s : lu.getDayJi()) a.jiList.add(hant(s));
             a.chong = "沖" + hant(lu.getDayChongShengXiao()) + "　煞" + hant(lu.getDaySha());
             StringBuilder h = new StringBuilder();
             List<LunarTime> ts = lu.getTimes();
             for (int i = 0; i < ts.size() && i < 12; i++) {
-                if ("吉".equals(ts.get(i).getTianShenLuck())) h.append(h.length() > 0 ? " " : "").append(ts.get(i).getZhi());
+                if ("吉".equals(ts.get(i).getTianShenLuck())) h.append(h.length() > 0 ? "　" : "").append(ts.get(i).getZhi());
             }
-            a.hours = h.toString();
-
-            // 節日：農曆的照農曆日（23:00 換日），國曆的照國曆
-            List<String> f = new ArrayList<>();
-            int lm = lu.getMonth(), ld = lu.getDay();
-            if (lm == 1 && ld == 1) f.add("春節");
-            if (lm == 1 && ld == 15) f.add("元宵節");
-            if (lm == 5 && ld == 5) f.add("端午節");
-            if (lm == 7 && ld == 7) f.add("七夕");
-            if (lm == 7 && ld == 15) f.add("中元節");
-            if (lm == 8 && ld == 15) f.add("中秋節");
-            if (lm == 9 && ld == 9) f.add("重陽節");
-            if (lm == 12 && ld == 8) f.add("臘八節");
-            if (lm == 12) {
-                LunarMonth mm = LunarMonth.fromYm(lu.getYear(), 12);
-                if (mm != null && ld == mm.getDayCount()) f.add("除夕");
-            }
-            int sm = now.get(Calendar.MONTH) + 1, sd = now.get(Calendar.DAY_OF_MONTH);
-            if (sm == 1 && sd == 1) f.add("元旦");
-            if (sm == 2 && sd == 14) f.add("情人節");
-            if (sm == 2 && sd == 28) f.add("和平紀念日");
-            if (sm == 4 && sd == 4) f.add("兒童節");
-            if (sm == 5 && sd == 1) f.add("勞動節");
-            if (sm == 9 && sd == 28) f.add("教師節");
-            if (sm == 10 && sd == 10) f.add("國慶日");
-            if (sm == 12 && sd == 25) f.add("聖誕節");
-            if (sm == 12 && sd == 31) f.add("跨年夜");
-            if (sm == 5 && now.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY && sd >= 8 && sd <= 14) f.add("母親節");
-            if (sm == 8 && sd == 8) f.add("父親節");
-            if (!f.isEmpty()) {
-                StringBuilder sb = new StringBuilder();
-                for (String s : f) sb.append(sb.length() > 0 ? "・" : "").append(s);
-                a.festival = sb.toString();
-            }
+            a.hours = h.length() == 0 ? "—" : h.toString();
+            int lm = a.lunarMonth, ld = a.day;
+            LunarMonth mm = LunarMonth.fromYm(lu.getYear(), lm);
+            a.monthEnd = mm != null && ld == mm.getDayCount();
+            // 國曆節日
+            add(a, m == 1 && d == 1, "元旦");
+            add(a, m == 2 && d == 14, "西洋情人節");
+            add(a, m == 2 && d == 28, "和平紀念日");
+            add(a, m == 3 && d == 8, "婦女節");
+            add(a, m == 3 && d == 12, "植樹節");
+            add(a, m == 4 && d == 4, "兒童節");
+            add(a, m == 5 && d == 1, "勞動節");
+            t.clear();
+            t.set(y, m - 1, d);
+            add(a, m == 5 && t.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY && d >= 8 && d <= 14, "母親節");
+            add(a, m == 8 && d == 8, "父親節");
+            add(a, m == 9 && d == 28, "教師節");
+            add(a, m == 10 && d == 10, "國慶日");
+            add(a, m == 10 && d == 25, "臺灣光復節");
+            add(a, m == 10 && d == 31, "萬聖節");
+            add(a, m == 12 && d == 24, "平安夜");
+            add(a, m == 12 && d == 25, "聖誕節");
+            add(a, m == 12 && d == 31, "跨年夜");
+            // 農曆節日（閏月不算）
+            add(a, lm == 1 && ld == 1, "春節");
+            add(a, lm == 1 && ld == 2, "回娘家");
+            add(a, lm == 1 && ld == 9, "天公生");
+            add(a, lm == 1 && ld == 15, "元宵節");
+            add(a, lm == 2 && ld == 2, "土地公生");
+            add(a, lm == 3 && ld == 23, "媽祖生");
+            add(a, lm == 5 && ld == 5, "端午節");
+            add(a, lm == 7 && ld == 1, "開鬼門");
+            add(a, lm == 7 && ld == 7, "七夕");
+            add(a, lm == 7 && ld == 15, "中元節");
+            add(a, lm == 7 && a.monthEnd, "關鬼門");
+            add(a, lm == 8 && ld == 15, "中秋節");
+            add(a, lm == 9 && ld == 9, "重陽節");
+            add(a, lm == 12 && ld == 8, "臘八");
+            add(a, lm == 12 && ld == 16, "尾牙");
+            add(a, lm == 12 && ld == 24, "送神");
+            add(a, lm == 12 && a.monthEnd, "除夕");
+            add(a, "清明".equals(a.term), "清明節");
+            if ("冬至".equals(a.term) || "立春".equals(a.term)) a.fests.add(a.term);
+            if (!a.fests.isEmpty()) a.festival = join(a.fests, "・");
         } catch (Throwable ignored) {
         }
-        cacheKey = key;
-        cache = a;
+        cache.put(key, a);
+        done.put(key, a);
         return a;
     }
 
-    /** 月曆格子裡那一天的小字：節氣優先，初一顯示月份，其餘顯示農曆日。 */
-    static String dayLabel(int y, int m, int d) {
-        try {
-            Lunar lu = Solar.fromYmd(y, m, d).getLunar();
-            String jq = lu.getJieQi();
-            if (jq != null && !jq.isEmpty()) return hant(jq);
-            if (lu.getDay() == 1) return hant(lu.getMonthInChinese()) + "月";
-            return hant(lu.getDayInChinese());
-        } catch (Throwable e) {
-            return "";
-        }
+    private static void add(Almanac a, boolean on, String name) {
+        if (on) a.fests.add(name);
     }
 
-    private static String join(List<String> l) {
+    private static long nowKey = -1;
+    private static Almanac nowCache;
+
+    /** 主畫面：現在。23:00 以後農曆、宜忌算下一天，國曆節日仍照今天。 */
+    static Almanac now(Calendar now) {
+        int hour = now.get(Calendar.HOUR_OF_DAY);
+        long key = (now.get(Calendar.YEAR) * 400L + now.get(Calendar.DAY_OF_YEAR)) * 24 + hour;
+        if (key == nowKey && nowCache != null) return nowCache;
+        Calendar l = (Calendar) now.clone();
+        if (hour >= 23) l.add(Calendar.DAY_OF_MONTH, 1);
+        Almanac lunar = day(l.get(Calendar.YEAR), l.get(Calendar.MONTH) + 1, l.get(Calendar.DAY_OF_MONTH));
+        Almanac solar = day(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH));
+        Almanac a = new Almanac();
+        a.y = solar.y;
+        a.m = solar.m;
+        a.d = solar.d;
+        a.year = lunar.year;
+        a.zodiac = lunar.zodiac;
+        a.month = lunar.month;
+        a.dayText = lunar.dayText;
+        a.date = lunar.date;
+        a.day = lunar.day;
+        a.lunarMonth = lunar.lunarMonth;
+        a.term = lunar.term;
+        a.nextTerm = lunar.nextTerm;
+        a.yiList.addAll(lunar.yiList);
+        a.jiList.addAll(lunar.jiList);
+        a.chong = lunar.chong;
+        a.hours = lunar.hours;
+        a.shichen = shiChen(hour);
+        // 節日：國曆的看今天，農曆的看農曆日
+        for (String s : solar.fests) if (isSolarFest(s)) a.fests.add(s);
+        for (String s : lunar.fests) if (!isSolarFest(s) && !a.fests.contains(s)) a.fests.add(s);
+        if (!a.fests.isEmpty()) a.festival = join(a.fests, "・");
+        if (a.festival != null) a.tag = a.festival;
+        else if (a.baiBai()) a.tag = "今日" + (a.day == 1 ? "初一" : "十五") + "・拜拜";
+        else if (a.term != null) a.tag = "今日" + a.term;
+        else {
+            // 明天：從農曆日再往後一天
+            l.add(Calendar.DAY_OF_MONTH, 1);
+            Almanac t = day(l.get(Calendar.YEAR), l.get(Calendar.MONTH) + 1, l.get(Calendar.DAY_OF_MONTH));
+            if (t.festival != null) a.tag = "明天" + t.fests.get(0);
+            else if (t.baiBai()) a.tag = "明天" + (t.day == 1 ? "初一" : "十五");
+        }
+        nowKey = key;
+        nowCache = a;
+        return a;
+    }
+
+    private static final String SOLAR_FESTS = " 元旦 西洋情人節 和平紀念日 婦女節 植樹節 兒童節 勞動節 母親節 父親節 教師節 國慶日 臺灣光復節 萬聖節 平安夜 聖誕節 跨年夜 ";
+
+    private static boolean isSolarFest(String s) {
+        return SOLAR_FESTS.contains(" " + s + " ");
+    }
+
+    private static String join(List<String> l, String sep) {
         StringBuilder sb = new StringBuilder();
-        if (l != null) for (String s : l) sb.append(sb.length() > 0 ? "・" : "").append(hant(s));
+        for (String s : l) sb.append(sb.length() > 0 ? sep : "").append(s);
         return sb.toString();
     }
 

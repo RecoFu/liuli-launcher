@@ -1,0 +1,741 @@
+package com.snellglass.tv;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+
+/**
+ * 全版面的頁：天氣（左邊選中的那一天那個時段、右邊 8 日預報）與月曆（左邊月曆、右邊選中那一天的農民曆）。
+ * 蓋在一整片霧玻璃上，內容用 Canvas 畫成一張貼圖，按了鍵才重畫。座標單位 dp（畫的時候乘 l.u）。
+ */
+final class Screens {
+    private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF, FAINT = 0x99FFFFFF, DIM = 0x66FFFFFF, GOLD = 0xFFFFD99A, BLUE = 0xFF9CCBFF;
+    private static final String[] WEEK = {"日", "一", "二", "三", "四", "五", "六"}, WEEK_FULL = {"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"};
+
+    /** 背景執行緒畫圖用的東西（不碰繪圖執行緒的 Paint）。 */
+    static final class Ctx {
+        final float u;
+        final Typeface[] faces;
+
+        Ctx(float u, Typeface[] faces) {
+            this.u = u;
+            this.faces = faces;
+        }
+    }
+
+    /**
+     * 一頁分兩層貼圖：0＝不常變的底、1＝跟著選取變的那一塊。兩層都在背景執行緒用 CPU 畫，繪圖執行緒只上傳、貼圖；
+     * 選取框不在貼圖裡，由 GL 直接畫、用彈簧移動，所以按鍵那一格不做任何點陣化。
+     */
+    abstract static class Full {
+        boolean dirtyBase = true, dirtyDetail = true;
+        /** 背景算好了新資料（農民曆），兩層都要重畫。 */
+        volatile boolean stale;
+
+        void all() {
+            dirtyBase = dirtyDetail = true;
+        }
+
+        void open(Launcher l) {
+        }
+
+        /** 繪圖執行緒：把目前狀態拍成一份不會再變的快照，交給背景執行緒畫。 */
+        abstract Object snap(Launcher l);
+
+        /** 第 1 層的位置（dp：x, y, w, h）。 */
+        abstract float[] detailRect();
+
+        abstract void paint(Canvas c, Ctx l, Object snap, int layer);
+
+        /** 選取框（dp：x, y, w, h, 圓角）；回傳有幾個。 */
+        abstract int sels(Launcher l, float[][] out);
+
+        /** 方向鍵；回傳 false＝撞牆。 */
+        abstract boolean move(int dx, int dy);
+
+        void ok() {
+        }
+
+        /** 滾輪：dir −1 往上、+1 往下。 */
+        void wheel(int dir) {
+            move(0, dir);
+        }
+    }
+
+    static void set(float[] o, float x, float y, float w, float h, float rad) {
+        o[0] = x;
+        o[1] = y;
+        o[2] = w;
+        o[3] = h;
+        o[4] = rad;
+    }
+
+    // P、R 給 icon 用（它自己上鎖，主畫面的小圖示也會叫）；其他只在背景執行緒用
+    private static final Paint P = new Paint(Paint.ANTI_ALIAS_FLAG), PB = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final RectF R = new RectF(), RB = new RectF();
+    private static final TextPaint TP = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+
+    private static float ct(Canvas c, Ctx g, String s, float x, float top, float size, int face, int color, Paint.Align align, float maxW) {
+        if (s == null || s.isEmpty()) return 0f;
+        float u = g.u;
+        TP.setTypeface(g.faces[face]);
+        TP.setTextSize(size * u);
+        TP.setColor(color);
+        TP.setTextAlign(align);
+        if (maxW > 0f) s = TextUtils.ellipsize(s, TP, maxW * u, TextUtils.TruncateAt.END).toString();
+        c.drawText(s, x * u, top * u - TP.getFontMetrics().ascent, TP);
+        return TP.measureText(s) / u;
+    }
+
+    private static void box(Canvas c, Ctx l, float x, float y, float w, float h, float rad, int color, boolean stroke) {
+        float u = l.u;
+        PB.setShader(null);
+        PB.setColor(color);
+        PB.setStyle(stroke ? Paint.Style.STROKE : Paint.Style.FILL);
+        PB.setStrokeWidth(1.6f * u);
+        RB.set(x * u, y * u, (x + w) * u, (y + h) * u);
+        c.drawRoundRect(RB, rad * u, rad * u, PB);
+        PB.setStyle(Paint.Style.FILL);
+    }
+
+    // ------------------------------------------------------------------ 背景畫圖＋GL 貼圖
+
+    static final class Host {
+        private final Object lock = new Object();
+        private final Object[] token = {new Object(), new Object()};
+        private final Bitmap[] work = new Bitmap[2], ready = new Bitmap[2];
+        private final Full[] readyFor = new Full[2], shownFor = new Full[2];
+        private final int[] readySeq = new int[2], shownSeq = new int[2];
+        private final float[][] readyRect = new float[2][], shownRect = new float[2][];
+        private final GlassRenderer.Tex[] tex = new GlassRenderer.Tex[2], selTex = new GlassRenderer.Tex[2];
+        private final Launcher.Spring[] sx = new Launcher.Spring[2], sy = new Launcher.Spring[2];
+        private final float[][] sel = new float[2][5];
+        private final float[] selW = new float[2], selH = new float[2];
+        private final boolean[] selLive = new boolean[2];
+        private int selN, seq;
+        private float readyA;
+        private Full last;
+        private Handler h;
+
+        Host() {
+            for (int i = 0; i < 2; i++) {
+                sx[i] = new Launcher.Spring(520f, 0.74f);
+                sy[i] = new Launcher.Spring(520f, 0.74f);
+            }
+        }
+
+        private void request(final int layer, final Full full, Launcher l, final int W, final int H, final float u) {
+            if (h == null) {
+                HandlerThread t = new HandlerThread("raster");
+                t.start();
+                h = new Handler(t.getLooper());
+            }
+            final Object s = full.snap(l);
+            final int q = ++seq;
+            final Ctx g = new Ctx(u, l.faces);
+            final float[] rc = layer == 0 ? new float[]{0f, 0f, W / u, H / u} : full.detailRect();
+            h.removeCallbacksAndMessages(token[layer]);       // 還沒畫的舊要求不用畫了
+            h.postAtTime(() -> {
+                int bw = layer == 0 ? W : (int) Math.ceil(rc[2] * u), bh = layer == 0 ? H : (int) Math.ceil(rc[3] * u);
+                Bitmap b = work[layer];
+                if (b == null || b.getWidth() != bw || b.getHeight() != bh) b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                else b.eraseColor(0);
+                Canvas c = new Canvas(b);
+                c.translate(-rc[0] * u, -rc[1] * u);
+                try {
+                    full.paint(c, g, s, layer);
+                } catch (Throwable e) {
+                    android.util.Log.w("SnellGlass", "full paint", e);
+                }
+                synchronized (lock) {
+                    work[layer] = ready[layer];
+                    ready[layer] = b;
+                    readyFor[layer] = full;
+                    readySeq[layer] = q;
+                    readyRect[layer] = rc;
+                }
+            }, token[layer], SystemClock.uptimeMillis());
+        }
+
+        /** 繪圖執行緒，每格。 */
+        void update(float dt, Full full, Launcher l, GlassRenderer r, int W, int H, float u) {
+            if (full == null) return;
+            if (full != last) {
+                last = full;
+                readyA = 0f;
+                selLive[0] = selLive[1] = false;
+            }
+            if (full.stale) {
+                full.stale = false;
+                full.all();
+            }
+            for (int i = 0; i < 2; i++) {
+                if (tex[i] != null && tex[i].epoch != r.epoch) {      // 換了 GL 環境：貼圖沒了，重來
+                    tex[i] = null;
+                    shownFor[i] = null;
+                    full.all();
+                }
+            }
+            if (full.dirtyBase) request(0, full, l, W, H, u);
+            if (full.dirtyDetail) request(1, full, l, W, H, u);
+            full.dirtyBase = full.dirtyDetail = false;
+            synchronized (lock) {
+                for (int i = 0; i < 2; i++) {
+                    if (readyFor[i] != full || ready[i] == null || (shownFor[i] == full && shownSeq[i] == readySeq[i])) continue;
+                    if (tex[i] == null) tex[i] = r.tex(ready[i]);
+                    else r.upload(tex[i], ready[i]);
+                    shownFor[i] = full;
+                    shownSeq[i] = readySeq[i];
+                    shownRect[i] = readyRect[i];
+                    break;                                              // 一格只上傳一張
+                }
+            }
+            boolean have = shownFor[0] == full && shownFor[1] == full;
+            readyA = Math.max(0f, Math.min(1f, readyA + (have ? dt * 7f : -dt * 7f)));
+            // 選取框
+            selN = full.sels(l, sel);
+            for (int i = 0; i < 2; i++) {
+                if (i >= selN) {
+                    selLive[i] = false;
+                    continue;
+                }
+                float[] s = sel[i];
+                sx[i].to = s[0];
+                sy[i].to = s[1];
+                if (!selLive[i]) {
+                    sx[i].snap(s[0]);
+                    sy[i].snap(s[1]);
+                    selLive[i] = true;
+                }
+                sx[i].step(dt);
+                sy[i].step(dt);
+                if (selTex[i] == null || selTex[i].epoch != r.epoch || selW[i] != s[2] * u || selH[i] != s[3] * u) {
+                    r.free(selTex[i]);
+                    selW[i] = s[2] * u;
+                    selH[i] = s[3] * u;
+                    Bitmap b = Bitmap.createBitmap(Math.max(2, Math.round(selW[i])), Math.max(2, Math.round(selH[i])), Bitmap.Config.ARGB_8888);
+                    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    p.setColor(0x34FFFFFF);
+                    new Canvas(b).drawRoundRect(new RectF(0f, 0f, b.getWidth(), b.getHeight()), s[4] * u, s[4] * u, p);
+                    selTex[i] = r.tex(b);
+                    b.recycle();
+                }
+            }
+        }
+
+        /** 繪圖執行緒：fo＝進場進度，kick＝撞牆的位移（px）。 */
+        void draw(Full full, GlassRenderer r, float fo, float kick, float u) {
+            float e = fo * fo * (3f - 2f * fo), a = e * readyA, oy = (1f - e) * 20f * u;
+            for (int i = 0; i < selN; i++) {
+                if (selTex[i] == null) continue;
+                // 布丁：順著移動的方向拉長、另一個方向變瘦
+                float kx = Math.min(0.22f, Math.abs(sx[i].v) * 0.00045f), ky = Math.min(0.22f, Math.abs(sy[i].v) * 0.00045f);
+                float w = selW[i] * (1f + kx - ky * 0.5f), hh = selH[i] * (1f + ky - kx * 0.5f);
+                r.sprite(selTex[i], sx[i].x * u + kick + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (selH[i] - hh) * 0.5f, w, hh, a);
+            }
+            for (int i = 0; i < 2; i++) {
+                if (tex[i] == null || shownFor[i] != full || shownRect[i] == null) continue;
+                r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy, tex[i].w, tex[i].h, a);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 天氣圖示
+
+    /** 畫一個天氣圖示，中心 (cx, cy)、大小 s（都是像素）。 */
+    static synchronized void icon(Canvas c, int kind, boolean day, float cx, float cy, float s, int alpha) {
+        Paint p = P;
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        float r = s * 0.5f;
+        boolean cloud = kind != Weather.CLEAR && kind != Weather.FOG;
+        boolean sunBehind = kind == Weather.PARTLY;
+        if (kind == Weather.CLEAR || sunBehind) {
+            float sx = sunBehind ? cx + r * 0.28f : cx, sy = sunBehind ? cy - r * 0.3f : cy, sr = sunBehind ? r * 0.36f : r * 0.42f;
+            if (day) {
+                p.setColor(0xFFFFD25A);
+                p.setAlpha(alpha);
+                c.drawCircle(sx, sy, sr, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(s * 0.06f);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                for (int i = 0; i < 8; i++) {
+                    double a = i * Math.PI / 4;
+                    float cs = (float) Math.cos(a), sn = (float) Math.sin(a);
+                    c.drawLine(sx + cs * sr * 1.4f, sy + sn * sr * 1.4f, sx + cs * sr * 1.8f, sy + sn * sr * 1.8f, p);
+                }
+                p.setStyle(Paint.Style.FILL);
+            } else {
+                // 月亮：圓減掉偏一邊的圓
+                Path m = new Path(), cut = new Path();
+                m.addCircle(sx, sy, sr * 1.15f, Path.Direction.CW);
+                cut.addCircle(sx + sr * 0.55f, sy - sr * 0.3f, sr * 1.0f, Path.Direction.CW);
+                m.op(cut, Path.Op.DIFFERENCE);
+                p.setColor(0xFFE8E4C8);
+                p.setAlpha(alpha);
+                c.drawPath(m, p);
+            }
+        }
+        if (cloud) {
+            float by = cy + (kind == Weather.PARTLY || kind == Weather.CLOUDY ? r * 0.3f : r * 0.02f), cw = r * 1.5f;
+            p.setColor(kind == Weather.THUNDER || kind == Weather.RAIN ? 0xFFC9D2E0 : 0xFFF2F5FA);
+            p.setAlpha(alpha);
+            c.drawCircle(cx - cw * 0.28f, by - r * 0.1f, r * 0.3f, p);
+            c.drawCircle(cx + cw * 0.05f, by - r * 0.3f, r * 0.4f, p);
+            c.drawCircle(cx + cw * 0.36f, by - r * 0.06f, r * 0.27f, p);
+            R.set(cx - cw * 0.5f, by - r * 0.12f, cx + cw * 0.56f, by + r * 0.24f);
+            c.drawRoundRect(R, r * 0.18f, r * 0.18f, p);
+            float dy = by + r * 0.42f;
+            p.setStrokeCap(Paint.Cap.ROUND);
+            if (kind == Weather.RAIN || kind == Weather.DRIZZLE || kind == Weather.THUNDER) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(s * 0.055f);
+                p.setColor(0xFF8EC5FF);
+                p.setAlpha(alpha);
+                int n = kind == Weather.DRIZZLE ? 2 : 3;
+                for (int i = 0; i < n; i++) {
+                    float x = cx + (i - (n - 1) * 0.5f) * r * 0.5f;
+                    if (kind == Weather.THUNDER && i == 1) continue;
+                    c.drawLine(x + r * 0.08f, dy, x - r * 0.08f, dy + r * (kind == Weather.DRIZZLE ? 0.2f : 0.36f), p);
+                }
+                p.setStyle(Paint.Style.FILL);
+                if (kind == Weather.THUNDER) {
+                    Path b = new Path();
+                    b.moveTo(cx + r * 0.1f, dy - r * 0.12f);
+                    b.lineTo(cx - r * 0.16f, dy + r * 0.22f);
+                    b.lineTo(cx + r * 0.02f, dy + r * 0.22f);
+                    b.lineTo(cx - r * 0.1f, dy + r * 0.56f);
+                    b.lineTo(cx + r * 0.22f, dy + r * 0.1f);
+                    b.lineTo(cx + r * 0.04f, dy + r * 0.1f);
+                    b.close();
+                    p.setColor(0xFFFFD25A);
+                    p.setAlpha(alpha);
+                    c.drawPath(b, p);
+                }
+            } else if (kind == Weather.SNOW) {
+                p.setColor(0xFFFFFFFF);
+                p.setAlpha(alpha);
+                for (int i = 0; i < 3; i++) c.drawCircle(cx + (i - 1) * r * 0.5f, dy + r * (i == 1 ? 0.3f : 0.12f), s * 0.045f, p);
+            }
+        }
+        if (kind == Weather.FOG) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(s * 0.07f);
+            p.setColor(0xFFE4E9F0);
+            p.setAlpha(alpha);
+            for (int i = 0; i < 4; i++) {
+                float y = cy + (i - 1.5f) * r * 0.36f, w = r * (i % 2 == 0 ? 0.7f : 0.9f);
+                c.drawLine(cx - w, y, cx + w, y, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+        }
+        p.setAlpha(255);
+    }
+
+    // ------------------------------------------------------------------ 天氣
+
+    static final class WeatherScreen extends Full {
+        int day, slot;
+        private static final float X = 70f, LW = 500f, RX = 620f, RW = 280f;
+
+        private static final class Snap {
+            Weather.Now n;
+            int day, slot;
+            boolean online;
+        }
+
+        private static int nowSlot() {
+            return Calendar.getInstance().get(Calendar.HOUR_OF_DAY) / 3;
+        }
+
+        @Override
+        void open(Launcher l) {
+            day = 0;
+            slot = nowSlot();
+            all();
+        }
+
+        @Override
+        Object snap(Launcher l) {
+            Snap s = new Snap();
+            s.n = l.now;
+            if (s.n != null && s.n.days > 0 && day >= s.n.days) day = s.n.days - 1;
+            s.day = day;
+            s.slot = slot;
+            s.online = l.online;
+            return s;
+        }
+
+        @Override
+        float[] detailRect() {
+            return new float[]{X - 10f, 30f, LW + 30f, 456f};
+        }
+
+        private static float rowH(Weather.Now n) {
+            return Math.min(54f, 430f / n.days);
+        }
+
+        @Override
+        int sels(Launcher l, float[][] o) {
+            Weather.Now n = l.now;
+            if (n == null || n.days == 0) return 0;
+            float rh = rowH(n), cw = LW / 8f;
+            set(o[0], RX - 14f, 78f + Math.min(day, n.days - 1) * rh, RW + 28f, rh - 4f, 14f);
+            set(o[1], X + slot * cw + 2f, 356f, cw - 4f, 118f, 14f);
+            return 2;
+        }
+
+        @Override
+        boolean move(int dx, int dy) {
+            int nd = day + dy, ns = slot + dx;
+            if (ns < 0 || ns > 7 || nd < 0 || nd > 15) return false;
+            day = nd;
+            slot = ns;
+            dirtyDetail = true;
+            return true;
+        }
+
+        private static String dayName(int i, String iso, boolean full) {
+            if (i == 0) return "今天";
+            if (i == 1) return "明天";
+            if (i == 2) return "後天";
+            Calendar c = cal(iso);
+            return (full ? WEEK_FULL : new String[]{"週日", "週一", "週二", "週三", "週四", "週五", "週六"})[c.get(Calendar.DAY_OF_WEEK) - 1];
+        }
+
+        private static Calendar cal(String iso) {
+            Calendar c = Calendar.getInstance();
+            try {
+                String[] p = iso.split("-");
+                c.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]));
+            } catch (Exception ignored) {
+            }
+            return c;
+        }
+
+        @Override
+        void paint(Canvas c, Ctx l, Object snap, int layer) {
+            Snap sn = (Snap) snap;
+            Weather.Now n = sn.n;
+            float u = l.u;
+            int day = sn.day, slot = sn.slot;
+            if (n == null || n.days == 0) {
+                if (layer == 0) ct(c, l, sn.online ? "天氣載入中…" : "目前離線，無法取得天氣", 480f, 250f, 20f, 0, SOFT, Paint.Align.CENTER, 0f);
+                return;
+            }
+            if (day >= n.days) day = n.days - 1;
+            if (layer == 1) {
+            Calendar dc = cal(n.dDate[day]);
+            // 1. 標題
+            ct(c, l, n.city + "・" + dayName(day, n.dDate[day], true) + "　" + (dc.get(Calendar.MONTH) + 1) + "月" + dc.get(Calendar.DAY_OF_MONTH) + "日（"
+                    + WEEK[dc.get(Calendar.DAY_OF_WEEK) - 1] + "）", X, 46f, 18f, 0, SOFT, Paint.Align.LEFT, LW);
+            // 選中的那一格：今天＋現在的時段用即時觀測，其他用逐時預報
+            boolean live = day == 0 && slot == nowSlot(), has = n.has(day, slot);
+            int hi = day * 24 + slot * 3;
+            if (live || has) {
+                int code = live ? n.code : n.hCode[hi];
+                boolean isDay = live ? n.isDay : n.hDay[hi];
+                int temp = live ? n.temp : Math.round(n.hTemp[hi]), feels = live ? n.feels : Math.round(n.hFeel[hi]);
+                int hum = live ? n.hum : n.hHum[hi], wind = live ? n.wind : Math.round(n.hWind[hi]);
+                // 2. 大圖示、溫度、說明
+                icon(c, Weather.kind(code), isDay, (X + 46f) * u, 134f * u, 92f * u, 255);
+                float tw = ct(c, l, temp + "°", X + 108f, 82f, 84f, 3, WHITE, Paint.Align.LEFT, 0f);
+                float tx = X + 108f + tw + 26f;
+                ct(c, l, Weather.text(code), tx, 100f, 22f, 0, WHITE, Paint.Align.LEFT, 0f);
+                ct(c, l, live ? "現在" : slot * 3 + ":00 – " + Math.min(24, slot * 3 + 3) + ":00", tx, 132f, 15f, 0, SOFT, Paint.Align.LEFT, 0f);
+                ct(c, l, "全天 " + n.dHi[day] + "° / " + n.dLo[day] + "°", tx, 156f, 15f, 0, FAINT, Paint.Align.LEFT, 0f);
+                // 3. 這個時段
+                float prec = has ? n.slotPrec(day, slot) : 0f, uv = has ? n.hUv[Math.min(n.hours - 1, hi + 1)] : 0f;
+                String[] lab = {"體感", "濕度", has ? Weather.windDir(n.hDir[hi]) : "風", "降雨機率", "雨量", "紫外線"};
+                String[] val = {feels + "°", hum + "%", wind + " km/h", (has ? n.slotProb(day, slot) : n.rain) + "%",
+                        prec < 0.05f ? "0 mm" : String.format(java.util.Locale.US, "%.1f mm", prec), Math.round(uv) + "・" + Weather.uvLevel(uv)};
+                for (int i = 0; i < 6; i++) stat(c, l, X + i * LW / 6f, 212f, lab[i], val[i]);
+            } else {
+                ct(c, l, "這個時段沒有預報資料", X, 120f, 18f, 0, FAINT, Paint.Align.LEFT, 0f);
+            }
+            // 4. 這一天
+            String[] lab2 = {"日出", "日落", "全天雨量", "紫外線最高"};
+            String[] val2 = {n.dRise[day], n.dSet[day], n.dSum[day] < 0.05f ? "0 mm" : String.format(java.util.Locale.US, "%.1f mm", n.dSum[day]),
+                    Math.round(n.dUv[day]) + "・" + Weather.uvLevel(n.dUv[day])};
+            for (int i = 0; i < 4; i++) stat(c, l, X + i * LW / 4f, 278f, lab2[i], val2[i]);
+            // 5. 分隔線＋八個時段
+            box(c, l, X, 344f, LW, 1f, 0f, 0x33FFFFFF, false);
+            float cw = LW / 8f;
+            int ns = nowSlot();
+            for (int k = 0; k < 8; k++) {
+                float x = X + k * cw, cx = x + cw * 0.5f;
+                boolean past = day == 0 && k < ns, cur = day == 0 && k == ns;
+                int a = past ? 0x66 : 0xFF, col = (a << 24) | 0xFFFFFF;
+                ct(c, l, cur ? "現在" : k * 3 + "時", cx, 364f, 12.5f, 0, cur ? GOLD : (a * 0x99 / 0xFF << 24) | 0xFFFFFF, Paint.Align.CENTER, 0f);
+                if (!n.has(day, k)) {
+                    ct(c, l, "—", cx, 400f, 16f, 0, DIM, Paint.Align.CENTER, 0f);
+                    continue;
+                }
+                int idx = day * 24 + k * 3;
+                boolean lv = cur;
+                icon(c, Weather.kind(lv ? n.code : n.hCode[idx]), lv ? n.isDay : n.hDay[idx], cx * u, 400f * u, 30f * u, a);
+                ct(c, l, (lv ? n.temp : Math.round(n.hTemp[idx])) + "°", cx, 420f, 17f, 0, col, Paint.Align.CENTER, 0f);
+                int pr = n.slotProb(day, k);
+                if (pr >= 20) ct(c, l, pr + "%", cx, 446f, 12f, 0, (a << 24) | (BLUE & 0xFFFFFF), Paint.Align.CENTER, 0f);
+            }
+            return;
+            }
+            ct(c, l, "↑↓ 切換日期　←→ 選擇時段　返回鍵回主畫面", X, 500f, 12.5f, 0, DIM, Paint.Align.LEFT, 0f);
+
+            // 右欄：8 日預報
+            ct(c, l, n.days + " 日預報", RX, 46f, 15f, 0, FAINT, Paint.Align.LEFT, 0f);
+            int wkLo = 99, wkHi = -99;
+            for (int i = 0; i < n.days; i++) {
+                wkLo = Math.min(wkLo, n.dLo[i]);
+                wkHi = Math.max(wkHi, n.dHi[i]);
+            }
+            float rh = rowH(n);
+            for (int i = 0; i < n.days; i++) {
+                float y = 78f + i * rh;
+                Calendar d = cal(n.dDate[i]);
+                ct(c, l, dayName(i, n.dDate[i], false), RX, y + 6f, 16f, 0, WHITE, Paint.Align.LEFT, 0f);
+                ct(c, l, (d.get(Calendar.MONTH) + 1) + "/" + d.get(Calendar.DAY_OF_MONTH), RX, y + 28f, 11f, 0, FAINT, Paint.Align.LEFT, 0f);
+                icon(c, Weather.kind(n.dCode[i]), true, (RX + 76f) * u, (y + rh * 0.5f - 2f) * u, 28f * u, 255);
+                if (n.dRain[i] >= 20) ct(c, l, n.dRain[i] + "%", RX + 98f, y + 16f, 12f, 0, BLUE, Paint.Align.LEFT, 0f);
+                ct(c, l, n.dLo[i] + "°", RX + 168f, y + 12f, 16f, 0, SOFT, Paint.Align.RIGHT, 0f);
+                // 溫度區間條：全長是這幾天的最低到最高
+                float bx = RX + 178f, bw = 62f, by = y + rh * 0.5f - 4f, span = Math.max(1, wkHi - wkLo);
+                box(c, l, bx, by, bw, 4f, 2f, 0x33FFFFFF, false);
+                float x0 = bx + bw * (n.dLo[i] - wkLo) / span, x1 = bx + bw * (n.dHi[i] - wkLo) / span;
+                PB.setShader(new LinearGradient(bx * u, 0, (bx + bw) * u, 0, 0xFF7FB6FF, 0xFFFFC76A, Shader.TileMode.CLAMP));
+                RB.set(x0 * u, by * u, Math.max(x1, x0 + 4f) * u, (by + 4f) * u);
+                c.drawRoundRect(RB, 2f * u, 2f * u, PB);
+                PB.setShader(null);
+                ct(c, l, n.dHi[i] + "°", RX + 250f, y + 12f, 16f, 0, WHITE, Paint.Align.LEFT, 0f);
+            }
+        }
+
+        private static void stat(Canvas c, Ctx l, float x, float y, String label, String value) {
+            ct(c, l, label, x, y, 12f, 0, FAINT, Paint.Align.LEFT, 0f);
+            ct(c, l, value, x, y + 19f, 17f, 0, WHITE, Paint.Align.LEFT, 0f);
+        }
+    }
+
+    // ------------------------------------------------------------------ 月曆
+
+    static final class CalendarScreen extends Full {
+        private final Calendar sel = Calendar.getInstance();
+        private volatile int want;
+        private static final float X = 56f, GW = 520f, top = 112f, RX = 622f, RW = 290f;
+
+        @Override
+        void open(Launcher l) {
+            sel.setTimeInMillis(System.currentTimeMillis());
+            all();
+            warm();
+        }
+
+        /** 這個月的農民曆在另一條執行緒算（第一次每天要幾十毫秒）；算好了叫兩層重畫。再順手把前後兩個月也算好。 */
+        void warm() {
+            final int y = sel.get(Calendar.YEAR), m = sel.get(Calendar.MONTH);
+            final int key = y * 12 + m;
+            want = key;
+            Thread t = new Thread(() -> {
+                for (int pass = 0; pass < 3 && want == key; pass++) {
+                    Calendar c = Calendar.getInstance();
+                    c.clear();
+                    c.set(y, m, 1);
+                    c.add(Calendar.MONTH, pass == 0 ? 0 : pass == 1 ? 1 : -1);
+                    int n = c.getActualMaximum(Calendar.DAY_OF_MONTH);
+                    boolean fresh = false;
+                    for (int d = 1; d <= n && want == key; d++) {
+                        if (Almanac.peek(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, d) == null) fresh = true;
+                        Almanac.day(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, d);
+                        if (pass == 0 && fresh && d % 8 == 0) stale = true;      // 邊算邊補上
+                        try {
+                            Thread.sleep(3);        // 讓出鎖：選中的那一天（另一條執行緒在等）要先算
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    if (pass == 0 && fresh && want == key) stale = true;
+                }
+            }, "almanac");
+            t.setPriority(Thread.NORM_PRIORITY - 1);
+            t.start();
+        }
+
+        @Override
+        Object snap(Launcher l) {
+            return sel.clone();
+        }
+
+        @Override
+        float[] detailRect() {
+            return new float[]{RX - 10f, 14f, RW + 36f, 480f};
+        }
+
+        @Override
+        int sels(Launcher l, float[][] o) {
+            Calendar first = (Calendar) sel.clone();
+            first.set(Calendar.DAY_OF_MONTH, 1);
+            int lead = first.get(Calendar.DAY_OF_WEEK) - 1, rows = (lead + first.getActualMaximum(Calendar.DAY_OF_MONTH) + 6) / 7;
+            int cell = lead + sel.get(Calendar.DAY_OF_MONTH) - 1;
+            float cw = GW / 7f, ch = (490f - top) / rows;
+            set(o[0], X + (cell % 7) * cw + 3f, top + (cell / 7) * ch + 2f, cw - 6f, ch - 4f, 14f);
+            return 1;
+        }
+
+        private void moved(int m0) {
+            dirtyDetail = true;
+            if (sel.get(Calendar.MONTH) != m0) {
+                dirtyBase = true;
+                warm();
+            }
+        }
+
+        @Override
+        boolean move(int dx, int dy) {
+            int m = sel.get(Calendar.MONTH);
+            sel.add(Calendar.DAY_OF_MONTH, dx + dy * 7);
+            moved(m);
+            return true;
+        }
+
+        @Override
+        void wheel(int dir) {
+            sel.add(Calendar.MONTH, dir);
+            moved(-1);
+        }
+
+        @Override
+        void ok() {
+            sel.setTimeInMillis(System.currentTimeMillis());
+            moved(-1);
+        }
+
+        @Override
+        void paint(Canvas c, Ctx l, Object snap, int layer) {
+            Calendar sel = (Calendar) snap;
+            float u = l.u;
+            Calendar today = Calendar.getInstance();
+            int y = sel.get(Calendar.YEAR), m = sel.get(Calendar.MONTH) + 1, d = sel.get(Calendar.DAY_OF_MONTH);
+            Calendar first = (Calendar) sel.clone();
+            first.set(Calendar.DAY_OF_MONTH, 1);
+            int lead = first.get(Calendar.DAY_OF_WEEK) - 1, days = first.getActualMaximum(Calendar.DAY_OF_MONTH), rows = (lead + days + 6) / 7;
+            final float cw = GW / 7f, ch = (490f - top) / rows;
+            boolean thisMonth = today.get(Calendar.YEAR) == y && today.get(Calendar.MONTH) + 1 == m;
+            if (layer == 0) {
+            // 這一層不等農民曆：還沒算好的先只畫國曆，算好了會再畫一次
+            Almanac a0 = Almanac.peek(y, m, 1), a1 = Almanac.peek(y, m, days);
+            float tw = ct(c, l, y + "年" + m + "月", X + 8f, 36f, 28f, 1, WHITE, Paint.Align.LEFT, 0f);
+            if (a0 != null && a1 != null) ct(c, l, "農曆" + a0.month + (a0.month.equals(a1.month) ? "" : "－" + a1.month) + "・" + a1.year.replace("年", "") + a1.zodiac + "年",
+                    X + 8f + tw + 16f, 50f, 13f, 0, FAINT, Paint.Align.LEFT, 0f);
+            for (int i = 0; i < 7; i++) ct(c, l, WEEK[i], X + cw * (i + 0.5f), 86f, 13f, 0, i == 0 || i == 6 ? DIM : FAINT, Paint.Align.CENTER, 0f);
+            for (int k = 1; k <= days; k++) {
+                int cell = lead + k - 1, col = cell % 7, row = cell / 7;
+                float x = X + col * cw, yy = top + row * ch, cx = x + cw * 0.5f;
+                if (thisMonth && k == today.get(Calendar.DAY_OF_MONTH)) box(c, l, x + 3f, yy + 2f, cw - 6f, ch - 4f, 14f, GOLD, true);
+                ct(c, l, String.valueOf(k), cx, yy + ch * 0.5f - 24f, 21f, 0, col == 0 || col == 6 ? SOFT : WHITE, Paint.Align.CENTER, 0f);
+                Almanac ad = Almanac.peek(y, m, k);
+                if (ad == null) continue;
+                String s = ad.cell();
+                float sw = ct(c, l, s, cx, yy + ch * 0.5f + 5f, 11.5f, 0, ad.cellGold() ? GOLD : FAINT, Paint.Align.CENTER, cw - 12f);
+                if (ad.baiBai()) {
+                    PB.setColor(GOLD);
+                    c.drawCircle((cx - sw * 0.5f - 6f) * u, (yy + ch * 0.5f + 13f) * u, 2.2f * u, PB);
+                }
+            }
+            ct(c, l, "↑↓←→ 選日期，越過邊界自動翻月　確定鍵回到今天　返回鍵回主畫面", X + 8f, 504f, 12.5f, 0, DIM, Paint.Align.LEFT, 0f);
+
+            return;
+            }
+            // 右欄：選中的那一天（這一層在背景執行緒，可以等農民曆算完）
+            Almanac a = Almanac.day(y, m, d);
+            boolean isToday = thisMonth && d == today.get(Calendar.DAY_OF_MONTH);
+            ct(c, l, String.valueOf(d), RX, 26f, 76f, 3, WHITE, Paint.Align.LEFT, 0f);
+            ct(c, l, y + "年" + m + "月" + d + "日 " + WEEK_FULL[sel.get(Calendar.DAY_OF_WEEK) - 1], RX + 2f, 122f, 15f, 0, SOFT, Paint.Align.LEFT, 0f);
+            ct(c, l, "農曆" + a.date, RX + 2f, 148f, 21f, 0, WHITE, Paint.Align.LEFT, 0f);
+            ct(c, l, a.year + "・生肖" + a.zodiac, RX + 2f, 180f, 13.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+            // 金色標籤（最多四個）
+            List<String> tags = new ArrayList<>();
+            int hour = today.get(Calendar.HOUR_OF_DAY);
+            if (isToday) {
+                tags.add("今天");
+                tags.add("現在" + Almanac.shiChen(hour));
+                if (hour >= 23) {
+                    Calendar t = (Calendar) today.clone();
+                    t.add(Calendar.DAY_OF_MONTH, 1);
+                    tags.add("子時起農曆" + Almanac.day(t.get(Calendar.YEAR), t.get(Calendar.MONTH) + 1, t.get(Calendar.DAY_OF_MONTH)).dayText);
+                }
+            }
+            tags.addAll(a.fests);
+            if (a.term != null && !a.fests.contains(a.term)) tags.add(a.term);
+            if (a.baiBai()) tags.add(a.dayText + "拜拜");
+            if (a.zuoYa()) tags.add("做牙");
+            float tx = RX, ty = 208f;
+            for (int i = 0; i < tags.size() && i < 4; i++) {
+                TP.setTypeface(l.faces[0]);
+                TP.setTextSize(12.5f * u);
+                float w = TP.measureText(tags.get(i)) / u + 18f;
+                if (tx + w > RX + RW) {
+                    tx = RX;
+                    ty += 28f;
+                }
+                box(c, l, tx, ty, w, 23f, 11.5f, 0x38FFD99A, false);
+                ct(c, l, tags.get(i), tx + 9f, ty + 4f, 12.5f, 0, GOLD, Paint.Align.LEFT, 0f);
+                tx += w + 6f;
+            }
+            float yy = tags.isEmpty() ? 212f : ty + 36f;
+            int total = 0;
+            for (String s : a.yiList) total += s.length() + 1;
+            for (String s : a.jiList) total += s.length() + 1;
+            float size = total <= 50 ? 15f : total <= 78 ? 14f : total <= 100 ? 13f : 12f;
+            yy = flow(c, l, "宜", a.yiList, RX, yy, RW, size, 0xFFB9E6C0);
+            yy = flow(c, l, "忌", a.jiList, RX, yy + 6f, RW, size, 0xFFFFB9B0);
+            yy += 8f;
+            String[][] rows2 = {{"吉時", a.hours}, {"沖煞", a.chong}, {"下個節氣", a.nextTerm}};
+            for (String[] r : rows2) {
+                ct(c, l, r[0], RX, yy + 1f, 12.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                ct(c, l, r[1], RX + 68f, yy, 14f, 0, SOFT, Paint.Align.LEFT, RW - 68f);
+                yy += 25f;
+            }
+        }
+
+        /** 一個標題字＋後面一串詞，詞不拆行；回傳畫完之後的 y。 */
+        private static float flow(Canvas c, Ctx l, String label, List<String> items, float x, float y, float w, float size, int labelColor) {
+            float u = l.u, lh = size * 1.5f, ix = x + 30f, cx = ix;
+            box(c, l, x, y - 1f, 22f, 22f, 11f, (labelColor & 0xFFFFFF) | 0x33000000, false);
+            ct(c, l, label, x + 11f, y + 2f, 13f, 1, labelColor, Paint.Align.CENTER, 0f);
+            if (items.isEmpty()) {
+                ct(c, l, "—", ix, y, size, 0, SOFT, Paint.Align.LEFT, 0f);
+                return y + lh;
+            }
+            TP.setTypeface(l.faces[0]);
+            TP.setTextSize(size * u);
+            float gap = size * 0.7f;
+            for (String s : items) {
+                float sw = TP.measureText(s) / u;
+                if (cx > ix && cx + sw > x + w) {
+                    cx = ix;
+                    y += lh;
+                    if (y > 470f) return y;
+                }
+                ct(c, l, s, cx, y, size, 0, SOFT, Paint.Align.LEFT, 0f);
+                TP.setTextSize(size * u);
+                cx += sw + gap;
+            }
+            return y + lh;
+        }
+    }
+}

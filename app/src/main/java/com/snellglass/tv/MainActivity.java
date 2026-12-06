@@ -96,6 +96,10 @@ public class MainActivity extends Activity {
             } else if ("settings".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.root());
+            } else if ("weather".equals(what)) {
+                ui.openFull(ui.wxScreen);
+            } else if ("calendar".equals(what)) {
+                ui.openFull(ui.calScreen);
             } else if ("minimal".equals(what)) {
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);
@@ -134,7 +138,11 @@ public class MainActivity extends Activity {
                 } finally {
                     loading = false;
                 }
-                glView.queueEvent(() -> ui.setApps(list));
+                final List<String[]> src = sources();
+                glView.queueEvent(() -> {
+                    ui.setApps(list);
+                    ui.setSources(src);
+                });
             }, "apps").start();
         });
     }
@@ -217,10 +225,24 @@ public class MainActivity extends Activity {
             try {
                 Intent in = getPackageManager().getLeanbackLaunchIntentForPackage(s[4]);
                 if (in == null) in = getPackageManager().getLaunchIntentForPackage(s[4]);
-                if (in != null) startActivity(in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                if (in != null) {
+                    startActivity(in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                }
             } catch (Exception ignored) {
             }
+            android.widget.Toast.makeText(this, "無法切換到 " + s[1], android.widget.Toast.LENGTH_SHORT).show();
         });
+    }
+
+    boolean online() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Throwable e) {
+            return true;
+        }
     }
 
     /** 可用／全部記憶體（MB）。 */

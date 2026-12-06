@@ -1,5 +1,6 @@
 package com.snellglass.tv;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -7,7 +8,10 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** 天氣：Open-Meteo（不用金鑰），台灣 22 縣市用縣市中心的固定座標。每 30 分鐘更新，失敗 5 分鐘後再試。 */
+/**
+ * 天氣：Open-Meteo（不用金鑰），台灣 22 縣市用縣市中心的固定座標。現在的觀測、8 天逐日、8 天逐時。
+ * 每 30 分鐘更新，失敗 5 分鐘後再試（期間沿用舊資料）。
+ */
 final class Weather {
     static final String[] KEYS = {"keelung", "taipei", "newtaipei", "taoyuan", "hsinchu", "hsinchucounty", "miaoli", "taichung",
             "changhua", "nantou", "yunlin", "chiayi", "chiayicounty", "tainan", "kaohsiung", "pingtung", "yilan", "hualien",
@@ -22,12 +26,72 @@ final class Weather {
             120.54f, 120.68f, 120.54f, 120.45f, 120.25f, 120.21f, 120.30f, 120.49f, 121.75f, 121.60f,
             121.14f, 119.58f, 118.32f, 119.95f};
 
+    // 天氣大類
+    static final int CLEAR = 0, PARTLY = 1, CLOUDY = 2, FOG = 3, DRIZZLE = 4, RAIN = 5, SNOW = 6, THUNDER = 7;
+
     static final class Now {
-        int temp, hi, lo, code, rain;
         String city;
-        // 一週預報（第 0 天是今天）
-        int[] dHi = new int[0], dLo = dHi, dCode = dHi, dRain = dHi;
-        String[] dDate = new String[0];
+        // 現在的觀測
+        int temp, feels, hum, wind, code;
+        boolean isDay = true;
+        int hi, lo, rain;          // 今天
+        // 逐日（第 0 天是今天）
+        int days;
+        int[] dCode, dHi, dLo, dRain;
+        float[] dUv, dSum;
+        String[] dDate, dRise, dSet;
+        // 逐時（從今天 0 點起，每天 24 筆）
+        int hours;
+        float[] hTemp, hFeel, hPrec, hUv, hWind;
+        int[] hHum, hCode, hProb, hDir;
+        boolean[] hDay;
+
+        /** 第 [day] 天第 [slot] 段（每段 3 小時）有沒有逐時資料。 */
+        boolean has(int day, int slot) {
+            return day >= 0 && slot >= 0 && day * 24 + slot * 3 < hours;
+        }
+
+        /** 這一段的降雨機率（取最大）。 */
+        int slotProb(int day, int slot) {
+            int m = 0;
+            for (int i = day * 24 + slot * 3, e = Math.min(hours, i + 3); i < e; i++) m = Math.max(m, hProb[i]);
+            return m;
+        }
+
+        /** 這一段的雨量（加總）。 */
+        float slotPrec(int day, int slot) {
+            float s = 0f;
+            for (int i = day * 24 + slot * 3, e = Math.min(hours, i + 3); i < e; i++) s += hPrec[i];
+            return s;
+        }
+
+        /** 明天的提示（只挑一則）；回傳 {文字, 重要＝"1"}。沒有明天的資料回傳 null。 */
+        String[] tomorrow() {
+            if (days < 2) return null;
+            if (hours >= 48) {
+                String[] part = {"凌晨", "早上", "下午", "晚上"};
+                StringBuilder names = new StringBuilder();
+                int n = 0, max = 0;
+                for (int p = 0; p < 4; p++) {
+                    int m = 0;
+                    for (int i = 24 + p * 6; i < 24 + p * 6 + 6; i++) m = Math.max(m, hProb[i]);
+                    if (m >= 40) {
+                        names.append(n > 0 ? "、" : "").append(part[p]);
+                        n++;
+                        max = Math.max(max, m);
+                    }
+                }
+                if (n >= 3) return new String[]{"明天整天有雨・記得帶傘", "1"};
+                if (n > 0) return new String[]{"明天" + names + "有雨 " + max + "%", "1"};
+            }
+            if (dRain[1] >= 40) return new String[]{"明天可能下雨 " + dRain[1] + "%", "1"};
+            if (dRain[0] >= 60 && dRain[1] < 30) return new String[]{"明天雨停", "1"};
+            if (dHi[1] - dHi[0] <= -3) return new String[]{"明天轉涼・最高 " + dHi[1] + "°", "1"};
+            if (dHi[1] - dHi[0] >= 3) return new String[]{"明天回暖・最高 " + dHi[1] + "°", "1"};
+            if (dLo[1] - dLo[0] <= -3) return new String[]{"明早較冷・最低 " + dLo[1] + "°", "1"};
+            if (dUv[1] >= 8f) return new String[]{"明天紫外線" + uvLevel(dUv[1]), "1"};
+            return new String[]{"明天 " + dHi[1] + "° / " + dLo[1] + "°", "0"};
+        }
     }
 
     interface Sink {
@@ -83,39 +147,82 @@ final class Weather {
 
     private static Now fetch(int i) throws Exception {
         URL url = new URL("https://api.open-meteo.com/v1/forecast?latitude=" + LAT[i] + "&longitude=" + LON[i]
-                + "&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-                + "&forecast_days=7&timezone=auto");
+                + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m"
+                + "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation_probability,precipitation,"
+                + "wind_speed_10m,wind_direction_10m,uv_index,is_day"
+                + "&daily=weather_code,sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,precipitation_sum"
+                + "&timezone=auto&forecast_days=8");
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         try (InputStream in = c.getInputStream()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             JSONObject o = new JSONObject(out.toString("UTF-8"));
-            JSONObject cur = o.getJSONObject("current"), day = o.getJSONObject("daily");
+            JSONObject cur = o.getJSONObject("current"), day = o.getJSONObject("daily"), hr = o.getJSONObject("hourly");
             Now w = new Now();
-            w.temp = (int) Math.round(cur.getDouble("temperature_2m"));
-            w.code = cur.getInt("weather_code");
-            w.hi = (int) Math.round(day.getJSONArray("temperature_2m_max").getDouble(0));
-            w.lo = (int) Math.round(day.getJSONArray("temperature_2m_min").getDouble(0));
-            w.rain = day.getJSONArray("precipitation_probability_max").optInt(0, 0);
             w.city = NAMES[i];
-            org.json.JSONArray hi = day.getJSONArray("temperature_2m_max"), lo = day.getJSONArray("temperature_2m_min"),
-                    cd = day.getJSONArray("weather_code"), rn = day.getJSONArray("precipitation_probability_max"), tm = day.getJSONArray("time");
-            int nd = Math.min(hi.length(), Math.min(lo.length(), Math.min(cd.length(), tm.length())));
+            w.temp = (int) Math.round(cur.getDouble("temperature_2m"));
+            w.feels = (int) Math.round(cur.optDouble("apparent_temperature", w.temp));
+            w.hum = (int) Math.round(cur.optDouble("relative_humidity_2m", 0));
+            w.wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
+            w.code = cur.getInt("weather_code");
+            w.isDay = cur.optInt("is_day", 1) != 0;
+            JSONArray hi = day.getJSONArray("temperature_2m_max"), lo = day.getJSONArray("temperature_2m_min"), cd = day.getJSONArray("weather_code"),
+                    rn = day.getJSONArray("precipitation_probability_max"), tm = day.getJSONArray("time"), uv = day.getJSONArray("uv_index_max"),
+                    sum = day.getJSONArray("precipitation_sum"), rise = day.getJSONArray("sunrise"), set = day.getJSONArray("sunset");
+            int nd = w.days = Math.min(hi.length(), Math.min(lo.length(), Math.min(cd.length(), tm.length())));
             w.dHi = new int[nd];
             w.dLo = new int[nd];
             w.dCode = new int[nd];
             w.dRain = new int[nd];
+            w.dUv = new float[nd];
+            w.dSum = new float[nd];
             w.dDate = new String[nd];
+            w.dRise = new String[nd];
+            w.dSet = new String[nd];
             for (int k = 0; k < nd; k++) {
                 w.dHi[k] = (int) Math.round(hi.optDouble(k, 0));
                 w.dLo[k] = (int) Math.round(lo.optDouble(k, 0));
                 w.dCode[k] = cd.optInt(k, 0);
                 w.dRain[k] = rn.optInt(k, 0);
+                w.dUv[k] = (float) uv.optDouble(k, 0);
+                w.dSum[k] = (float) sum.optDouble(k, 0);
                 w.dDate[k] = tm.optString(k, "");
+                w.dRise[k] = clock(rise.optString(k, ""));
+                w.dSet[k] = clock(set.optString(k, ""));
+            }
+            w.hi = nd > 0 ? w.dHi[0] : w.temp;
+            w.lo = nd > 0 ? w.dLo[0] : w.temp;
+            w.rain = nd > 0 ? w.dRain[0] : 0;
+            JSONArray ht = hr.getJSONArray("temperature_2m"), hf = hr.getJSONArray("apparent_temperature"), hh = hr.getJSONArray("relative_humidity_2m"),
+                    hc = hr.getJSONArray("weather_code"), hp = hr.getJSONArray("precipitation_probability"), hq = hr.getJSONArray("precipitation"),
+                    hw = hr.getJSONArray("wind_speed_10m"), hd = hr.getJSONArray("wind_direction_10m"), hu = hr.getJSONArray("uv_index"),
+                    hi2 = hr.getJSONArray("is_day");
+            int nh = w.hours = Math.min(ht.length(), hc.length());
+            w.hTemp = new float[nh];
+            w.hFeel = new float[nh];
+            w.hPrec = new float[nh];
+            w.hUv = new float[nh];
+            w.hWind = new float[nh];
+            w.hHum = new int[nh];
+            w.hCode = new int[nh];
+            w.hProb = new int[nh];
+            w.hDir = new int[nh];
+            w.hDay = new boolean[nh];
+            for (int k = 0; k < nh; k++) {
+                w.hTemp[k] = (float) ht.optDouble(k, 0);
+                w.hFeel[k] = (float) hf.optDouble(k, 0);
+                w.hPrec[k] = (float) hq.optDouble(k, 0);
+                w.hUv[k] = (float) hu.optDouble(k, 0);
+                w.hWind[k] = (float) hw.optDouble(k, 0);
+                w.hHum[k] = hh.optInt(k, 0);
+                w.hCode[k] = hc.optInt(k, 0);
+                w.hProb[k] = hp.optInt(k, 0);
+                w.hDir[k] = hd.optInt(k, 0);
+                w.hDay[k] = hi2.optInt(k, 1) != 0;
             }
             return w;
         } finally {
@@ -123,19 +230,36 @@ final class Weather {
         }
     }
 
+    /** "2026-12-07T06:25" → "06:25"。 */
+    private static String clock(String iso) {
+        int t = iso.indexOf('T');
+        return t >= 0 && iso.length() >= t + 6 ? iso.substring(t + 1, t + 6) : "—";
+    }
+
+    static int kind(int code) {
+        if (code == 0) return CLEAR;
+        if (code == 1 || code == 2) return PARTLY;
+        if (code == 45 || code == 48) return FOG;
+        if (code >= 51 && code <= 57) return DRIZZLE;
+        if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return RAIN;
+        if ((code >= 71 && code <= 77) || code == 85 || code == 86) return SNOW;
+        if (code >= 95 && code <= 99) return THUNDER;
+        return CLOUDY;
+    }
+
+    private static final String[] KIND_TEXT = {"晴", "晴時多雲", "陰", "霧", "毛毛雨", "雨", "雪", "雷雨"};
+
     /** WMO 天氣代碼的中文。 */
     static String text(int code) {
-        if (code == 0) return "晴";
-        if (code == 1) return "大致晴朗";
-        if (code == 2) return "多雲";
-        if (code == 3) return "陰";
-        if (code == 45 || code == 48) return "霧";
-        if (code >= 51 && code <= 57) return "毛毛雨";
-        if (code >= 61 && code <= 67) return "雨";
-        if (code >= 71 && code <= 77) return "雪";
-        if (code >= 80 && code <= 82) return "陣雨";
-        if (code >= 85 && code <= 86) return "陣雪";
-        if (code >= 95) return "雷雨";
-        return "—";
+        return KIND_TEXT[kind(code)];
+    }
+
+    static String windDir(int deg) {
+        String[] d = {"北風", "東北風", "東風", "東南風", "南風", "西南風", "西風", "西北風"};
+        return d[(int) Math.floor(((deg % 360 + 360) % 360 + 22.5f) / 45f) % 8];
+    }
+
+    static String uvLevel(float v) {
+        return v < 3f ? "低" : v < 6f ? "中" : v < 8f ? "高" : v < 11f ? "過量" : "危險";
     }
 }

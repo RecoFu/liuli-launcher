@@ -16,7 +16,8 @@ final class Pages {
         return new Launcher.Page("設定", null, p -> {
             p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
-            p.nav("農民曆", null, () -> ui.open(almanac())).val = () -> ui.alm.date;
+            p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
+            p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
             p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
             p.nav("系統資訊", "記憶體、畫面、網路", () -> ui.open(system()));
             p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
@@ -207,107 +208,6 @@ final class Pages {
             }
         }
         return null;
-    }
-
-    /** 農民曆：今天的農曆、節氣、宜忌。 */
-    Launcher.Page almanac() {
-        return new Launcher.Page("農民曆", null, p -> {
-            Almanac a = ui.alm;
-            p.title = "農曆" + a.date;
-            p.sub = a.year + (a.festival != null ? "　" + a.festival : a.term != null ? "　今日" + a.term : "");
-            list(p, "宜", a.yi);
-            list(p, "忌", a.ji);
-            p.add("沖煞", a.chong);
-            p.add("吉時", a.hours);
-            p.add("下一個節氣", a.nextTerm);
-            p.nav("月曆", "左右鍵換月、上下鍵換年", () -> ui.open(calendar()));
-        });
-    }
-
-    /** 月曆：國曆日期下面一行農曆（節氣、初一標月份），今天有底色。 */
-    private Launcher.Page calendar() {
-        final int[] off = {0};
-        Launcher.Page page = new Launcher.Page("月曆", null, p -> {
-            java.util.Calendar c = java.util.Calendar.getInstance();
-            c.set(java.util.Calendar.DAY_OF_MONTH, 1);
-            c.add(java.util.Calendar.MONTH, off[0]);
-            p.title = c.get(java.util.Calendar.YEAR) + " 年 " + (c.get(java.util.Calendar.MONTH) + 1) + " 月";
-            p.sub = off[0] == 0 ? "左右鍵換月　上下鍵換年" : "確定鍵：回到這個月";
-        });
-        page.dir = (d, rep) -> off[0] = d == 0 ? 0 : Math.max(-1200, Math.min(1200, off[0] + d));
-        page.painter = (cv, l) -> {
-            java.util.Calendar today = java.util.Calendar.getInstance(), c = java.util.Calendar.getInstance();
-            c.set(java.util.Calendar.DAY_OF_MONTH, 1);
-            c.add(java.util.Calendar.MONTH, off[0]);
-            int y = c.get(java.util.Calendar.YEAR), m = c.get(java.util.Calendar.MONTH) + 1;
-            int first = c.get(java.util.Calendar.DAY_OF_WEEK) - 1, days = c.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
-            float cw = (Launcher.PW - 32f) / 7f, ch = 62f, x0 = 16f, y0 = Launcher.LIST_TOP + 26f;
-            String[] wk = {"日", "一", "二", "三", "四", "五", "六"};
-            for (int i = 0; i < 7; i++) {
-                l.ct(cv, wk[i], x0 + cw * (i + 0.5f), Launcher.LIST_TOP, 12f, 0, i == 0 || i == 6 ? 0x99FFD0C0 : 0x99FFFFFF, android.graphics.Paint.Align.CENTER, 0f);
-            }
-            android.graphics.Paint bg = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            bg.setColor(0x38FFFFFF);
-            for (int d = 1; d <= days; d++) {
-                int k = first + d - 1, col = k % 7, row = k / 7;
-                float cx = x0 + cw * (col + 0.5f), top = y0 + row * ch;
-                boolean now = off[0] == 0 && d == today.get(java.util.Calendar.DAY_OF_MONTH);
-                if (now) {
-                    cv.drawRoundRect(new android.graphics.RectF((cx - cw * 0.5f + 2f) * l.u, top * l.u, (cx + cw * 0.5f - 2f) * l.u, (top + ch - 8f) * l.u),
-                            12f * l.u, 12f * l.u, bg);
-                }
-                l.ct(cv, String.valueOf(d), cx, top + 6f, 18f, now ? 1 : 0, col == 0 || col == 6 ? 0xFFFFE0D4 : 0xFFFFFFFF, android.graphics.Paint.Align.CENTER, 0f);
-                String lab = Almanac.dayLabel(y, m, d);
-                boolean special = lab.length() == 2 && !lab.startsWith("初") && !lab.startsWith("十") && !lab.startsWith("廿") && !lab.startsWith("二") && !lab.startsWith("三")
-                        || lab.endsWith("月");
-                l.ct(cv, lab, cx, top + 32f, 10f, 0, special ? 0xFFFFD99A : 0x99FFFFFF, android.graphics.Paint.Align.CENTER, 0f);
-            }
-        };
-        return page;
-    }
-
-    /** 長的清單拆成幾列（每列一行字放得下）。 */
-    private static void list(Launcher.Page p, String label, String items) {
-        String[] it = items.split("・");
-        StringBuilder sb = new StringBuilder();
-        boolean first = true;
-        for (int i = 0; i < it.length; i++) {
-            if (sb.length() > 0 && sb.length() + it[i].length() + 1 > 22) {
-                p.add(first ? label : "", sb.toString());
-                first = false;
-                sb.setLength(0);
-            }
-            if (sb.length() > 0) sb.append("・");
-            sb.append(it[i]);
-        }
-        if (sb.length() > 0 || first) p.add(first ? label : "", sb.length() > 0 ? sb.toString() : "—");
-    }
-
-    /** 天氣：目前的資料與地點。 */
-    Launcher.Page weather() {
-        return new Launcher.Page("天氣", null, p -> {
-            Weather.Now n = ui.now;
-            if (n != null) {
-                p.title = n.city + "　" + n.temp + "°";
-                p.sub = Weather.text(n.code);
-                p.sub = Weather.text(n.code) + "　" + n.hi + "° / " + n.lo + "°　降雨 " + n.rain + "%";
-                String[] wk = {"週日", "週一", "週二", "週三", "週四", "週五", "週六"};
-                for (int i = 0; i < n.dDate.length; i++) {
-                    final int k = i;
-                    String name = i == 0 ? "今天" : i == 1 ? "明天" : n.dDate[i];
-                    try {
-                        String[] ymd = n.dDate[i].split("-");
-                        java.util.Calendar c = java.util.Calendar.getInstance();
-                        c.set(Integer.parseInt(ymd[0]), Integer.parseInt(ymd[1]) - 1, Integer.parseInt(ymd[2]));
-                        String md = Integer.parseInt(ymd[1]) + "/" + Integer.parseInt(ymd[2]) + " " + wk[c.get(java.util.Calendar.DAY_OF_WEEK) - 1];
-                        name = i == 0 ? "今天" : i == 1 ? "明天　" + md : md;
-                    } catch (Exception ignored) {
-                    }
-                    p.add(name, Weather.text(n.dCode[k]) + "　降雨 " + n.dRain[k] + "%").val = () -> n.dHi[k] + "° / " + n.dLo[k] + "°";
-                }
-            } else p.add("還沒有天氣資料", "請確認網路連線");
-            p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
-        });
     }
 
     private Launcher.Page bgParams(final int style) {
