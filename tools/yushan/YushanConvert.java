@@ -80,8 +80,14 @@ public class YushanConvert {
             return ix >= 0 && iy >= 0 && ix < w && iy < h && px[iy * w + ix] != 0;
         }
 
+        /** (x,y) 周圍半徑 r 的方塊是不是整個被蓋住（每一格都看，細縫也不會漏掉）。 */
         boolean deep(double x, double y, double r) {
-            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (!at(x + i * r, y + j * r)) return false;
+            int x0 = (int) Math.floor((x - r - X0) * S), x1 = (int) Math.floor((x + r - X0) * S);
+            int y0 = (int) Math.floor((y - r - Y0) * S), y1 = (int) Math.floor((y + r - Y0) * S);
+            if (x0 < 0 || y0 < 0 || x1 >= w || y1 >= h) return false;
+            int c = ((int) Math.floor((y - Y0) * S)) * w + (int) Math.floor((x - X0) * S);
+            if (px[c] == 0) return false;
+            for (int j = y0; j <= y1; j++) for (int i = x0, o = j * w + x0; i <= x1; i++, o++) if (px[o] == 0) return false;
             return true;
         }
     }
@@ -351,9 +357,9 @@ public class YushanConvert {
     /** 這個點周圍（半徑 0.5）是不是都有顏色、而且彼此差不多：這種交界線的鋸齒看不出來，可以簡化得粗一點。 */
     static boolean flatAround(Mask top, double x, double y) {
         double l0 = 9, l1 = -9, d0 = 9, d1 = -9;
-        for (int j = -1; j <= 1; j++) {
-            for (int i = -1; i <= 1; i++) {
-                int o = top.val(x + i * 0.5, y + j * 0.5);
+        for (int j = -4; j <= 4; j++) {
+            for (int i = -4; i <= 4; i++) {
+                int o = top.val(x + i * 0.125, y + j * 0.125);
                 if (o == 0) return false;
                 l0 = Math.min(l0, CLS[o - 1][0]); l1 = Math.max(l1, CLS[o - 1][0]);
                 d0 = Math.min(d0, CLS[o - 1][1]); d1 = Math.max(d1, CLS[o - 1][1]);
@@ -691,6 +697,7 @@ public class YushanConvert {
     }
 
     static int nHid, nVis;
+    static double badArea;
 
     interface Hidden {
         /** 邊的中點 (mx,my)、指向沒有顏色那一側的單位法線 (nx,ny)、這一塊的顏色類別：這條邊要不要省掉反鋸齒邊。 */
@@ -722,6 +729,10 @@ public class YushanConvert {
             m.idx.add(base + t[0]); m.idx.add(base + t[1]); m.idx.add(base + t[2]);
             m.triArea += Math.abs((d[t[1] * 2] - d[t[0] * 2]) * (d[t[2] * 2 + 1] - d[t[0] * 2 + 1]) - (d[t[2] * 2] - d[t[0] * 2]) * (d[t[1] * 2 + 1] - d[t[0] * 2 + 1])) / 2;
         }
+        double exp = Math.abs(areaOf(outer)), got = 0;
+        for (double[] h : holes) exp -= Math.abs(areaOf(h));
+        for (int[] t : tris) got += Math.abs((d[t[1] * 2] - d[t[0] * 2]) * (d[t[2] * 2 + 1] - d[t[0] * 2 + 1]) - (d[t[2] * 2] - d[t[0] * 2]) * (d[t[1] * 2 + 1] - d[t[0] * 2 + 1])) / 2;
+        if (Math.abs(exp - got) > 0.05) { badArea += Math.abs(exp - got); System.out.printf("  三角化面積不符：應為 %.2f，得到 %.2f（%d 點、%d 個洞，起點 %.1f,%.1f）%n", exp, got, total, holes.size(), d[0], d[1]); }
         fringe(m, base, d, 0, outer.length / 2, false, hidden);
         for (int h = 0; h < hs.length; h++) fringe(m, base, d, hs[h], he[h], true, hidden);
     }
@@ -923,7 +934,7 @@ public class YushanConvert {
             final Area cut = new Area(cutP);
             double mx = 240 * K[li] * PARMAX + 2, my = 135 * 0.35 * K[li] * PARMAX + 2;
             final Rectangle2D.Double view = new Rectangle2D.Double(-mx, -50, 480 + 2 * mx, 50 + 270 + my);
-            final boolean hasCut = li + 1 < nl;
+            final boolean hasCut = li + 1 < nl && System.getProperty("nocut") == null;
             final Mask mask = new Mask();
             // edge 的分類：0＝看得到（加反鋸齒邊）、1＝被切掉的那條線或深埋在後面的色塊底下（什麼都不加）
             // 這一層畫完之後每個位置最上面是哪一種顏色（0＝沒有）

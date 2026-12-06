@@ -25,6 +25,9 @@ final class Weather {
     static final class Now {
         int temp, hi, lo, code, rain;
         String city;
+        // 一週預報（第 0 天是今天）
+        int[] dHi = new int[0], dLo = dHi, dCode = dHi, dRain = dHi;
+        String[] dDate = new String[0];
     }
 
     interface Sink {
@@ -80,8 +83,8 @@ final class Weather {
 
     private static Now fetch(int i) throws Exception {
         URL url = new URL("https://api.open-meteo.com/v1/forecast?latitude=" + LAT[i] + "&longitude=" + LON[i]
-                + "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-                + "&forecast_days=1&timezone=auto");
+                + "&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+                + "&forecast_days=7&timezone=auto");
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
@@ -99,6 +102,21 @@ final class Weather {
             w.lo = (int) Math.round(day.getJSONArray("temperature_2m_min").getDouble(0));
             w.rain = day.getJSONArray("precipitation_probability_max").optInt(0, 0);
             w.city = NAMES[i];
+            org.json.JSONArray hi = day.getJSONArray("temperature_2m_max"), lo = day.getJSONArray("temperature_2m_min"),
+                    cd = day.getJSONArray("weather_code"), rn = day.getJSONArray("precipitation_probability_max"), tm = day.getJSONArray("time");
+            int nd = Math.min(hi.length(), Math.min(lo.length(), Math.min(cd.length(), tm.length())));
+            w.dHi = new int[nd];
+            w.dLo = new int[nd];
+            w.dCode = new int[nd];
+            w.dRain = new int[nd];
+            w.dDate = new String[nd];
+            for (int k = 0; k < nd; k++) {
+                w.dHi[k] = (int) Math.round(hi.optDouble(k, 0));
+                w.dLo[k] = (int) Math.round(lo.optDouble(k, 0));
+                w.dCode[k] = cd.optInt(k, 0);
+                w.dRain[k] = rn.optInt(k, 0);
+                w.dDate[k] = tm.optString(k, "");
+            }
             return w;
         } finally {
             c.disconnect();

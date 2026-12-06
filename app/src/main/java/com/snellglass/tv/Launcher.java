@@ -233,7 +233,7 @@ final class Launcher {
     private boolean minimal, bounced;
     private float minT, idleT, driftT, bpx, bpy, bvx, bvy, revealT = -1f;
     private int swallow;
-    private float liveT;
+    private float liveT, introT;
     private GlassRenderer.Tex[] cornerTex;
     private int bakedR = -1;
     private long minute = -1;
@@ -722,6 +722,7 @@ final class Launcher {
         minT += ((minimal ? 1f : 0f) - minT) * (1f - (float) Math.exp(-dt / (minimal ? 0.18f : 0.1f)));
         if (minT < 0.001f) minT = 0f;
         driftT += dt;
+        if (introT < 1f) introT += Math.min(dt, 0.05f);
         if (panel && stack.get(stack.size() - 1).live) {
             liveT += dt;
             if (liveT > 1f) {
@@ -829,7 +830,7 @@ final class Launcher {
         bgSat += (tSat - bgSat) * kc;
 
         // 玻璃
-        float home = (1f - smooth(drawerS.x)) * (1f - minT);
+        float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f);
         place(clockG, clockI, 28f, home * clockI.fa);
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
@@ -893,7 +894,7 @@ final class Launcher {
     }
 
     void draw() {
-        float home = (1f - smooth(drawerS.x)) * (1f - minT);
+        float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f);
         if (home > 0.01f) drawHome(home);
         if (minT > 0f) drawMinimal();
         if (drawerS.x > 0.01f) drawDrawer();

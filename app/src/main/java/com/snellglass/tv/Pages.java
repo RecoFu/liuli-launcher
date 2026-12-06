@@ -247,8 +247,21 @@ final class Pages {
             if (n != null) {
                 p.title = n.city + "　" + n.temp + "°";
                 p.sub = Weather.text(n.code);
-                p.add("今日高低溫", null).val = () -> n.hi + "° / " + n.lo + "°";
-                p.add("降雨機率", null).val = () -> n.rain + "%";
+                p.sub = Weather.text(n.code) + "　" + n.hi + "° / " + n.lo + "°　降雨 " + n.rain + "%";
+                String[] wk = {"週日", "週一", "週二", "週三", "週四", "週五", "週六"};
+                for (int i = 0; i < n.dDate.length; i++) {
+                    final int k = i;
+                    String name = i == 0 ? "今天" : i == 1 ? "明天" : n.dDate[i];
+                    try {
+                        String[] ymd = n.dDate[i].split("-");
+                        java.util.Calendar c = java.util.Calendar.getInstance();
+                        c.set(Integer.parseInt(ymd[0]), Integer.parseInt(ymd[1]) - 1, Integer.parseInt(ymd[2]));
+                        String md = Integer.parseInt(ymd[1]) + "/" + Integer.parseInt(ymd[2]) + " " + wk[c.get(java.util.Calendar.DAY_OF_WEEK) - 1];
+                        name = i == 0 ? "今天" : i == 1 ? "明天　" + md : md;
+                    } catch (Exception ignored) {
+                    }
+                    p.add(name, Weather.text(n.dCode[k]) + "　降雨 " + n.dRain[k] + "%").val = () -> n.dHi[k] + "° / " + n.dLo[k] + "°";
+                }
             } else p.add("還沒有天氣資料", "請確認網路連線");
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
         });
