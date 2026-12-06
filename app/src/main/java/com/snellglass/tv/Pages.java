@@ -220,7 +220,50 @@ final class Pages {
             p.add("沖煞", a.chong);
             p.add("吉時", a.hours);
             p.add("下一個節氣", a.nextTerm);
+            p.nav("月曆", "左右鍵換月、上下鍵換年", () -> ui.open(calendar()));
         });
+    }
+
+    /** 月曆：國曆日期下面一行農曆（節氣、初一標月份），今天有底色。 */
+    private Launcher.Page calendar() {
+        final int[] off = {0};
+        Launcher.Page page = new Launcher.Page("月曆", null, p -> {
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.set(java.util.Calendar.DAY_OF_MONTH, 1);
+            c.add(java.util.Calendar.MONTH, off[0]);
+            p.title = c.get(java.util.Calendar.YEAR) + " 年 " + (c.get(java.util.Calendar.MONTH) + 1) + " 月";
+            p.sub = off[0] == 0 ? "左右鍵換月　上下鍵換年" : "確定鍵：回到這個月";
+        });
+        page.dir = (d, rep) -> off[0] = d == 0 ? 0 : Math.max(-1200, Math.min(1200, off[0] + d));
+        page.painter = (cv, l) -> {
+            java.util.Calendar today = java.util.Calendar.getInstance(), c = java.util.Calendar.getInstance();
+            c.set(java.util.Calendar.DAY_OF_MONTH, 1);
+            c.add(java.util.Calendar.MONTH, off[0]);
+            int y = c.get(java.util.Calendar.YEAR), m = c.get(java.util.Calendar.MONTH) + 1;
+            int first = c.get(java.util.Calendar.DAY_OF_WEEK) - 1, days = c.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
+            float cw = (Launcher.PW - 32f) / 7f, ch = 62f, x0 = 16f, y0 = Launcher.LIST_TOP + 26f;
+            String[] wk = {"日", "一", "二", "三", "四", "五", "六"};
+            for (int i = 0; i < 7; i++) {
+                l.ct(cv, wk[i], x0 + cw * (i + 0.5f), Launcher.LIST_TOP, 12f, 0, i == 0 || i == 6 ? 0x99FFD0C0 : 0x99FFFFFF, android.graphics.Paint.Align.CENTER, 0f);
+            }
+            android.graphics.Paint bg = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            bg.setColor(0x38FFFFFF);
+            for (int d = 1; d <= days; d++) {
+                int k = first + d - 1, col = k % 7, row = k / 7;
+                float cx = x0 + cw * (col + 0.5f), top = y0 + row * ch;
+                boolean now = off[0] == 0 && d == today.get(java.util.Calendar.DAY_OF_MONTH);
+                if (now) {
+                    cv.drawRoundRect(new android.graphics.RectF((cx - cw * 0.5f + 2f) * l.u, top * l.u, (cx + cw * 0.5f - 2f) * l.u, (top + ch - 8f) * l.u),
+                            12f * l.u, 12f * l.u, bg);
+                }
+                l.ct(cv, String.valueOf(d), cx, top + 6f, 18f, now ? 1 : 0, col == 0 || col == 6 ? 0xFFFFE0D4 : 0xFFFFFFFF, android.graphics.Paint.Align.CENTER, 0f);
+                String lab = Almanac.dayLabel(y, m, d);
+                boolean special = lab.length() == 2 && !lab.startsWith("初") && !lab.startsWith("十") && !lab.startsWith("廿") && !lab.startsWith("二") && !lab.startsWith("三")
+                        || lab.endsWith("月");
+                l.ct(cv, lab, cx, top + 32f, 10f, 0, special ? 0xFFFFD99A : 0x99FFFFFF, android.graphics.Paint.Align.CENTER, 0f);
+            }
+        };
+        return page;
     }
 
     /** 長的清單拆成幾列（每列一行字放得下）。 */

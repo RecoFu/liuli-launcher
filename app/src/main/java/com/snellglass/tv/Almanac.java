@@ -114,6 +114,19 @@ final class Almanac {
         return a;
     }
 
+    /** 月曆格子裡那一天的小字：節氣優先，初一顯示月份，其餘顯示農曆日。 */
+    static String dayLabel(int y, int m, int d) {
+        try {
+            Lunar lu = Solar.fromYmd(y, m, d).getLunar();
+            String jq = lu.getJieQi();
+            if (jq != null && !jq.isEmpty()) return hant(jq);
+            if (lu.getDay() == 1) return hant(lu.getMonthInChinese()) + "月";
+            return hant(lu.getDayInChinese());
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
     private static String join(List<String> l) {
         StringBuilder sb = new StringBuilder();
         if (l != null) for (String s : l) sb.append(sb.length() > 0 ? "・" : "").append(hant(s));

@@ -149,6 +149,11 @@ final class Launcher {
         void fill(Page p);
     }
 
+    /** 自己畫內容的頁（月曆）：座標 dp × u。 */
+    interface Painter {
+        void paint(Canvas c, Launcher ui);
+    }
+
     static final class Row {
         String label, sub;
         Val val;
@@ -166,6 +171,8 @@ final class Launcher {
         int sel, top;
         Fill fill;
         Runnable onBack, onMove;
+        Painter painter;
+        Adj dir;                          // 沒有列的頁：方向鍵交給它
         boolean previewDrawer, live;      // live：每秒重新整理一次（系統資訊）
 
         Page(String title, String sub, Fill fill) {
@@ -508,7 +515,13 @@ final class Launcher {
     private void click() {
         if (!stack.isEmpty()) {
             Page p = stack.get(stack.size() - 1);
-            if (p.rows.isEmpty()) return;
+            if (p.rows.isEmpty()) {
+                if (p.dir != null) {
+                    p.dir.adjust(0, 0);
+                    refresh();
+                }
+                return;
+            }
             Row row = p.rows.get(p.sel);
             if (row.ok != null) row.ok.run();
             else if (row.adj != null) {
@@ -610,7 +623,13 @@ final class Launcher {
 
     private void panelMove(int dx, int dy, int repeat) {
         Page p = stack.get(stack.size() - 1);
-        if (p.rows.isEmpty()) return;
+        if (p.rows.isEmpty()) {
+            if (p.dir != null) {
+                p.dir.adjust(dx != 0 ? dx : dy * 12, repeat);
+                refresh();
+            }
+            return;
+        }
         if (dy != 0) {
             int n = p.sel + dy;
             if (n < 0 || n >= p.rows.size()) {
@@ -646,6 +665,7 @@ final class Launcher {
             paint.clearShadowLayer();
             ct(c, p.title, 24f, 22f, 22f, 1, 0xFFFFFFFF, Paint.Align.LEFT, PW - 48f);
             if (p.sub != null) ct(c, p.sub, 24f, 54f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, PW - 48f);
+            if (p.painter != null) p.painter.paint(c, this);
             int end = Math.min(p.rows.size(), p.top + VIS);
             for (int i = p.top; i < end; i++) {
                 Row row = p.rows.get(i);
@@ -683,7 +703,7 @@ final class Launcher {
     }
 
     /** 在 Canvas 上畫一行字（座標 dp，[top] 是字的上緣），回傳寬度（dp）。 */
-    private float ct(Canvas c, String s, float x, float top, float size, int face, int color, Paint.Align align, float maxW) {
+    float ct(Canvas c, String s, float x, float top, float size, int face, int color, Paint.Align align, float maxW) {
         if (s == null || s.isEmpty()) return 0f;
         paint.setTypeface(faces[face]);
         paint.setTextSize(size * u);
