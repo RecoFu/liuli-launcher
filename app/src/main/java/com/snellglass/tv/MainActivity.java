@@ -380,6 +380,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         glView.onResume();
+        glView.queueEvent(() -> ui.resumed());
         weather.start();
     }
 

@@ -369,6 +369,10 @@ final class Launcher {
             gridItems.add(it);
         }
         if (revealT < 0f && !apps.isEmpty()) revealT = 0f;
+        if (!restored && !dock.isEmpty()) {      // 第一次拿到清單：回到上次停留的常用 App（重開機也記得）
+            restored = true;
+            for (int i = 0; i < dock.size(); i++) if (dock.get(i).pkg.equals(conf.lastDock)) dockSel = i;
+        }
         dockSel = Math.max(0, Math.min(dock.size() - 1, zone == DOCK && cur != null && dock.contains(cur) ? dock.indexOf(cur) : dockSel));
         gridSel = Math.max(0, Math.min(grid.size() - 1, zone == DRAWER && cur != null && grid.contains(cur) ? grid.indexOf(cur) : gridSel));
         if (zone == DOCK && dock.isEmpty()) zone = TOP;
@@ -397,7 +401,16 @@ final class Launcher {
     private final ArrayList<Txt> srcName = new ArrayList<>(), srcTag = new ArrayList<>();
     private final GlassRenderer.Glass[] srcG = new GlassRenderer.Glass[MAX_SRC];
     private int srcSel;
-    private boolean warmed;
+    private boolean warmed, restored;
+    private final GlassRenderer.Tex[] pillTex = new GlassRenderer.Tex[MAX_SRC];
+    private final float[] pillW = new float[MAX_SRC];
+    private float ptrX = -1f, ptrY, ptrHold;
+
+    /** 回到前景：閒置從頭計時（否則看完影片回來馬上進簡潔模式）。 */
+    void resumed() {
+        idleT = 0f;
+        ptrX = -1f;
+    }
 
     void setSources(List<String[]> list) {
         if (!warmed) {                 // 開機後順手把這個月的農民曆在背景算好，第一次開月曆就不用等
@@ -450,7 +463,10 @@ final class Launcher {
     // ---------------------------------------------------------------- 按鍵
 
     void key(int code, boolean down, int repeat) {
-        if (down) idleT = 0f;
+        if (down) {
+            idleT = 0f;
+            ptrHold = 24f;        // 按過遙控器：游標要移動 24dp 才能再搶回焦點（飛鼠的游標會微抖）
+        }
         if (minimal) {            // 簡潔模式中：任何鍵只把介面拉回來，不移動焦點、不觸發任何東西
             if (down && repeat == 0) {
                 minimal = false;
@@ -520,12 +536,24 @@ final class Launcher {
      * 移到哪個項目焦點就到那裡；按下＝在那個項目上按確定（沒有按到東西：面板開著就關面板）。
      */
     void pointer(float sx, float sy, int what) {
+        float x = sx * DW, y = sy * DH;
+        if (what != 0) {
+            ptrHold = what >= 2 ? 24f : 0f;
+        } else if (ptrHold > 0f) {
+            if (ptrX < 0f) {
+                ptrX = x;
+                ptrY = y;
+            }
+            if (Math.hypot(x - ptrX, y - ptrY) < ptrHold) return;
+            ptrHold = 0f;
+        }
+        ptrX = x;
+        ptrY = y;
         idleT = 0f;
-        if (minimal) {
-            if (what != 0) minimal = false;
+        if (minimal) {            // 移動游標就離開簡潔模式
+            minimal = false;
             return;
         }
-        float x = sx * DW, y = sy * DH;
         if (full != null) {
             if (what >= 2) full.wheel(what == 2 ? -1 : 1);
             return;
@@ -765,6 +793,7 @@ final class Launcher {
         pulse = true;
         Apps.App a = focusedApp();
         appName.set(zone == DOCK && a != null ? a.label : "");
+        if (zone == DOCK && a != null) conf.lastDock = a.pkg;
         if (zone == DRAWER) {
             int row = gridSel / COLS;
             if (row < gridRow) gridRow = row;
@@ -1133,6 +1162,26 @@ final class Launcher {
         for (int i = 0; i < MAX_SRC; i++) {
             if (i < sources.size()) {
                 place(srcG[i], srcItems.get(i), 18f, home);
+                // 真玻璃只給選中的那一顆：149 上每多一小片玻璃每格多 3ms，兩顆就從 60 掉到 50
+                Item si = srcItems.get(i);
+                if (si.fa < 0.02f) srcG[i].visible = false;
+                float pw = si.w * u, ph = si.h * u;
+                if (pillTex[i] == null || pillTex[i].epoch != r.epoch || pillW[i] != pw) {
+                    r.free(pillTex[i]);
+                    pillW[i] = pw;
+                    Bitmap pb = Bitmap.createBitmap(Math.max(2, Math.round(pw)), Math.max(2, Math.round(ph)), Bitmap.Config.ARGB_8888);
+                    Canvas pc = new Canvas(pb);
+                    Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    android.graphics.RectF rr = new android.graphics.RectF(u * 0.6f, u * 0.6f, pb.getWidth() - u * 0.6f, pb.getHeight() - u * 0.6f);
+                    pp.setColor(0x2EFFFFFF);
+                    pc.drawRoundRect(rr, ph * 0.5f, ph * 0.5f, pp);
+                    pp.setStyle(Paint.Style.STROKE);
+                    pp.setStrokeWidth(u * 0.8f);
+                    pp.setColor(0x30FFFFFF);
+                    pc.drawRoundRect(rr, ph * 0.5f, ph * 0.5f, pp);
+                    pillTex[i] = r.tex(pb);
+                    pb.recycle();
+                }
                 srcG[i].haze = 0.05f + 0.14f * srcItems.get(i).fa;
             } else srcG[i].visible = false;
         }
@@ -1267,8 +1316,11 @@ final class Launcher {
             text(srcLabel, DOCK_X, 276f + 10f, al * 0.5f);
             for (int i = 0; i < sources.size(); i++) {
                 Item it = srcItems.get(i);
-                r.glass(srcG[i]);
-                shade(it, 0f);
+                if (it.fa < 0.98f) spr(pillTex[i], it.x, it.y, it.w, it.h, al * (1f - it.fa));
+                if (it.fa >= 0.02f) {
+                    r.glass(srcG[i]);
+                    shade(it, 0f);
+                }
                 Txt nm = srcName.get(i), tg = srcTag.get(i);
                 float x0 = it.cx() - (nm.w + (tg.w > 0f ? tg.w + 8f : 0f)) * 0.5f, cy = it.cy();
                 text(nm, x0, cy - nm.h * 0.5f, al * (0.82f + 0.18f * it.fa));

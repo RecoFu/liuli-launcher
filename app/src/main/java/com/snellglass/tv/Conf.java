@@ -139,6 +139,8 @@ final class Conf {
     int frameT, frameR;
     // 時光：-1＝實時；0～1439＝固定在這個時刻（分鐘）。timeSim 記住上次選的時刻
     int timeFixed = -1, timeSim = 17 * 60;
+    // 上次停在常用列的哪一個 App：開啟時直接對焦它，不先對焦別處再跳過去（背景會跟著連動而抖）
+    String lastDock = "";
 
     private SharedPreferences sp;
 
@@ -179,6 +181,7 @@ final class Conf {
         frameR = sp.getInt("frameR", 0);
         timeFixed = sp.getInt("timeFixed", -1);
         timeSim = sp.getInt("timeSim", timeSim);
+        lastDock = sp.getString("lastDock", "");
         bgRandom = sp.getBoolean("bgRandom", false);
         pool.clear();
         String ps = sp.getString("pool", null);
@@ -213,7 +216,7 @@ final class Conf {
                 .putInt("quality", quality).putString("city", city);
         e.putString("dock", join(dock)).putString("hidden", join(hidden));
         e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("frameT", frameT).putInt("frameR", frameR)
-                .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putBoolean("bgRandom", bgRandom);
+                .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);
         e.putString("pool", pb.toString());
