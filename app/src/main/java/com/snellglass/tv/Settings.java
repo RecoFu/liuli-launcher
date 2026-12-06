@@ -42,7 +42,7 @@ final class Settings {
         slider(POS_X, "水平位置", "0 最左 → 100 最右", 0f, 100f, 2f, 0);
         slider(POS_Y, "垂直位置", "0 最上 → 100 最下", 0f, 100f, 2f, 0);
         slider(SPEED, "移動速度", "0 = 停住不動", 0f, 400f, 10f, 0);
-        choice(BG, "背景", null, "海報牆", "網格漸層", "光斑", "螺旋");
+        choice(BG, "背景", null, Backdrop.NAMES);
         slider(HUE, "背景色相", "撞到邊界時會再換一個顏色", 0f, 354f, 6f, 0);
         slider(WALL_SPEED, "背景流動", "0 = 靜止", 0f, 4f, 0.25f, 2);
         choice(PRESET, "預設樣式", null, "自訂", "Lens", "Island", "Button", "Panel", "Smoke", "Auto");

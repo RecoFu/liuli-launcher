@@ -15,17 +15,23 @@ import java.util.Random;
  * 同一份幾何可以畫到任何目標（螢幕、給玻璃取樣的貼圖、給霧面的 1/4 小圖），所以不需要讀回或另外畫小圖。
  * 座標是「由上往下」的螢幕像素；樣式的設計尺寸是 480×270 的邏輯畫面，乘上 [k] 換成像素。
  *
- * 樣式的外觀參照琉璃 Launcher 的同名背景重新寫成（網格漸層的做法出自 Paper Shaders，見 mgrad.vert）。
+ * 這個類別是共用的部分：狀態（色相、焦點、時鐘）、取色、一個每格重建的幾何批次與幾種基本形狀。
+ * 各樣式在 Bg*.java，外觀參照琉璃 Launcher 的同名背景重新寫成。
  */
 final class Backdrop {
-    static final int WALL = 0, MESH = 1, BOKEH = 2, SPIRAL = 3;
+    static final int WALL = 0, MESH = 1, BOKEH = 2, SPIRAL = 3, WAVES = 4, TRIANGLES = 5, DOTS = 6, TRAILS = 7,
+            CONTOUR = 8, BEAMS = 9, SOLID = 10, BLACK = 11, GALAXY = 12, DEEPSEA = 13,
+            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18;
+    static final String[] NAMES = {"海報牆", "網格漸層", "光斑", "螺旋", "流線浪潮", "幾何三角", "波點圓圈", "光軌",
+            "等高線", "光束", "純色", "純黑", "星空銀河", "深海",
+            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶"};
 
-    private static final float LW = 480f, LH = 270f;
-    private static final double TAU = Math.PI * 2;
-    private static final int VSZ = 6;                 // x, y, r, g, b, a（預乘）
-    private static final int MAXV = 30000, MAXI = 120000;
-    private static final int CIRC = 256;
-    private static final float[] COS = new float[CIRC], SIN = new float[CIRC];
+    static final float LW = 480f, LH = 270f;
+    static final double TAU = Math.PI * 2;
+    static final int VSZ = 8;                 // x, y, r, g, b, a（預乘）, u, v
+    static final int MAXV = 60000, MAXI = 200000;
+    static final int CIRC = 256;
+    static final float[] COS = new float[CIRC], SIN = new float[CIRC];
 
     static {
         for (int i = 0; i < CIRC; i++) {
@@ -34,23 +40,37 @@ final class Backdrop {
         }
     }
 
-    // ---- 狀態：色相、飽和度、焦點位置（0～1）、脈動、持續動畫的時鐘
-    private double at;
-    private float hue = 228f, sat = 0.5f, fx = 0.5f, fy = 0.5f, pulse, ripple;
+    // ---- 狀態：色相、飽和度、焦點位置（0～1）、脈動、持續動畫的時鐘（秒，雙精度：開再久也不會一頓一頓）
+    double at;
+    float hue = 228f, sat = 0.5f, fx = 0.5f, fy = 0.5f, pulse, ripple;
     private float hueShift, hueShiftGoal;
-    private int style = WALL;
+    int style = WALL;
 
-    private GlassRenderer.Prog colProg, ditherProg, gradProg;
-    private int noiseTex;
-    private int W, H;
-    private float k = 1f;
+    private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg;
+    private int noiseTex, dotTex, auxTex;
+    /** 離線預覽用：留著貼圖資料給軟體繪圖讀。 */
+    static boolean KEEP;
+    byte[] auxData;
+    int auxW, auxH;
+    /** TEXADD 那一層疊上去的貼圖要乘的顏色。 */
+    final float[] auxTint = new float[3];
+    int W, H;
+    float k = 1f;
 
-    // 每格重建的批次（光斑）
-    private final float[] va = new float[MAXV * VSZ];
-    private final short[] ia = new short[MAXI];
+    // ---- 每格重建的批次。分成幾段，每段一種畫法
+    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6;   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
+    final float[] va = new float[MAXV * VSZ];
+    final short[] ia = new short[MAXI];
     private FloatBuffer vb;
     private ShortBuffer ib;
-    private int vn, in, ditherIn;
+    int vn, in;
+    final int[] rStart = new int[16], rMode = new int[16];
+    int rn;
+    private float vigA;            // 暗角強度；大於 0 時每個頂點的顏色都乘上暗角係數
+    final float[] rgb = new float[3], ring = new float[16];
+    final float[] ca = new float[4], cb = new float[4];   // 兩個「目前顏色」（預乘），給漸層用
+    float clearR, clearG, clearB;
+    boolean clear;
 
     // 螺旋（建一次，之後只旋轉、平移）
     private FloatBuffer spVb;
@@ -66,26 +86,46 @@ final class Backdrop {
     private int ggIn;
     private final float[] mgT = new float[4], mgP = new float[10], mgC = new float[15];
 
-    // 光斑
-    private static final int NB = 83;
-    private final float[] bX = new float[NB], bY = new float[NB], bN = new float[NB], bR = new float[NB],
-            bH = new float[NB], bA = new float[NB], bPar = new float[NB];
-    private final float[] ring = new float[16], rgb = new float[3];
-    private static final int HSZ = 14;      // 一個大光暈：x, y, 半徑, 兩個色標位置, 三組顏色
-    private final float[] halo = new float[8 * HSZ];
+    private final BgVector vector = new BgVector(this);
+    private final BgParticles particles = new BgParticles(this);
+    private final BgGradient gradient = new BgGradient(this);
+    private FloatBuffer wgVb;
+    private ShortBuffer wgIb;
+    private int wgIn;
+
+    private static final float[] EXPN = new float[2049];
+
+    static {
+        for (int i = 0; i <= 2048; i++) EXPN[i] = (float) Math.exp(-i / 128.0);
+    }
+
+    /** e 的 -x 次方（x ≥ 0），查表內插：每格算上萬次也不花時間。 */
+    static float expn(float x) {
+        if (x <= 0f) return 1f;
+        if (x >= 16f) return 0f;
+        float f = x * 128f;
+        int i = (int) f;
+        return EXPN[i] + (EXPN[i + 1] - EXPN[i]) * (f - i);
+    }
 
     void init(GlassRenderer host) {
         String vs = host.asset("col.vert"), fs = host.asset("col.frag");
-        colProg = host.program(vs, fs, "aPos", "aCol");
-        ditherProg = host.program(vs, "#define DITHER\n" + fs, "aPos", "aCol");
+        colProg = host.program(vs, fs, "aPos", "aCol", "aUv");
+        ditherProg = host.program(vs, "#define DITHER\n" + fs, "aPos", "aCol", "aUv");
+        sprProg = host.program("#define SPRITE\n" + vs, "#define SPRITE\n" + fs, "aPos", "aCol", "aUv");
+        texProg = host.program("#define TEXADD\n" + vs, "#define TEXADD\n#define DITHER\n" + fs, "aPos", "aCol", "aUv");
+        grainProg = host.program(vs, "#define GRAIN\n#define DITHER\n" + fs, "aPos", "aCol", "aUv");
+        warpProg = host.program(host.asset("warp.vert"), "#define DITHER\n" + fs, "aPos");
+        auxTex = 0;
+        particles.reset();
         gradProg = host.program(host.asset("mgrad.vert"), "#define DITHER\n" + fs, "aPos");
 
         // 抖色用的雜訊：每個通道各自獨立，最近鄰取樣、一格一個像素
         Random rnd = new Random(3);
         byte[] px = new byte[64 * 64 * 4];
         rnd.nextBytes(px);
-        int[] id = new int[1];
-        GLES20.glGenTextures(1, id, 0);
+        int[] id = new int[2];
+        GLES20.glGenTextures(2, id, 0);
         noiseTex = id[0];
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex);
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 64, 64, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(px));
@@ -94,11 +134,53 @@ final class Backdrop {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
 
+        // 圓點貼圖：半徑佔 7/8、邊緣一個多像素的柔邊；小圓點（波點、星星、微粒）用四個頂點就能畫，縮小時靠 mipmap
+        final int n = 64;
+        byte[] dot = new byte[n * n];
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                float d = (float) Math.hypot(i + 0.5f - n / 2f, j + 0.5f - n / 2f);
+                dot[j * n + i] = (byte) Math.round(255f * Math.max(0f, Math.min(1f, (28f - d) / 1.6f + 0.5f)));
+            }
+        }
+        dotTex = id[1];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dotTex);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_ALPHA, n, n, 0, GLES20.GL_ALPHA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(dot));
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+
         if (vb == null) {
             vb = ByteBuffer.allocateDirect(MAXV * VSZ * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
             ib = ByteBuffer.allocateDirect(MAXI * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
-            buildGrid();
-            seedBokeh();
+            buildGrid(GX, GY, false);
+            buildGrid(192, 108, true);
+        }
+    }
+
+    /** 上傳 TEXADD 用的貼圖（RGB，第一列是畫面上緣；線性取樣）。要在 GL 執行緒呼叫。 */
+    void setAux(byte[] rgb, int w, int h) {
+        if (auxTex == 0) {
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            auxTex = id[0];
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, auxTex);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGB, w, h, 0, GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(rgb));
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        if (KEEP) {
+            auxData = rgb;
+            auxW = w;
+            auxH = h;
         }
     }
 
@@ -112,7 +194,7 @@ final class Backdrop {
 
     /** 給「自動」色調用的粗略亮度。 */
     float luma() {
-        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : 0.1f;
+        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX ? 0.5f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
     }
 
     /**
@@ -128,7 +210,7 @@ final class Backdrop {
         }
         pulse = Math.max(0f, pulse - dt / 0.9f);
         ripple += pulse * dt * 2f;
-        if (ripple > 7853.98f) ripple -= 7853.98f;   // 1000 turns of the spiral phase (ripple * 0.8)
+        if (ripple > 7853.98f) ripple -= 7853.98f;   // 螺旋相位（ripple × 0.8）的一千圈
         hueShift += (hueShiftGoal - hueShift) * (1f - (float) Math.exp(-dt / 1.1f));
         if (hueShiftGoal > 360f && hueShift > 360f) {
             hueShiftGoal -= 360f;
@@ -138,33 +220,61 @@ final class Backdrop {
         fx = focusX;
         fy = focusY;
 
-        if (style == BOKEH) buildBokeh();
-        else if (style == SPIRAL) {
+        if (style == SPIRAL) {
             double ph = (at * 0.2 + ripple * 0.8) % TAU;
             spCos = (float) Math.cos(ph);
             spSin = (float) Math.sin(ph);
             toned(hslGl(0f, 0.85f, 0.09f), spBg);
             toned(hslGl(15f, 0.75f, 0.50f), spFg);
-        } else if (style == MESH) meshParams();
+        } else if (style == MESH) {
+            meshParams();
+        } else if (style == WARP) {
+            mgT[0] = (float) ((7.375 + at * 0.03125) % 64.0);
+            mgT[1] = (float) ((7.375 + at * 0.03125) % TAU);
+            mgT[2] = 0.25f + 0.15f * pulse;
+            mgT[3] = 0.8f;
+            System.arraycopy(hslGl(0f, 0.7f, 0.10f), 0, mgC, 0, 3);
+            System.arraycopy(hslGl(0f, 0.95f, 0.70f), 0, mgC, 3, 3);
+            System.arraycopy(hslGl(12f, 0.85f, 0.32f), 0, mgC, 6, 3);
+            System.arraycopy(hslGl(-10f, 1f, 0.58f), 0, mgC, 9, 3);
+        } else {
+            vn = 0;
+            in = 0;
+            rn = 0;
+            vigA = 0f;
+            clear = false;
+            if (style >= AURORA) gradient.build(style);
+            else if (style >= GALAXY) particles.build(style);
+            else vector.build(style);
+            vb.position(0);
+            vb.put(va, 0, vn * VSZ);
+            ib.position(0);
+            ib.put(ia, 0, in);
+        }
     }
 
     /** 畫到目前綁定的目標（呼叫端設好 viewport 與 scissor）。[ySign]＝-1 時上下顛倒（畫進貼圖）。結束時混色關閉、屬性 0 與 1 開啟。 */
     void draw(float ySign) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex);
-        if (style == MESH) {
+        if (style == MESH || style == WARP) {
+            // 整個樣式在頂點著色器算（全精度），片段只內插、抖色
+            boolean warp = style == WARP;
+            GlassRenderer.Prog gp = warp ? warpProg : gradProg;
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glDisableVertexAttribArray(1);
-            GLES20.glUseProgram(gradProg.id);
-            GLES20.glUniform1i(gradProg.u("uNoise"), 0);
-            GLES20.glUniform3f(gradProg.u("uView"), W / 64f, H / 64f, ySign);
-            GLES20.glUniform4fv(gradProg.u("uT"), 1, mgT, 0);
-            GLES20.glUniform2fv(gradProg.u("uP"), 5, mgP, 0);
-            GLES20.glUniform3fv(gradProg.u("uC"), 5, mgC, 0);
-            ggVb.position(0);
-            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, ggVb);
-            ggIb.position(0);
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES, ggIn, GLES20.GL_UNSIGNED_SHORT, ggIb);
+            GLES20.glUseProgram(gp.id);
+            GLES20.glUniform1i(gp.u("uNoise"), 0);
+            GLES20.glUniform3f(gp.u("uView"), W / 64f, H / 64f, ySign);
+            GLES20.glUniform4fv(gp.u("uT"), 1, mgT, 0);
+            if (!warp) GLES20.glUniform2fv(gp.u("uP"), 5, mgP, 0);
+            GLES20.glUniform3fv(gp.u("uC"), warp ? 4 : 5, mgC, 0);
+            FloatBuffer gv = warp ? wgVb : ggVb;
+            ShortBuffer gi = warp ? wgIb : ggIb;
+            gv.position(0);
+            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, gv);
+            gi.position(0);
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, warp ? wgIn : ggIn, GLES20.GL_UNSIGNED_SHORT, gi);
             GLES20.glEnableVertexAttribArray(1);
             return;
         }
@@ -174,23 +284,49 @@ final class Backdrop {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             GLES20.glEnable(GLES20.GL_BLEND);
             use(colProg, ySign, spCos, -spSin, spSin, spCos, fx * W, fy * H, spFg[0], spFg[1], spFg[2], 1f);
-            pointers(spVb);
+            pointers(spVb, 6);
             spIb.position(0);
             GLES20.glDrawElements(GLES20.GL_TRIANGLES, spIn, GLES20.GL_UNSIGNED_SHORT, spIb);
             GLES20.glDisable(GLES20.GL_BLEND);
             return;
         }
-        // 光斑：底色、焦點光暈、幾個極大的光暈與暗角合成一層不透明的漸層（要抖色），其餘光斑是加色混合
-        pointers(vb);
-        GLES20.glDisable(GLES20.GL_BLEND);
-        use(ditherProg, ySign, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f, 1f);
-        GLES20.glUniform1i(ditherProg.u("uNoise"), 0);
-        ib.position(0);
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, ditherIn, GLES20.GL_UNSIGNED_SHORT, ib);
-        GLES20.glEnable(GLES20.GL_BLEND);
-        use(colProg, ySign, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f, 1f);
-        ib.position(ditherIn);
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, in - ditherIn, GLES20.GL_UNSIGNED_SHORT, ib);
+        // 批次樣式
+        if (clear) {
+            GLES20.glClearColor(clearR, clearG, clearB, 1f);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        }
+        pointers(vb, VSZ);
+        vb.position(6);
+        GLES20.glEnableVertexAttribArray(2);
+        GLES20.glVertexAttribPointer(2, 2, GLES20.GL_FLOAT, false, VSZ * 4, vb);
+        for (int i = 0; i < rn; i++) {
+            int start = rStart[i], end = i + 1 < rn ? rStart[i + 1] : in, mode = rMode[i];
+            if (end <= start) continue;
+            GlassRenderer.Prog p = mode == BLEND ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : ditherProg;
+            if (mode == OPAQUE || mode == TEXADD || mode == GRAIN) GLES20.glDisable(GLES20.GL_BLEND);
+            else GLES20.glEnable(GLES20.GL_BLEND);
+            // 濾色：結果＝1 -（1 - 底）×（1 - 這一層），幾層光疊起來不會過曝
+            GLES20.glBlendFunc(GLES20.GL_ONE, mode == SCREEN ? GLES20.GL_ONE_MINUS_SRC_COLOR : GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            use(p, ySign, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f, 1f);
+            if (mode == SPRITE) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dotTex);
+                GLES20.glUniform1i(p.u("uTex"), 0);
+            } else if (mode != BLEND) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex);
+                GLES20.glUniform1i(p.u("uNoise"), 0);
+                if (mode == TEXADD) {
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, auxTex);
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+                    GLES20.glUniform1i(p.u("uTex"), 1);
+                    GLES20.glUniform3f(p.u("uAdd"), auxTint[0], auxTint[1], auxTint[2]);
+                }
+            }
+            ib.position(start);
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, end - start, GLES20.GL_UNSIGNED_SHORT, ib);
+        }
+        GLES20.glDisableVertexAttribArray(2);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glDisable(GLES20.GL_BLEND);
     }
 
@@ -203,16 +339,16 @@ final class Backdrop {
         GLES20.glUniform4f(p.u("uTint"), r, g, b, a);
     }
 
-    private static void pointers(FloatBuffer buf) {
+    private static void pointers(FloatBuffer buf, int size) {
         buf.position(0);
-        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, VSZ * 4, buf);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, size * 4, buf);
         buf.position(2);
-        GLES20.glVertexAttribPointer(1, 4, GLES20.GL_FLOAT, false, VSZ * 4, buf);
+        GLES20.glVertexAttribPointer(1, 4, GLES20.GL_FLOAT, false, size * 4, buf);
     }
 
     // ---------------------------------------------------------------- 顏色
 
-    private static void hsl(float h, float s, float l, float[] out) {
+    static void hsl(float h, float s, float l, float[] out) {
         h = ((h % 360f) + 360f) % 360f;
         s = Math.max(0f, Math.min(1f, s));
         l = Math.max(0f, Math.min(1f, l));
@@ -229,20 +365,20 @@ final class Backdrop {
         out[2] = b + m;
     }
 
-    /** 向量樣式的取色：以主色為中心，飽和度跟著主色，背景永遠是暗、同色系。 */
-    private float[] hslV(float dh, float s, float l) {
+    /** 向量樣式的取色：以主色為中心，飽和度跟著主色，背景永遠是暗、同色系。回傳共用的 [rgb]，要馬上用掉。 */
+    float[] hslV(float dh, float s, float l) {
         hsl(hue + dh, s * sat * 1.6f, l, rgb);
         return rgb;
     }
 
     /** 漸層樣式的取色：飽和度只部分跟著主色（灰階的主色也還有顏色）。 */
-    private float[] hslGl(float dh, float s, float l) {
+    float[] hslGl(float dh, float s, float l) {
         hsl(hue + dh, s * (0.45f + 0.9f * sat), l, rgb);
         return rgb;
     }
 
     /** 高光壓縮：亮度超過 0.55 的部分壓扁，背景不搶上面的東西。 */
-    private static void toned(float[] c, float[] out) {
+    static void toned(float[] c, float[] out) {
         float tl = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
         float s = tl > 0.55f ? (0.55f + (tl - 0.55f) * 0.45f) / tl : 1f;
         out[0] = c[0] * s;
@@ -250,39 +386,141 @@ final class Backdrop {
         out[2] = c[2] * s;
     }
 
+    /** 設定目前顏色 A（預乘）。[add]＝加色混合（alpha 寫 0）。 */
+    void colA(float dh, float s, float l, float a, boolean add) {
+        set(ca, hslV(dh, s, l), a, add);
+    }
+
+    void colB(float dh, float s, float l, float a, boolean add) {
+        set(cb, hslV(dh, s, l), a, add);
+    }
+
+    static void set(float[] out, float[] c, float a, boolean add) {
+        out[0] = c[0] * a;
+        out[1] = c[1] * a;
+        out[2] = c[2] * a;
+        out[3] = add ? 0f : a;
+    }
+
     // ---------------------------------------------------------------- 批次
 
-    private int vert(float x, float y, float r, float g, float b, float a) {
+    /** 接下來的三角形用這種畫法。 */
+    void mode(int m) {
+        if (rn > 0 && rMode[rn - 1] == m) return;
+        if (rn > 0 && rStart[rn - 1] == in) {
+            rMode[rn - 1] = m;
+            return;
+        }
+        rStart[rn] = in;
+        rMode[rn++] = m;
+    }
+
+    /** 整個畫面先清成這個顏色（比畫一個全螢幕四邊形便宜）。 */
+    void clear(float[] c) {
+        clear = true;
+        clearR = c[0];
+        clearG = c[1];
+        clearB = c[2];
+    }
+
+    void vignette(float a) {
+        vigA = a;
+    }
+
+    boolean room(int verts, int indices) {
+        return vn + verts <= MAXV && in + indices <= MAXI;
+    }
+
+    int vert(float x, float y, float r, float g, float b, float a) {
         int o = vn * VSZ;
+        if (vigA > 0f) {
+            float m = keep(x, y);
+            r *= m; g *= m; b *= m;
+        }
         va[o] = x; va[o + 1] = y; va[o + 2] = r; va[o + 3] = g; va[o + 4] = b; va[o + 5] = a;
         return vn++;
     }
 
-    private void tri(int a, int b, int c) {
+    /** 用目前顏色 A，整個乘上 [m]（反鋸齒邊條用 0）。 */
+    int va(float x, float y, float m) {
+        return vert(x, y, ca[0] * m, ca[1] * m, ca[2] * m, ca[3] * m);
+    }
+
+    /** A 與 B 之間內插（t＝0 是 A），再乘上 [m]。 */
+    int vab(float x, float y, float t, float m) {
+        float u = (1f - t) * m;
+        t *= m;
+        return vert(x, y, ca[0] * u + cb[0] * t, ca[1] * u + cb[1] * t, ca[2] * u + cb[2] * t, ca[3] * u + cb[3] * t);
+    }
+
+    void tri(int a, int b, int c) {
         ia[in++] = (short) a; ia[in++] = (short) b; ia[in++] = (short) c;
+    }
+
+    void quad(int a, int b, int c, int d) {
+        ia[in++] = (short) a; ia[in++] = (short) b; ia[in++] = (short) c;
+        ia[in++] = (short) a; ia[in++] = (short) c; ia[in++] = (short) d;
+    }
+
+    /** 暗角留下的亮度：中心 1，往外降到 1 - vigA。把係數乘進頂點顏色就等於最後整面蓋一層暗角，少畫一層全螢幕。 */
+    float keep(float x, float y) {
+        float dx = x - W * 0.5f, dy = y - H * 0.48f;
+        float d = (float) Math.sqrt(dx * dx + dy * dy) / (LW * 0.75f * k);
+        return 1f - vigA * Math.max(0f, Math.min(1f, (d - 0.22f) / 0.78f));
+    }
+
+    /**
+     * 底層（不透明、抖色）：線性漸層 ＋ 焦點光暈 ＋ 暗角，合成一層。漸層從左上角往 ([gx],[gy])（邏輯座標）由 [c0] 變到 [c1]；
+     * 光暈半徑 [glowR]（邏輯單位）、中心透明度 [glowA]。之後畫的東西也都會乘上同一個暗角。
+     * 回傳第一個頂點的編號（格子是 [nx]+1 欄），樣式可以再把自己的大面積光暈加進去。
+     */
+    int base(float[] c0, float[] c1, float gx, float gy, float glowR, float glowA, float vig, int nx, int ny) {
+        mode(OPAQUE);
+        vigA = vig;
+        float gl = (gx * gx + gy * gy) * k;
+        float[] g = hslV(0f, 0.9f, 0.5f);
+        float gr = g[0], gg = g[1], gb = g[2];
+        float glowX = fx * W, glowY = fy * H, rr = glowR * k;
+        int first = vn;
+        for (int j = 0; j <= ny; j++) {
+            for (int i = 0; i <= nx; i++) {
+                float x = W * i / (float) nx, y = H * j / (float) ny;
+                float t = Math.max(0f, Math.min(1f, (x * gx + y * gy) / gl));
+                float r = c0[0] + (c1[0] - c0[0]) * t, gn = c0[1] + (c1[1] - c0[1]) * t, b = c0[2] + (c1[2] - c0[2]) * t;
+                if (glowA > 0f) {
+                    float dx = x - glowX, dy = y - glowY, d2 = dx * dx + dy * dy;
+                    if (d2 < rr * rr) {
+                        float a = glowA * (1f - (float) Math.sqrt(d2) / rr);
+                        r += (gr - r) * a; gn += (gg - gn) * a; b += (gb - b) * a;
+                    }
+                }
+                vert(x, y, r, gn, b, 1f);
+            }
+        }
+        for (int j = 0; j < ny; j++) {
+            for (int i = 0; i < nx; i++) {
+                int a = first + j * (nx + 1) + i;
+                quad(a, a + 1, a + nx + 2, a + nx + 1);
+            }
+        }
+        return first;
     }
 
     /**
      * 一個圓：圓心加三圈，[ring] 放四組預乘的 rgba（圓心、第一圈、第二圈、外緣），[f1]/[f2]＝內兩圈的半徑比例。
      * 顏色在圈與圈之間線性內插，等於一個四個色標的放射漸層。
      */
-    private void disc(float cx, float cy, float r, int seg, float f1, float f2) {
+    void disc(float cx, float cy, float r, int seg, float f1, float f2) {
         if (cx + r < 0f || cx - r > W || cy + r < 0f || cy - r > H) return;
-        if (vn + 1 + seg * 3 > MAXV || in + seg * 15 > MAXI) return;
+        if (!room(1 + seg * 3, seg * 15)) return;
         final float[] c = ring;
-        boolean big = r > 48f;          // 小的整顆用圓心的暗角係數就夠
-        float m = keep(cx, cy);
-        int c0 = vert(cx, cy, c[0] * m, c[1] * m, c[2] * m, c[3]);
+        int c0 = vert(cx, cy, c[0], c[1], c[2], c[3]);
         float r1 = r * f1, r2 = r * f2;
         for (int i = 0; i < seg; i++) {
             int t = i * CIRC / seg;
             float ux = COS[t], uy = SIN[t];
-            float x = cx + ux * r1, y = cy + uy * r1;
-            if (big) m = keep(x, y);
-            vert(x, y, c[4] * m, c[5] * m, c[6] * m, c[7]);
-            x = cx + ux * r2; y = cy + uy * r2;
-            if (big) m = keep(x, y);
-            vert(x, y, c[8] * m, c[9] * m, c[10] * m, c[11]);
+            vert(cx + ux * r1, cy + uy * r1, c[4], c[5], c[6], c[7]);
+            vert(cx + ux * r2, cy + uy * r2, c[8], c[9], c[10], c[11]);
             vert(cx + ux * r, cy + uy * r, c[12], c[13], c[14], c[15]);
         }
         for (int i = 0; i < seg; i++) {
@@ -293,156 +531,47 @@ final class Backdrop {
         }
     }
 
-    /** 暗角留下的亮度：中心 1，往外降到 0.58。光斑是加色，把係數乘進頂點顏色就等於最後整面蓋一層暗角，少畫一層全螢幕。 */
-    private float keep(float x, float y) {
-        float dx = x - W * 0.5f, dy = y - H * 0.48f;
-        float d = (float) Math.sqrt(dx * dx + dy * dy) / (LW * 0.75f * k);
-        return 1f - 0.42f * Math.max(0f, Math.min(1f, (d - 0.22f) / 0.78f));
-    }
-
-    private void ringColor(int i, float[] c, float a, boolean additive) {
+    void ringColor(int i, float[] c, float a, boolean additive) {
         ring[i * 4] = c[0] * a;
         ring[i * 4 + 1] = c[1] * a;
         ring[i * 4 + 2] = c[2] * a;
         ring[i * 4 + 3] = additive ? 0f : a;
     }
 
-    // ---------------------------------------------------------------- 光斑
-
-    /**
-     * 照相機散景的景深關係：近度 n 越大，散景圓越大、越柔、單位面積越暗，視差也越大。
-     * 近度偏向遠方抽樣：遠處的小光點很多，近處的大光斑很少，再加幾個極大、極淡的光暈。
-     */
-    private void seedBokeh() {
-        Random rnd = new Random(7);
-        final float[][] b = new float[NB][];
-        for (int i = 0; i < 78; i++) {
-            float n = (float) Math.pow(rnd.nextFloat(), 2.1);
-            float r = (1.3f + 46f * n * n + 6f * n) * (0.75f + 0.5f * rnd.nextFloat());
-            b[i] = new float[]{rnd.nextFloat() * LW * 1.5f - LW * 0.25f, rnd.nextFloat() * LH * 1.1f - LH * 0.05f, n, r,
-                    (rnd.nextFloat() - 0.5f) * 70f, 0.5f + 0.5f * rnd.nextFloat()};
-        }
-        for (int i = 78; i < NB; i++) {
-            float n = 0.9f + 0.1f * rnd.nextFloat();
-            b[i] = new float[]{rnd.nextFloat() * LW * 1.6f - LW * 0.3f, rnd.nextFloat() * LH, n, 85f + 75f * rnd.nextFloat(),
-                    (rnd.nextFloat() - 0.5f) * 50f, 0.7f + 0.3f * rnd.nextFloat()};
-        }
-        java.util.Arrays.sort(b, (p, q) -> Float.compare(p[2], q[2]));   // 由遠到近畫
-        for (int i = 0; i < NB; i++) {
-            bX[i] = b[i][0]; bY[i] = b[i][1]; bN[i] = b[i][2]; bR[i] = b[i][3]; bH[i] = b[i][4]; bA[i] = b[i][5];
-            bPar[i] = 0.03f + 0.5f * (float) Math.pow(bN[i], 1.4);
-        }
+    /** 一個小圓點（SPRITE 模式）：四個頂點貼圓點貼圖，顏色用目前顏色 A。半徑 [r] 像素。 */
+    void dot(float cx, float cy, float r) {
+        if (!room(4, 6)) return;
+        float h = Math.max(r, 0.6f) * (32f / 28f);
+        float m = r < 0.6f ? r / 0.6f : 1f;      // 比一個像素還小的點：維持大小，改成變淡
+        int a = va(cx - h, cy - h, m), o = a * VSZ;
+        va[o + 6] = 0f; va[o + 7] = 0f;
+        va(cx + h, cy - h, m);
+        va[o + VSZ + 6] = 1f; va[o + VSZ + 7] = 0f;
+        va(cx + h, cy + h, m);
+        va[o + 2 * VSZ + 6] = 1f; va[o + 2 * VSZ + 7] = 1f;
+        va(cx - h, cy + h, m);
+        va[o + 3 * VSZ + 6] = 0f; va[o + 3 * VSZ + 7] = 1f;
+        quad(a, a + 1, a + 2, a + 3);
     }
 
-    private void buildBokeh() {
-        vn = 0;
-        in = 0;
-        // 極大、極淡的光暈（半徑三百像素以上、沒有光圈邊）直接算進底色那一層：疊上去畫的話每個都是大半個螢幕的混色
-        int nh = 0;
-        for (int i = 0; i < NB; i++) {
-            if (bR[i] < 84f) continue;
-            float n = bN[i], par = bPar[i], r = bR[i] * (1f + pulse * (0.08f + 0.2f * n));
-            float a = bA[i] * (0.62f / (1f + r * 0.055f)), soft = 0.55f + 0.4f * n;
-            int o = nh * HSZ;
-            halo[o] = (bX[i] - (fx - 0.5f) * LW * par) * k;
-            halo[o + 1] = (bY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
-            halo[o + 2] = r * k;
-            halo[o + 3] = 1f - soft * 0.45f;
-            halo[o + 4] = 1f - soft * 0.18f;
-            float[] c = hslV(bH[i], 0.9f, 0.62f);
-            halo[o + 5] = c[0] * a * 0.8f; halo[o + 6] = c[1] * a * 0.8f; halo[o + 7] = c[2] * a * 0.8f;
-            c = hslV(bH[i], 0.9f, 0.60f);
-            halo[o + 8] = c[0] * a * 0.75f; halo[o + 9] = c[1] * a * 0.75f; halo[o + 10] = c[2] * a * 0.75f;
-            c = hslV(bH[i], 0.9f, 0.66f);
-            halo[o + 11] = c[0] * a * 0.8f; halo[o + 12] = c[1] * a * 0.8f; halo[o + 13] = c[2] * a * 0.8f;
-            nh++;
-        }
-        // 底層：左上到右下偏直的線性漸層 ＋ 焦點光暈 ＋ 大光暈，再乘上暗角
-        float[] c = hslV(-8f, 0.7f, 0.04f);
-        float ar = c[0], ag = c[1], ab = c[2];
-        c = hslV(14f, 0.8f, 0.10f);
-        float br = c[0], bg = c[1], bb = c[2];
-        c = hslV(0f, 0.9f, 0.5f);
-        float gr = c[0], gg = c[1], gb = c[2];
-        float gx = LW * 0.25f, gy = LH, gl = gx * gx + gy * gy;
-        float glowX = fx * W, glowY = fy * H, glowR = LW * 0.55f * k;
-        final int nxg = 64, nyg = 36;
-        for (int j = 0; j <= nyg; j++) {
-            for (int i = 0; i <= nxg; i++) {
-                float x = W * i / (float) nxg, y = H * j / (float) nyg;
-                float t = Math.max(0f, Math.min(1f, (x * gx + y * gy) / (gl * k)));
-                float r = ar + (br - ar) * t, g = ag + (bg - ag) * t, b = ab + (bb - ab) * t;
-                float dx = x - glowX, dy = y - glowY, d2 = dx * dx + dy * dy;
-                if (d2 < glowR * glowR) {
-                    float a = 0.09f * (1f - (float) Math.sqrt(d2) / glowR);
-                    r += (gr - r) * a; g += (gg - g) * a; b += (gb - b) * a;
-                }
-                for (int h = 0; h < nh; h++) {
-                    int o = h * HSZ;
-                    float hr = halo[o + 2];
-                    dx = x - halo[o]; dy = y - halo[o + 1]; d2 = dx * dx + dy * dy;
-                    if (d2 >= hr * hr) continue;
-                    float d = (float) Math.sqrt(d2) / hr, f1 = halo[o + 3], f2 = halo[o + 4];
-                    if (d < f1) {
-                        float u = d / f1;
-                        r += halo[o + 5] + (halo[o + 8] - halo[o + 5]) * u;
-                        g += halo[o + 6] + (halo[o + 9] - halo[o + 6]) * u;
-                        b += halo[o + 7] + (halo[o + 10] - halo[o + 7]) * u;
-                    } else if (d < f2) {
-                        float u = (d - f1) / (f2 - f1);
-                        r += halo[o + 8] + (halo[o + 11] - halo[o + 8]) * u;
-                        g += halo[o + 9] + (halo[o + 12] - halo[o + 9]) * u;
-                        b += halo[o + 10] + (halo[o + 13] - halo[o + 10]) * u;
-                    } else {
-                        float u = 1f - (d - f2) / (1f - f2);
-                        r += halo[o + 11] * u; g += halo[o + 12] * u; b += halo[o + 13] * u;
-                    }
-                }
-                float m = keep(x, y);
-                vert(x, y, r * m, g * m, b * m, 1f);
-            }
-        }
-        for (int j = 0; j < nyg; j++) {
-            for (int i = 0; i < nxg; i++) {
-                int a = j * (nxg + 1) + i;
-                tri(a, a + 1, a + nxg + 2);
-                tri(a, a + nxg + 2, a + nxg + 1);
-            }
-        }
-        ditherIn = in;
-
-        for (int i = 0; i < NB; i++) {
-            if (bR[i] >= 84f) continue;
-            float n = bN[i], par = bPar[i];
-            float cx = (bX[i] - (fx - 0.5f) * LW * par) * k, cy = (bY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
-            float r = bR[i] * (1f + pulse * (0.08f + 0.2f * n));
-            float a = bA[i] * (0.62f / (1f + r * 0.055f));   // 單位面積亮度隨大小下降
-            float rp = r * k;
-            int seg = Math.max(10, Math.min(64, Math.round((float) Math.sqrt(bR[i] * 1.3f * k) * 4f) & ~1));
-            if (r < 2.2f) {
-                // 最遠的小光點：實心，外緣留一個像素反鋸齒
-                c = hslV(bH[i], 0.85f, 0.72f);
-                ringColor(0, c, a, true);
-                ringColor(1, c, a, true);
-                ringColor(2, c, a, true);
-                ringColor(3, c, 0f, true);
-                float ro = rp + 0.75f, fin = Math.max(0.1f, (rp - 0.75f) / ro);
-                disc(cx, cy, ro, seg, fin * 0.5f, fin);
-            } else {
-                // 邊緣柔和度：遠的幾乎是實心、近的很軟；光圈邊（散景特有的一圈稍亮）只在中近景
-                float soft = 0.55f + 0.4f * n;
-                float rim = n > 0.15f ? 0.35f * (1f - n * 0.6f) : 0f;
-                ringColor(0, hslV(bH[i], 0.9f, 0.62f), a * 0.8f, true);
-                ringColor(1, hslV(bH[i], 0.9f, 0.60f), a * (0.75f + rim * 0.4f), true);
-                ringColor(2, hslV(bH[i], 0.9f, 0.66f), a * (0.8f + rim), true);
-                ringColor(3, rgb, 0f, true);
-                disc(cx, cy, rp, seg, 1f - soft * 0.45f, 1f - soft * 0.18f);
-            }
-        }
-        vb.position(0);
-        vb.put(va, 0, vn * VSZ);
-        ib.position(0);
-        ib.put(ia, 0, in);
+    /**
+     * 一段直線（寬 [w] 像素，兩側各加半個像素的反鋸齒邊）：起點用顏色 A × [m0]、終點用顏色 B × [m1]。
+     * 細於一個像素的線維持一個像素寬、改成變淡。
+     */
+    void seg(float x0, float y0, float x1, float y1, float w, float m0, float m1) {
+        float dx = x1 - x0, dy = y1 - y0, len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len < 1e-4f || !room(8, 18)) return;
+        if (w < 1f) { m0 *= w; m1 *= w; w = 1f; }
+        float nx = -dy / len, ny = dx / len, hi = (w - 1f) * 0.5f, ho = hi + 1f;
+        int a = va(x0 + nx * ho, y0 + ny * ho, 0f);
+        va(x0 + nx * hi, y0 + ny * hi, m0);
+        va(x0 - nx * hi, y0 - ny * hi, m0);
+        va(x0 - nx * ho, y0 - ny * ho, 0f);
+        vab(x1 + nx * ho, y1 + ny * ho, 1f, 0f);
+        vab(x1 + nx * hi, y1 + ny * hi, 1f, m1);
+        vab(x1 - nx * hi, y1 - ny * hi, 1f, m1);
+        vab(x1 - nx * ho, y1 - ny * ho, 1f, 0f);
+        for (int e = 0; e < 3; e++) quad(a + e, a + e + 1, a + e + 5, a + e + 4);
     }
 
     // ---------------------------------------------------------------- 螺旋
@@ -461,7 +590,7 @@ final class Backdrop {
             if (t >= sEnd) break;
             t = Math.min(sEnd, t + step(u * 0.25 + q * t));
         }
-        float[] v = new float[n * 4 * VSZ];
+        float[] v = new float[n * 4 * 6];
         short[] idx = new short[(n - 1) * 18];
         int o = 0, ic = 0, i = 0;
         for (double t = -Math.PI / 2; ; i++) {
@@ -496,12 +625,12 @@ final class Backdrop {
 
     private static int sv(float[] v, int o, float x, float y, float a) {
         v[o] = x; v[o + 1] = y; v[o + 2] = a; v[o + 3] = a; v[o + 4] = a; v[o + 5] = a;
-        return o + VSZ;
+        return o + 6;
     }
 
     // ---------------------------------------------------------------- 網格漸層
 
-    private void buildGrid() {
+    private void buildGrid(final int GX, final int GY, boolean forWarp) {
         float[] v = new float[(GX + 1) * (GY + 1) * 2];
         int o = 0;
         for (int j = 0; j <= GY; j++) {
@@ -519,14 +648,22 @@ final class Backdrop {
                 idx[ic++] = (short) a; idx[ic++] = (short) (a + GX + 2); idx[ic++] = (short) (a + GX + 1);
             }
         }
-        ggVb = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
-        ggVb.put(v).position(0);
-        ggIb = ByteBuffer.allocateDirect(ic * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
-        ggIb.put(idx).position(0);
-        ggIn = ic;
+        FloatBuffer fb = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        fb.put(v).position(0);
+        ShortBuffer sb = ByteBuffer.allocateDirect(ic * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+        sb.put(idx).position(0);
+        if (forWarp) {
+            wgVb = fb;
+            wgIb = sb;
+            wgIn = ic;
+        } else {
+            ggVb = fb;
+            ggIb = sb;
+            ggIn = ic;
+        }
     }
 
-    /** 相位全部在這裡用雙精度算好、各自取模後才交給著色器：開再久也不會因為精度一頓一頓，也不會跳。 */
+    /** 相位全部在這裡用雙精度算好、各自取模後才交給著色器：不會因為精度一頓一頓，也不會跳。 */
     private double phase(double kk) {
         return (0.5 * 41.5 * kk + at * 0.15 * kk) % TAU;
     }
