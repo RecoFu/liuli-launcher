@@ -320,6 +320,40 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
+    // 滑鼠／空中飛鼠／觸控：移到哪裡焦點就到哪裡，按下＝確定，滾輪＝上下，右鍵＝返回
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        final int a = e.getActionMasked();
+        final float x = e.getX(), y = e.getY(), sx = glView.getWidth() > 0 ? x / glView.getWidth() : 0f, sy = glView.getHeight() > 0 ? y / glView.getHeight() : 0f;
+        if (a == android.view.MotionEvent.ACTION_HOVER_MOVE) {
+            glView.queueEvent(() -> ui.pointer(sx, sy, 0));
+            return true;
+        }
+        if (a == android.view.MotionEvent.ACTION_SCROLL) {
+            final float v = e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL);
+            if (v != 0f) glView.queueEvent(() -> ui.pointer(sx, sy, v > 0f ? 2 : 3));
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(e);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        final int a = e.getActionMasked();
+        final float sx = glView.getWidth() > 0 ? e.getX() / glView.getWidth() : 0f, sy = glView.getHeight() > 0 ? e.getY() / glView.getHeight() : 0f;
+        final boolean right = (e.getButtonState() & android.view.MotionEvent.BUTTON_SECONDARY) != 0;
+        if (a == android.view.MotionEvent.ACTION_DOWN) {
+            if (right) glView.queueEvent(() -> {
+                ui.key(KeyEvent.KEYCODE_BACK, true, 0);
+                ui.key(KeyEvent.KEYCODE_BACK, false, 0);
+            });
+            else glView.queueEvent(() -> ui.pointer(sx, sy, 1));
+        } else if (a == android.view.MotionEvent.ACTION_MOVE) {
+            glView.queueEvent(() -> ui.pointer(sx, sy, 0));
+        }
+        return true;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();

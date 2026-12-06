@@ -433,6 +433,96 @@ final class Launcher {
         else homeMove(dx, dy);
     }
 
+    /**
+     * 指標（滑鼠、空中飛鼠、觸控）。[sx]/[sy]＝畫面上的位置 0～1；[what]：0 移動、1 按下、2 滾輪往上、3 滾輪往下。
+     * 移到哪個項目焦點就到那裡；按下＝在那個項目上按確定（沒有按到東西：面板開著就關面板）。
+     */
+    void pointer(float sx, float sy, int what) {
+        idleT = 0f;
+        if (minimal) {
+            if (what != 0) minimal = false;
+            return;
+        }
+        float x = sx * DW, y = sy * DH;
+        if (what >= 2) {
+            int code = what == 2 ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN;
+            if (stack.isEmpty() && zone != DRAWER) {      // 主畫面：往下滾打開抽屜，往上不動
+                if (what == 3) openDrawer();
+                return;
+            }
+            key(code, true, 0);
+            return;
+        }
+        boolean hit = false;
+        if (!stack.isEmpty()) {
+            Page p = stack.get(stack.size() - 1);
+            if (x >= PX && x <= PX + PW && y >= PY && y <= PY + PH) {
+                int row = (int) Math.floor((y - PY - LIST_TOP) / ROW_H) + p.top;
+                if (y >= PY + LIST_TOP && row >= 0 && row < p.rows.size() && row < p.top + VIS) {
+                    hit = true;
+                    if (row != p.sel) {
+                        p.sel = row;
+                        showTop(false);
+                        if (p.onMove != null) p.onMove.run();
+                    }
+                    if (what == 1) {
+                        Row r = p.rows.get(row);
+                        // 可以左右調的列：按左半邊往回、右半邊往前
+                        if (r.ok == null && r.adj != null) {
+                            r.adj.adjust(x < PX + PW * 0.6f ? -1 : 1, 0);
+                            refresh();
+                        } else click();
+                    }
+                } else if (what == 1 && p.rows.isEmpty()) click();
+            } else if (what == 1) popPage();
+            return;
+        }
+        if (zone == DRAWER || drawerOpen) {
+            for (int i = 0; i < grid.size(); i++) {
+                Item it = gridItems.get(i);
+                if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h + 24f && y > DR_TOP + 54f) {
+                    hit = true;
+                    if (gridSel != i) {
+                        gridSel = i;
+                        focusChanged(0, 0);
+                    }
+                    break;
+                }
+            }
+            if (what == 1) {
+                if (hit) click();
+                else if (y < DR_TOP) closeDrawer();
+            }
+            return;
+        }
+        for (int i = 0; i < 4 && !hit; i++) {
+            Item it = topItems[i];
+            if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
+                hit = true;
+                if (zone != TOP || topSel != i) {
+                    zone = TOP;
+                    topSel = i;
+                    focusChanged(0, 0);
+                }
+            }
+        }
+        for (int i = 0; i < dock.size() && !hit; i++) {
+            Item it = dockItems.get(i);
+            if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
+                hit = true;
+                if (zone != DOCK || dockSel != i) {
+                    zone = DOCK;
+                    dockSel = i;
+                    focusChanged(0, 0);
+                }
+            }
+        }
+        if (what == 1) {
+            if (hit) click();
+            else if (y > 470f) openDrawer();          // 底下的「所有 App」
+        }
+    }
+
     private Item focusItem() {
         if (!stack.isEmpty()) return null;
         if (zone == TOP) return topItems[topSel];
