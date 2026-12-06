@@ -31,3 +31,8 @@ android {
         checkReleaseBuilds false
     }
 }
+
+dependencies {
+    // 農民曆（農曆、節氣、宜忌）
+    implementation 'cn.6tail:lunar:1.7.4'
+}

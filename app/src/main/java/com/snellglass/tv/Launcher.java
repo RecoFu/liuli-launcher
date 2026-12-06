@@ -226,7 +226,15 @@ final class Launcher {
             city = new Txt(13f, 0), appName = new Txt(16f, 0), hint = new Txt(13f, 0, "︾　所有 App");
     private final Txt sTime = new Txt(40f, 2), sDate = new Txt(15f, 0), sWeather = new Txt(15f, 0);
     private final Txt drTitle = new Txt(20f, 1, "所有 App"), drCount = new Txt(13f, 0), drHint = new Txt(12f, 0, "長按確定鍵：更多選項　　返回：收合");
-    private final Txt fpsTxt = new Txt(10f, 0);
+    private final Txt fpsTxt = new Txt(10f, 0), lunarTxt = new Txt(13f, 0);
+    Almanac alm = new Almanac();
+    // 簡潔模式：介面收起來只剩時間與天氣；一個看不見的點像待機標誌慢慢彈來彈去，背景跟著它流動、撞到邊緣換色
+    private static final float[] SCRIM = {0f, 0.25f, 0.45f, 0.65f};
+    private boolean minimal, bounced;
+    private float minT, idleT, driftT, bpx, bpy, bvx, bvy, revealT = -1f;
+    private int swallow;
+    private GlassRenderer.Tex[] cornerTex;
+    private int bakedR = -1;
     private long minute = -1;
     private final Spring dockScroll = new Spring(260f, 1f), gridScroll = new Spring(260f, 1f);
     private final GlassRenderer.Glass clockG = new GlassRenderer.Glass(Conf.BUTTON, 9000), weatherG = new GlassRenderer.Glass(Conf.BUTTON, 9000),
@@ -274,7 +282,7 @@ final class Launcher {
             u = nu;
             bakedEpoch = -1;
             panelDirty = true;
-            for (Txt t : new Txt[]{time, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt}) t.dirty = true;
+            for (Txt t : new Txt[]{time, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt}) t.dirty = true;
             for (Apps.App a : apps) if (a.name != null) a.name.dirty = true;
         }
     }
@@ -286,7 +294,18 @@ final class Launcher {
     }
 
     boolean takeBounce() {
-        return false;
+        boolean b = bounced;
+        bounced = false;
+        return b;
+    }
+
+    void enterMinimal() {
+        if (minimal || !stack.isEmpty() || drawerOpen) return;
+        minimal = true;
+        bpx = bgX;
+        bpy = bgY;
+        bvx = Math.random() < 0.5 ? -0.045f : 0.045f;
+        bvy = Math.random() < 0.5 ? -0.034f : 0.034f;
     }
 
     // ---------------------------------------------------------------- 資料
@@ -327,6 +346,7 @@ final class Launcher {
             Item it = new Item();
             gridItems.add(it);
         }
+        if (revealT < 0f && !apps.isEmpty()) revealT = 0f;
         dockSel = Math.max(0, Math.min(dock.size() - 1, zone == DOCK && cur != null && dock.contains(cur) ? dock.indexOf(cur) : dockSel));
         gridSel = Math.max(0, Math.min(grid.size() - 1, zone == DRAWER && cur != null && grid.contains(cur) ? grid.indexOf(cur) : gridSel));
         if (zone == DOCK && dock.isEmpty()) zone = TOP;
@@ -334,7 +354,10 @@ final class Launcher {
         focusChanged(0, 0);
     }
 
+    Weather.Now now;
+
     void setWeather(Weather.Now n) {
+        now = n;
         temp.set(n.temp + "°");
         cond.set(Weather.text(n.code) + "　" + n.hi + "° / " + n.lo + "°");
         city.set(n.city + "　降雨 " + n.rain + "%");
@@ -350,6 +373,21 @@ final class Launcher {
     // ---------------------------------------------------------------- 按鍵
 
     void key(int code, boolean down, int repeat) {
+        if (down) idleT = 0f;
+        if (minimal) {            // 簡潔模式中：任何鍵只把介面拉回來，不移動焦點、不觸發任何東西
+            if (down && repeat == 0) {
+                minimal = false;
+                swallow = code;
+            }
+            return;
+        }
+        if (swallow != 0) {
+            if (code == swallow) {
+                if (!down) swallow = 0;
+                return;
+            }
+            swallow = 0;
+        }
         boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
         if (ok) {
             if (down && repeat == 0) {
@@ -407,7 +445,7 @@ final class Launcher {
             } else if (dy > 0) {
                 if (dock.isEmpty()) { openDrawer(); return; }
                 zone = DOCK;
-            } else { wall(0, dy); return; }
+            } else { enterMinimal(); return; }      // 最上方再按上：進入簡潔模式
         } else {
             if (dx != 0) {
                 int n = dockSel + dx;
@@ -484,7 +522,9 @@ final class Launcher {
             return;
         }
         if (zone == TOP) {
-            if (topSel == 2) act.openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS);
+            if (topSel == 0) open(pages.almanac());
+            else if (topSel == 1) open(pages.weather());
+            else if (topSel == 2) act.openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS);
             else if (topSel == 3) open(pages.root());
         }
     }
@@ -664,12 +704,24 @@ final class Launcher {
             String t = new SimpleDateFormat(h24 ? "H:mm" : "h:mm", Locale.TAIWAN).format(now);
             String d = new SimpleDateFormat("M月d日 EEEE", Locale.TAIWAN).format(now);
             if (!h24) d = new SimpleDateFormat("a", Locale.TAIWAN).format(now) + "　" + d;
+            alm = Almanac.of(java.util.Calendar.getInstance());
+            if (!alm.date.isEmpty()) d += "・農曆" + alm.date;
+            lunarTxt.set(alm.line());
             time.set(t);
             date.set(d);
             sTime.set(t);
             sDate.set(d);
         }
         boolean panel = !stack.isEmpty();
+        // 簡潔模式：閒置夠久自動進入
+        if (!minimal && conf.idle > 0 && !panel && !drawerOpen) {
+            idleT += dt;
+            if (idleT > conf.idle) enterMinimal();
+        } else idleT = 0f;
+        minT += ((minimal ? 1f : 0f) - minT) * (1f - (float) Math.exp(-dt / (minimal ? 0.18f : 0.1f)));
+        if (minT < 0.001f) minT = 0f;
+        driftT += dt;
+        if (revealT >= 0f && revealT < 5f) revealT += dt;
         boolean preview = panel && stack.get(stack.size() - 1).previewDrawer;
         drawerS.to = drawerOpen || preview ? 1f : 0f;
         if (drawerS.to > 0.5f) drawerS.set(200f, 0.66f);
@@ -694,8 +746,9 @@ final class Launcher {
         prep(temp);
         prep(cond);
         prep(city);
-        clockI.w = Math.max(time.w, date.w) + 40f;
-        clockI.h = 142f;
+        prep(lunarTxt);
+        clockI.w = Math.max(time.w, Math.max(date.w, lunarTxt.w)) + 40f;
+        clockI.h = lunarTxt.w > 0f ? 164f : 142f;
         clockI.x = 60f;
         clockI.y = 42f;
         weatherI.w = Math.max(temp.w, Math.max(cond.w, city.w)) + 40f;
@@ -715,7 +768,7 @@ final class Launcher {
         for (int i = 0; i < dock.size(); i++) {
             Item it = dockItems.get(i);
             it.x = DOCK_X + i * DOCK_PITCH - dockScroll.x;
-            it.y = DOCK_Y;
+            it.y = DOCK_Y + (1f - reveal(i)) * 14f;
             it.w = TILE_W;
             it.h = TILE_H;
         }
@@ -732,12 +785,28 @@ final class Launcher {
 
         // 背景連動：焦點位置與顏色
         Item f = focusItem();
-        if (f != null) {
+        if (minimal) {
+            bpx += bvx * dt;
+            bpy += bvy * dt;
+            boolean hit = false;
+            if (bpx < 0.06f) { bpx = 0.06f; bvx = -bvx; hit = true; }
+            if (bpx > 0.94f) { bpx = 0.94f; bvx = -bvx; hit = true; }
+            if (bpy < 0.08f) { bpy = 0.08f; bvy = -bvy; hit = true; }
+            if (bpy > 0.92f) { bpy = 0.92f; bvy = -bvy; hit = true; }
+            if (hit) {
+                bounced = true;
+                tHue = (tHue + 67f) % 360f;
+                tSat = Math.max(tSat, 0.4f);
+            }
+            tX = bpx;
+            tY = bpy;
+        } else if (f != null) {
             tX = Math.max(0.05f, Math.min(0.95f, (f.x + f.w * 0.5f) / DW));
             tY = Math.max(0.05f, Math.min(0.95f, (f.y + f.h * 0.5f) / DH));
         }
         Apps.App a = focusedApp();
-        if (!conf.follow) { tHue = conf.hue; tSat = conf.sat; }
+        if (minimal) { /* 顏色由彈跳決定 */ }
+        else if (!conf.follow) { tHue = conf.hue; tSat = conf.sat; }
         else if (a != null) { tHue = a.hue; tSat = a.sat; }
         else if (stack.isEmpty() && zone == TOP) {
             if (topSel == 0) { tHue = 42f; tSat = 0.42f; }
@@ -752,7 +821,7 @@ final class Launcher {
         bgSat += (tSat - bgSat) * kc;
 
         // 玻璃
-        float home = 1f - smooth(drawerS.x);
+        float home = (1f - smooth(drawerS.x)) * (1f - minT);
         place(clockG, clockI, 28f, home * clockI.fa);
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
@@ -785,6 +854,7 @@ final class Launcher {
         r.opaque[2] = solid ? DR_W * u - 4f : 0f;
         r.opaque[3] = H;
         if (r.epoch != bakedEpoch) bake();
+        if (conf.frameR != bakedR || (cornerTex != null && cornerTex[0] != null && cornerTex[0].epoch != r.epoch)) bakeFrame();
         if (panelDirty && shown != null) {
             panelDirty = false;
             rasterPanel();
@@ -809,14 +879,74 @@ final class Launcher {
 
     // ---------------------------------------------------------------- 每格：畫
 
+    private float reveal(int i) {
+        if (revealT < 0f) return 0f;
+        return smooth((revealT * 1000f - 150f - i * 55f) / 280f);
+    }
+
     void draw() {
-        float home = 1f - smooth(drawerS.x);
+        float home = (1f - smooth(drawerS.x)) * (1f - minT);
         if (home > 0.01f) drawHome(home);
+        if (minT > 0f) drawMinimal();
         if (drawerS.x > 0.01f) drawDrawer();
         if (panelS.x > 0.01f) drawPanel();
         if (r.fps > 0 && panelS.x > 0.5f) {
             fpsTxt.set(r.fps + " fps");
             text(fpsTxt, PX + (1f - panelS.x) * (PW + 30f) + PW - 24f - fpsTxt.w, PY + 30f, 0.45f * contentA);
+        }
+        drawFrame();
+    }
+
+    /** 簡潔模式：左下時間與日期、右下天氣，各自用一兩分鐘的週期慢慢飄（防烙印）；整個畫面可以壓暗。 */
+    private void drawMinimal() {
+        if (conf.dim > 0) r.fill(0, 0, W, H, 0f, 0f, 0f, SCRIM[conf.dim] * minT);
+        float v = Math.max(0f, Math.min(1f, (minT - 0.35f) / 0.65f));
+        if (v < 0.01f) return;
+        float k = conf.drift ? 1f : 0f, w1 = driftT * 6.2831853f / 97f, w2 = driftT * 6.2831853f / 71f;
+        float up = (1f - v) * 24f;
+        float x = 80f + k * 24f * (float) Math.sin(w1), base = DH - 58f + up + k * 14f * (float) Math.sin(w2);
+        text(time, x, base - 128f, v);
+        text(date, x + 3f, base - 26f, v * 0.86f);
+        float rx = DW - 80f + k * 24f * (float) Math.sin(w1 + 2.1f), rb = DH - 58f + up + k * 14f * (float) Math.sin(w2 + 3.57f);
+        text(temp, rx - temp.w, rb - 112f, v);
+        text(cond, rx - cond.w, rb - 48f, v * 0.9f);
+        text(city, rx - city.w, rb - 24f, v * 0.62f);
+    }
+
+    /** 畫面黑框：四邊黑條＋內側四個圓角。 */
+    private void drawFrame() {
+        float t = conf.frameT * u, rr = conf.frameR * u;
+        if (t <= 0f && rr <= 0f) return;
+        if (t > 0f) {
+            r.fill(0, 0, W, t, 0f, 0f, 0f, 1f);
+            r.fill(0, H - t, W, t, 0f, 0f, 0f, 1f);
+            r.fill(0, t, t, H - 2f * t, 0f, 0f, 0f, 1f);
+            r.fill(W - t, t, t, H - 2f * t, 0f, 0f, 0f, 1f);
+        }
+        if (rr > 0f && cornerTex != null) {
+            r.sprite(cornerTex[0], t, t, rr, rr, 1f);
+            r.sprite(cornerTex[1], W - t - rr, t, rr, rr, 1f);
+            r.sprite(cornerTex[2], t, H - t - rr, rr, rr, 1f);
+            r.sprite(cornerTex[3], W - t - rr, H - t - rr, rr, rr, 1f);
+        }
+    }
+
+    private void bakeFrame() {
+        bakedR = conf.frameR;
+        if (cornerTex != null) for (GlassRenderer.Tex t : cornerTex) r.free(t);
+        cornerTex = null;
+        int n = Math.round(conf.frameR * u);
+        if (n <= 0) return;
+        cornerTex = new GlassRenderer.Tex[4];
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
+        for (int i = 0; i < 4; i++) {
+            Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+            b.eraseColor(0xFF000000);
+            // 圓心在這個角落方塊朝畫面中央的那一角
+            new Canvas(b).drawCircle((i & 1) == 0 ? n : 0, i < 2 ? n : 0, n, p);
+            cornerTex[i] = r.tex(b);
+            b.recycle();
         }
     }
 
@@ -826,6 +956,7 @@ final class Launcher {
         float ox = clockI.cx() - clockI.w * 0.5f, oy = clockI.cy() - clockI.h * 0.5f;
         text(time, ox + 18f, oy + 2f, al);
         text(date, ox + 21f, oy + 104f, al * 0.86f);
+        text(lunarTxt, ox + 21f, oy + 130f, al * 0.6f);
         // 天氣
         r.glass(weatherG);
         ox = weatherI.cx() + weatherI.w * 0.5f - 20f;
@@ -845,7 +976,7 @@ final class Launcher {
                 if (foc != (pass == 1)) continue;
                 Item it = dockItems.get(i);
                 if (it.x > DW || it.x + it.w < 0f) continue;
-                tile(dock.get(i), it, al);
+                tile(dock.get(i), it, al * reveal(i));
             }
         }
         if (zone == DOCK && dockSel < dock.size()) {

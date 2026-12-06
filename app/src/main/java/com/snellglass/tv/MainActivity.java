@@ -96,6 +96,11 @@ public class MainActivity extends Activity {
             } else if ("settings".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.root());
+            } else if ("minimal".equals(what)) {
+                ui.closePanel();
+                ui.key(KeyEvent.KEYCODE_BACK, true, 0);
+                ui.key(KeyEvent.KEYCODE_BACK, false, 0);
+                ui.enterMinimal();
             } else if ("drawer".equals(what)) {
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);

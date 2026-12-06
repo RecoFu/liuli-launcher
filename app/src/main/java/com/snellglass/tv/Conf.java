@@ -129,6 +129,16 @@ final class Conf {
     final List<String> dock = new ArrayList<>();
     final Set<String> hidden = new HashSet<>();
     boolean dockSet;
+    // 簡潔模式：閒置幾秒後自動進入（0＝只能手動）、微光（0 關 1 輕 2 中 3 深）、微飄移
+    int idle = 60, dim = 1;
+    boolean drift = true;
+    // 背景隨機：每次冷啟動從 pool 裡換一個
+    boolean bgRandom;
+    final Set<Integer> pool = new HashSet<>();
+    // 畫面黑框：粗細、內側圓角（dp）
+    int frameT, frameR;
+    // 時光：-1＝實時；0～1439＝固定在這個時刻（分鐘）。timeSim 記住上次選的時刻
+    int timeFixed = -1, timeSim = 17 * 60;
 
     private SharedPreferences sp;
 
@@ -162,6 +172,36 @@ final class Conf {
         for (String s : sp.getString("dock", "").split(",")) if (!s.isEmpty()) dock.add(s);
         hidden.clear();
         for (String s : sp.getString("hidden", "").split(",")) if (!s.isEmpty()) hidden.add(s);
+        idle = sp.getInt("idle", idle);
+        dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
+        drift = sp.getBoolean("drift", drift);
+        frameT = sp.getInt("frameT", 0);
+        frameR = sp.getInt("frameR", 0);
+        timeFixed = sp.getInt("timeFixed", -1);
+        timeSim = sp.getInt("timeSim", timeSim);
+        bgRandom = sp.getBoolean("bgRandom", false);
+        pool.clear();
+        String ps = sp.getString("pool", null);
+        if (ps == null) {
+            for (int i = 0; i < Backdrop.COUNT; i++) if (i != Backdrop.WALL && i != Backdrop.BLACK) pool.add(i);
+        } else {
+            for (String s : ps.split(",")) {
+                try {
+                    int i = Integer.parseInt(s);
+                    if (i >= 0 && i < Backdrop.COUNT) pool.add(i);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        if (bgRandom) rollBg();
+    }
+
+    /** 隨機：從勾選的樣式裡抽一個，不和上次的重複。 */
+    void rollBg() {
+        List<Integer> c = new ArrayList<>();
+        for (int i : pool) if (i != bg) c.add(i);
+        if (c.isEmpty()) c.addAll(pool);
+        if (!c.isEmpty()) bg = c.get((int) (Math.random() * c.size()));
     }
 
     void save() {
@@ -172,6 +212,11 @@ final class Conf {
         e.putInt("bg", bg).putFloat("hue", hue).putFloat("sat", sat).putFloat("flow", flow).putBoolean("follow", follow)
                 .putInt("quality", quality).putString("city", city);
         e.putString("dock", join(dock)).putString("hidden", join(hidden));
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("frameT", frameT).putInt("frameR", frameR)
+                .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putBoolean("bgRandom", bgRandom);
+        StringBuilder pb = new StringBuilder();
+        for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);
+        e.putString("pool", pb.toString());
         e.apply();
         dockSet = true;
     }

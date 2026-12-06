@@ -15,6 +15,8 @@ final class Pages {
     Launcher.Page root() {
         return new Launcher.Page("設定", null, p -> {
             p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
+            p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
+            p.nav("農民曆", null, () -> ui.open(almanac())).val = () -> ui.alm.date;
             p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
             p.nav("網路", null, () -> ui.act.openSettings(Settings.ACTION_WIFI_SETTINGS));
@@ -26,13 +28,16 @@ final class Pages {
 
     private Launcher.Page appearance() {
         return new Launcher.Page("外觀", null, p -> {
-            p.nav("背景樣式", null, () -> ui.open(bgStyle())).val = () -> Backdrop.NAMES[conf.bg];
+            p.nav("背景樣式", null, () -> ui.open(bgStyle())).val = () -> (conf.bgRandom ? "隨機・" : "") + Backdrop.NAMES[conf.bg];
             if (BgParams.PARS[conf.bg].length > 0) p.nav("背景參數", Backdrop.NAMES[conf.bg] + " 的細部調整", () -> ui.open(bgParams(conf.bg)));
             toggle(p, "自動色彩", "背景顏色跟著焦點上的 App", () -> conf.follow, () -> conf.follow = !conf.follow);
             slider(p, "背景色相", conf.follow ? "非 App 的項目用這個顏色" : null, new Conf.Def(null, null, 0f, 354f, 6f, 0), () -> conf.hue, v -> conf.hue = v);
             if (!conf.follow) slider(p, "背景飽和度", null, new Conf.Def(null, null, 0.05f, 0.62f, 0.03f, 2), () -> conf.sat, v -> conf.sat = v);
             slider(p, "背景流動", "0 = 靜止", new Conf.Def(null, null, 0f, 4f, 0.25f, 2), () -> conf.flow, v -> conf.flow = v);
+            p.nav("時光", "會隨時間變化的背景用的時刻", () -> ui.open(timeOfDay())).val = () -> conf.timeFixed < 0 ? "實時" : clock(conf.timeFixed);
             p.nav("玻璃樣式", "抽屜、按鈕、側邊設定各自一組", () -> ui.open(glassGroups()));
+            slider(p, "畫面黑框", "四邊留黑（0 = 關）", new Conf.Def(null, null, 0f, 40f, 1f, 0), () -> conf.frameT, v -> conf.frameT = Math.round(v));
+            slider(p, "畫面圓角", "畫面四個角修圓（0 = 關）", new Conf.Def(null, null, 0f, 60f, 2f, 0), () -> conf.frameR, v -> conf.frameR = Math.round(v));
             Conf.Def q = new Conf.Def(null, null, "100%", "75%", "50%");
             Launcher.Row r = p.add("渲染解析度", "電視跑不順時調低");
             r.val = () -> q.text(conf.quality);
@@ -47,23 +52,134 @@ final class Pages {
         final int before = conf.bg;
         final boolean[] kept = {false};
         Launcher.Page page = new Launcher.Page("背景樣式", "上下移動直接預覽　確定：選用　返回：取消", p -> {
+            Launcher.Row rnd = p.nav("隨機", "每次重新啟動時換一個", () -> ui.open(randomPool()));
+            rnd.val = () -> conf.bgRandom ? "使用中・" + conf.pool.size() + " 個" : conf.pool.size() + " 個";
             for (int i = 0; i < Backdrop.COUNT; i++) {
                 final int s = i;
                 Launcher.Row r = p.add(Backdrop.NAMES[i], null);
-                r.on = () -> (kept[0] ? conf.bg : before) == s;
+                r.on = () -> !conf.bgRandom && (kept[0] ? conf.bg : before) == s;
                 r.ok = () -> {
                     conf.bg = s;
+                    conf.bgRandom = false;
                     kept[0] = true;
                     ui.popPage();
                 };
             }
         });
-        page.sel = before;
-        page.onMove = () -> conf.bg = page.sel;
+        page.sel = conf.bgRandom ? 0 : before + 1;
+        page.onMove = () -> conf.bg = page.sel == 0 ? before : page.sel - 1;
         page.onBack = () -> {
             if (!kept[0]) conf.bg = before;
         };
         return page;
+    }
+
+    private Launcher.Page randomPool() {
+        return new Launcher.Page("隨機背景", "勾選要加入隨機的樣式", p -> {
+            Launcher.Row use = p.add("使用隨機", "從 " + conf.pool.size() + " 個樣式裡抽");
+            use.val = () -> conf.bgRandom ? "開" : "關";
+            use.adj = (dir, rep) -> conf.bgRandom = !conf.bgRandom;
+            for (int i = 0; i < Backdrop.COUNT; i++) {
+                final int s = i;
+                Launcher.Row r = p.add(Backdrop.NAMES[i], null);
+                r.val = () -> conf.pool.contains(s) ? "✓" : "";
+                r.adj = (dir, rep) -> {
+                    if (!conf.pool.remove(s)) conf.pool.add(s);
+                    else if (conf.pool.isEmpty()) conf.pool.add(s);     // 至少要留一個
+                };
+            }
+        });
+    }
+
+    private static final Conf.Def IDLE = new Conf.Def(null, null, "手動", "15 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
+    private static final int[] IDLE_SEC = {0, 15, 30, 60, 120, 300};
+
+    private int idleIndex() {
+        for (int i = 0; i < IDLE_SEC.length; i++) if (IDLE_SEC[i] == conf.idle) return i;
+        return 3;
+    }
+
+    private Launcher.Page minimal() {
+        return new Launcher.Page("簡潔模式", "主畫面最上方再按上鍵也能進入", p -> {
+            Launcher.Row r = p.add("閒置自動進入", null);
+            r.val = () -> IDLE.text(idleIndex());
+            r.adj = (dir, rep) -> conf.idle = IDLE_SEC[Math.round(IDLE.step(idleIndex(), dir, rep))];
+            final Conf.Def dim = new Conf.Def(null, null, "關", "輕", "中", "深");
+            Launcher.Row d = p.add("微光", "壓暗整個畫面：省電、保護面板");
+            d.val = () -> dim.text(conf.dim);
+            d.adj = (dir, rep) -> conf.dim = Math.round(dim.step(conf.dim, dir, rep));
+            toggle(p, "微飄移", "時間與天氣緩慢飄動，避免烙印", () -> conf.drift, () -> conf.drift = !conf.drift);
+            p.add("現在進入簡潔模式", null).ok = () -> {
+                ui.closePanel();
+                ui.enterMinimal();
+            };
+        });
+    }
+
+    private static String clock(int min) {
+        return String.format(java.util.Locale.US, "%d:%02d", min / 60, min % 60);
+    }
+
+    private Launcher.Page timeOfDay() {
+        return new Launcher.Page("時光", "玉山星軌等會隨時間變化的背景", p -> {
+            Launcher.Row m = p.add("時間", null);
+            m.val = () -> conf.timeFixed < 0 ? "實時" : "固定";
+            m.adj = (dir, rep) -> conf.timeFixed = conf.timeFixed < 0 ? conf.timeSim : -1;
+            if (conf.timeFixed >= 0) {
+                Launcher.Row t = p.add("時刻", "左右調整，每格 15 分鐘");
+                t.val = () -> clock(conf.timeFixed);
+                t.frac = () -> conf.timeFixed / 1440f;
+                t.adj = (dir, rep) -> {
+                    int step = rep > 12 ? 60 : 15;
+                    conf.timeSim = conf.timeFixed = ((conf.timeFixed / 15 * 15 + dir * step) % 1440 + 1440) % 1440;
+                };
+            }
+        });
+    }
+
+    /** 農民曆：今天的農曆、節氣、宜忌。 */
+    Launcher.Page almanac() {
+        return new Launcher.Page("農民曆", null, p -> {
+            Almanac a = ui.alm;
+            p.title = "農曆" + a.date;
+            p.sub = a.year + (a.festival != null ? "　" + a.festival : a.term != null ? "　今日" + a.term : "");
+            list(p, "宜", a.yi);
+            list(p, "忌", a.ji);
+            p.add("沖煞", a.chong);
+            p.add("吉時", a.hours);
+            p.add("下一個節氣", a.nextTerm);
+        });
+    }
+
+    /** 長的清單拆成幾列（每列一行字放得下）。 */
+    private static void list(Launcher.Page p, String label, String items) {
+        String[] it = items.split("・");
+        StringBuilder sb = new StringBuilder();
+        boolean first = true;
+        for (int i = 0; i < it.length; i++) {
+            if (sb.length() > 0 && sb.length() + it[i].length() + 1 > 22) {
+                p.add(first ? label : "", sb.toString());
+                first = false;
+                sb.setLength(0);
+            }
+            if (sb.length() > 0) sb.append("・");
+            sb.append(it[i]);
+        }
+        if (sb.length() > 0 || first) p.add(first ? label : "", sb.length() > 0 ? sb.toString() : "—");
+    }
+
+    /** 天氣：目前的資料與地點。 */
+    Launcher.Page weather() {
+        return new Launcher.Page("天氣", null, p -> {
+            Weather.Now n = ui.now;
+            if (n != null) {
+                p.title = n.city + "　" + n.temp + "°";
+                p.sub = Weather.text(n.code);
+                p.add("今日高低溫", null).val = () -> n.hi + "° / " + n.lo + "°";
+                p.add("降雨機率", null).val = () -> n.rain + "%";
+            } else p.add("還沒有天氣資料", "請確認網路連線");
+            p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
+        });
     }
 
     private Launcher.Page bgParams(final int style) {

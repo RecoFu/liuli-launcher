@@ -218,6 +218,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             clockMs = ms;
             java.util.Calendar c = java.util.Calendar.getInstance();
             backdrop.clockMin = c.get(java.util.Calendar.HOUR_OF_DAY) * 60f + c.get(java.util.Calendar.MINUTE) + c.get(java.util.Calendar.SECOND) / 60f;
+            if (conf.timeFixed >= 0) backdrop.clockMin = conf.timeFixed;
         }
 
         ui.update(dt);
