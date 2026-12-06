@@ -150,6 +150,7 @@ final class BgParams {
                 p("筆刷大小", null, 0.5f, 2f, 0.1f, 1f, 1),
                 p("亮度", null, 0.5f, 2.5f, 0.1f, 1.3f, 1),
                 p("色彩跨度", null, 0f, 2f, 0.1f, 1f, 1));
+        def(Backdrop.YUSHAN, p("星軌亮度", null, 0f, 2f, 0.1f, 1f, 1), p("星軌長度", null, 0.3f, 2f, 0.1f, 1f, 1), p("山嵐濃度", null, 0f, 1.5f, 0.1f, 1f, 1), p("視差強度", null, 0f, 1.5f, 0.1f, 1f, 1));
     }
 
     /** 全部樣式的預設值。 */

@@ -46,7 +46,8 @@ public class YushanConvert {
     static final double MITER = 2.5;
     static final int NCLS = 10;
     static double ERODE = 1.0, DEEP_TOL = 0.4;   // 被後面的色塊蓋住的部分：留這麼寬墊在下面，其餘挖掉；埋在下面的輪廓可以簡化得很粗
-    static double LOW_TOL = 0.35;
+    static double LOW_TOL = 0.3;
+    static double UNDER = 0;   // 往後面的色塊底下多墊的寬度（試過 1.0：頂點變多、還有缺口，先關掉）
     static double CONTRAST = 0.08;   // 兩側顏色差不到這麼多的邊不加反鋸齒邊
     static final double[][] CLS = new double[NCLS][2];
     static double AMIN = 0.12;   // 面積（邏輯單位平方）不到這麼大的碎片、小洞拿掉
@@ -385,7 +386,7 @@ public class YushanConvert {
         // 每個點容許的誤差：看得到的＝TOL；被後面的色塊蓋住、離邊緣還有一段的可以粗一點；深埋的更粗
         boolean[] keep = new boolean[n + 1];
         double[] deep = new double[n + 1];
-        for (int i = 0; i <= n; i++) deep[i] = mask.deep(q[i * 2], q[i * 2 + 1], ERODE * 0.55) ? DEEP_TOL : mask.deep(q[i * 2], q[i * 2 + 1], 0.7) ? Math.max(TOL, 0.45) : flatAround(top, q[i * 2], q[i * 2 + 1]) ? Math.max(TOL, LOW_TOL) : TOL;
+        for (int i = 0; i <= n; i++) deep[i] = mask.deep(q[i * 2], q[i * 2 + 1], ERODE * 0.55) ? DEEP_TOL : mask.deep(q[i * 2], q[i * 2 + 1], 0.5) ? Math.max(TOL, 0.3) : flatAround(top, q[i * 2], q[i * 2 + 1]) ? Math.max(TOL, LOW_TOL) : TOL;
         keep[0] = keep[far] = keep[n] = true;
         dp(q, 0, far, keep, deep);
         dp(q, far, n, keep, deep);
@@ -934,7 +935,7 @@ public class YushanConvert {
             final Area cut = new Area(cutP);
             double mx = 240 * K[li] * PARMAX + 2, my = 135 * 0.35 * K[li] * PARMAX + 2;
             final Rectangle2D.Double view = new Rectangle2D.Double(-mx, -50, 480 + 2 * mx, 50 + 270 + my);
-            final boolean hasCut = li + 1 < nl && System.getProperty("nocut") == null;
+            final boolean hasCut = li + 1 < nl && System.getProperty("cut") != null;
             final Mask mask = new Mask();
             // edge 的分類：0＝看得到（加反鋸齒邊）、1＝被切掉的那條線或深埋在後面的色塊底下（什麼都不加）
             // 這一層畫完之後每個位置最上面是哪一種顏色（0＝沒有）
@@ -975,7 +976,13 @@ public class YushanConvert {
                     Rectangle2D bb = ar.getBounds2D();
                     Area near = new Area(new Rectangle2D.Double(bb.getX() - 3, bb.getY() - 3, bb.getWidth() + 6, bb.getHeight() + 6));
                     near.intersect(later);
-                    if (!near.isEmpty()) ar.subtract(erode(near, ERODE));
+                    if (!near.isEmpty()) {
+                        // 往後面的色塊底下多墊 UNDER 這麼寬：兩塊剛好相接的地方各自簡化後也不會露出縫
+                        Area grow = flat(new java.awt.BasicStroke((float) (2 * UNDER), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND).createStrokedShape(ar));
+                        grow.intersect(near);
+                        ar.subtract(erode(near, ERODE));
+                        if (UNDER > 0) ar.add(grow);
+                    }
                 }
                 ArrayList<double[]> loops = new ArrayList<>();
                 for (double[] p : polys(ar)) {
@@ -1021,6 +1028,50 @@ public class YushanConvert {
                 m.v.addAll(gm.v);
                 for (int i : gm.idx) m.idx.add(base + i);
                 m.triArea += gm.triArea;
+            }
+            if (System.getProperty("verify") != null) {
+                // 檢查：網格實際蓋到的範圍（不含反鋸齒邊）有沒有少於這一層該蓋的範圍
+                Mask want2 = new Mask(), got = new Mask();
+                want2.add(later);
+                Path2D.Double tp = new Path2D.Double(Path2D.WIND_NON_ZERO);
+                for (int t = 0; t + 2 < m.idx.size(); t += 3) {
+                    double[] a = m.v.get(m.idx.get(t)), b2 = m.v.get(m.idx.get(t + 1)), c2 = m.v.get(m.idx.get(t + 2));
+                    if (a[5] != 0 || b2[5] != 0 || c2[5] != 0) continue;
+                    tp.reset();
+                    tp.moveTo(a[0], a[1]); tp.lineTo(b2[0], b2[1]); tp.lineTo(c2[0], c2[1]); tp.closePath();
+                    got.g.fill(tp);
+                }
+                int miss = 0;
+                for (int y = 2; y < got.h - 2; y++) {
+                    for (int x = 2; x < got.w - 2; x++) {
+                        int o = y * got.w + x;
+                        if (got.px[o] != 0) continue;
+                        boolean in = true;
+                        for (int j = -2; j <= 2 && in; j++) for (int i = -2; i <= 2 && in; i++) in = want2.px[o + j * got.w + i] != 0;
+                        if (in) { if (miss++ % 40 == 0 && miss < 400) System.out.printf("    缺 %.2f,%.2f%n", x / Mask.S + Mask.X0, y / Mask.S + Mask.Y0); }
+                    }
+                }
+                System.out.println("  檢查：缺 " + miss + " 格");
+                String vc = System.getProperty("vcrop");
+                if (vc != null && Integer.parseInt(vc.split(",")[0]) == li) {
+                    String[] q = vc.split(",");
+                    double cx0 = Double.parseDouble(q[1]), cy0 = Double.parseDouble(q[2]), cw = Double.parseDouble(q[3]), chh = Double.parseDouble(q[4]);
+                    int z = (int) (960 / cw);
+                    BufferedImage ci = new BufferedImage((int) (cw * z), (int) (chh * z), BufferedImage.TYPE_INT_RGB);
+                    for (int y = 0; y < ci.getHeight(); y++) for (int x = 0; x < ci.getWidth(); x++) {
+                        double lx2 = cx0 + (x + 0.5) / z, ly2 = cy0 + (y + 0.5) / z;
+                        ci.setRGB(x, y, got.at(lx2, ly2) ? 0x207020 : want2.at(lx2, ly2) ? 0xff2020 : 0x000030);
+                    }
+                    Graphics2D g2 = ci.createGraphics();
+                    g2.setColor(java.awt.Color.WHITE);
+                    for (int t = 0; t + 2 < m.idx.size(); t += 3) {
+                        double[] a = m.v.get(m.idx.get(t)), b2 = m.v.get(m.idx.get(t + 1)), c2 = m.v.get(m.idx.get(t + 2));
+                        if (a[5] != 0 || b2[5] != 0 || c2[5] != 0) continue;
+                        double[][] tr = {a, b2, c2};
+                        for (int e = 0; e < 3; e++) g2.drawLine((int) ((tr[e][0] - cx0) * z), (int) ((tr[e][1] - cy0) * z), (int) ((tr[(e + 1) % 3][0] - cx0) * z), (int) ((tr[(e + 1) % 3][1] - cy0) * z));
+                    }
+                    javax.imageio.ImageIO.write(ci, "png", new java.io.File(System.getProperty("vout")));
+                }
             }
             if (m.v.size() > 65535) throw new IllegalStateException("頂點太多 " + m.v.size());
             out.writeFloat((float) K[li]);
