@@ -21,10 +21,10 @@ import java.util.Random;
 final class Backdrop {
     static final int WALL = 0, MESH = 1, BOKEH = 2, SPIRAL = 3, WAVES = 4, TRIANGLES = 5, DOTS = 6, TRAILS = 7,
             CONTOUR = 8, BEAMS = 9, SOLID = 10, BLACK = 11, GALAXY = 12, DEEPSEA = 13,
-            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18;
+            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20;
     static final String[] NAMES = {"海報牆", "網格漸層", "光斑", "螺旋", "流線浪潮", "幾何三角", "波點圓圈", "光軌",
             "等高線", "光束", "純色", "純黑", "星空銀河", "深海",
-            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶"};
+            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬"};
 
     static final float LW = 480f, LH = 270f;
     static final double TAU = Math.PI * 2;
@@ -89,6 +89,9 @@ final class Backdrop {
     private final BgVector vector = new BgVector(this);
     private final BgParticles particles = new BgParticles(this);
     private final BgGradient gradient = new BgGradient(this);
+    private final BgLines lines = new BgLines(this);
+    /** 這一格經過的實際秒數（不乘「背景流動」的速度）。 */
+    float dt;
     private FloatBuffer wgVb;
     private ShortBuffer wgIb;
     private int wgIn;
@@ -194,7 +197,7 @@ final class Backdrop {
 
     /** 給「自動」色調用的粗略亮度。 */
     float luma() {
-        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX ? 0.5f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
+        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX ? 0.5f : style == SAUCE ? 0.36f : style == TRUCHET ? 0.26f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
     }
 
     /**
@@ -203,6 +206,7 @@ final class Backdrop {
      */
     void update(int style, float dt, float speed, float baseHue, float focusX, float focusY, boolean bounced) {
         this.style = style;
+        this.dt = dt;
         at += dt * speed;
         if (bounced) {
             pulse = 1f;
@@ -243,7 +247,8 @@ final class Backdrop {
             rn = 0;
             vigA = 0f;
             clear = false;
-            if (style >= AURORA) gradient.build(style);
+            if (style >= TRUCHET) lines.build(style);
+            else if (style >= AURORA) gradient.build(style);
             else if (style >= GALAXY) particles.build(style);
             else vector.build(style);
             vb.position(0);
