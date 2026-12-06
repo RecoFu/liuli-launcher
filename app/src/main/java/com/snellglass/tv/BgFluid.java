@@ -278,27 +278,78 @@ final class BgFluid {
         System.arraycopy(b.hslGl(-40f, 0.9f, 0.42f), 0, c1, 0, 3);
         System.arraycopy(b.hslGl(0f, 0.95f, 0.58f), 0, c2, 0, 3);
         System.arraycopy(b.hslGl(50f, 0.9f, 0.78f), 0, c3, 0, 3);
-        b.mode(Backdrop.OPAQUE);
-        int first = b.vn;
+        // 色表：橫軸流速、縱軸顏料濃度。頂點只帶這兩個平滑的量，分段取色交給每個像素查表
         final float[] o = b.rgb;
-        for (int y = 0; y < FH; y++) {
-            for (int x = 0; x < FW; x++) {
-                int i = y * FW + x;
-                float sp = Math.min(1f, (float) Math.sqrt(fu[i] * fu[i] + fv[i] * fv[i]) * 0.12f);
-                float m1 = smooth(0f, 0.45f, sp), m2 = smooth(0.45f, 1f, sp), dye = Math.min(1f, Math.abs(fd[i]) * 1.3f);
-                for (int c = 0; c < 3; c++) {
-                    float f = c1[c] + (c2[c] - c1[c]) * m1;
-                    f += (c3[c] - f) * m2;
-                    o[c] = c0[c] + (f - c0[c]) * dye;
+        if (b.hue != lutHue || b.sat != lutSat) {
+            lutHue = b.hue;
+            lutSat = b.sat;
+            for (int j = 0; j < LN; j++) {
+                float dye = j / (LN - 1f);
+                for (int i = 0; i < LN; i++) {
+                    float sp = i / (LN - 1f), m1 = smooth(0f, 0.45f, sp), m2 = smooth(0.45f, 1f, sp);
+                    for (int c = 0; c < 3; c++) {
+                        float f = c1[c] + (c2[c] - c1[c]) * m1;
+                        f += (c3[c] - f) * m2;
+                        o[c] = c0[c] + (f - c0[c]) * dye;
+                    }
+                    Backdrop.toned(o, o);
+                    for (int c = 0; c < 3; c++) lut[(j * LN + i) * 3 + c] = (byte) Math.round(255f * Math.max(0f, Math.min(1f, o[c])));
                 }
-                Backdrop.toned(o, o);
-                b.vert(W * x / (FW - 1f), H * y / (FH - 1f), o[0], o[1], o[2], 1f);
             }
         }
-        for (int y = 0; y < FH - 1; y++) {
-            for (int x = 0; x < FW - 1; x++) {
-                int a = first + y * FW + x;
-                b.quad(a, a + 1, a + FW + 1, a + FW);
+        b.setLut(lut, LN, LN);
+        // 流速與顏料先細分一次（三次 B-spline）：格子從 80×45 變成 159×89，內插出來的面是平滑的，不會看到一格一格
+        for (int i = 0; i < FN; i++) {
+            es[i] = Math.min(1f, (float) Math.sqrt(fu[i] * fu[i] + fv[i] * fv[i]) * 0.12f);
+            ed[i] = Math.min(1f, Math.abs(fd[i]) * 1.3f);
+        }
+        subdiv(es, fs);
+        subdiv(ed, fdd);
+        b.mode(Backdrop.RAMP);
+        if (!b.room(FW2 * FH2, (FW2 - 1) * (FH2 - 1) * 6)) return;
+        int first = b.vn;
+        final float[] va = b.va;
+        final float us = (LN - 1f) / LN, u0 = 0.5f / LN;
+        for (int y = 0; y < FH2; y++) {
+            for (int x = 0; x < FW2; x++) {
+                int i = y * FW2 + x, q = b.vn * Backdrop.VSZ;
+                va[q] = W * x / (FW2 - 1f);
+                va[q + 1] = H * y / (FH2 - 1f);
+                va[q + 2] = va[q + 3] = va[q + 4] = va[q + 5] = 1f;
+                va[q + 6] = u0 + us * Math.max(0f, Math.min(1f, fs[i]));
+                va[q + 7] = u0 + us * Math.max(0f, Math.min(1f, fdd[i]));
+                b.vn++;
+            }
+        }
+        for (int y = 0; y < FH2 - 1; y++) {
+            for (int x = 0; x < FW2 - 1; x++) {
+                int a = first + y * FW2 + x;
+                b.quad(a, a + 1, a + FW2 + 1, a + FW2);
+            }
+        }
+    }
+
+    private static final int LN = 64, FW2 = FW * 2 - 1, FH2 = FH * 2 - 1;
+    private final byte[] lut = new byte[LN * LN * 3];
+    private float lutHue = Float.NaN, lutSat;
+    private final float[] es = new float[FN], ed = new float[FN], fs = new float[FW2 * FH2], fdd = new float[FW2 * FH2], sub = new float[FW2 * FH];
+
+    /** 三次 B-spline 細分一次：原格點取 (1,6,1)/8，中間點取兩邊平均。先橫向再縱向。 */
+    private void subdiv(float[] src, float[] dst) {
+        final float[] t = sub;
+        for (int y = 0; y < FH; y++) {
+            int r = y * FW, q = y * FW2;
+            for (int x = 0; x < FW; x++) {
+                float c = src[r + x], l = src[r + Math.max(0, x - 1)], rr = src[r + Math.min(FW - 1, x + 1)];
+                t[q + x * 2] = (l + 6f * c + rr) * 0.125f;
+                if (x < FW - 1) t[q + x * 2 + 1] = (c + rr) * 0.5f;
+            }
+        }
+        for (int y = 0; y < FH; y++) {
+            int up = Math.max(0, y - 1) * FW2, cur = y * FW2, dn = Math.min(FH - 1, y + 1) * FW2, q = y * 2 * FW2;
+            for (int x = 0; x < FW2; x++) {
+                dst[q + x] = (t[up + x] + 6f * t[cur + x] + t[dn + x]) * 0.125f;
+                if (y < FH - 1) dst[q + FW2 + x] = (t[cur + x] + t[dn + x]) * 0.5f;
             }
         }
     }

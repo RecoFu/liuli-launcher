@@ -76,7 +76,7 @@ final class BgGradient {
         Backdrop.toned(gl(c2, 0f, 0.95f, 0.42f), c2);
         Backdrop.toned(gl(c3, 55f, 0.9f, 0.42f), c3);
         b.mode(Backdrop.SCREEN);
-        final int cols = 160, rows = AU_ABS.length + AU_TH.length;
+        final int cols = 128, rows = AU_ABS.length + AU_TH.length;
         float edge = 0.75f / H;
         double ph0 = t * 0.21, ph1 = t * 0.169, ph2 = t * 0.035, ph3 = t * 0.09, ph4 = t * 0.049, nt = t * 0.05;
         for (int kb = 0; kb < 3; kb++) {
@@ -166,7 +166,7 @@ final class BgGradient {
         b.mode(Backdrop.SCREEN);
         final int rows = CU_RISE.length;
         for (int li = 2; li >= 0; li--) {
-            int cols = li == 0 ? 320 : 160;
+            int cols = li == 0 ? 224 : 112;
             if (!b.room((cols + 1) * rows, cols * (rows - 1) * 6)) return;
             first = b.vn;
             float veilK = 0.5f + act * 0.52f, lipK = 0.55f + act * 0.4f;
@@ -202,7 +202,7 @@ final class BgGradient {
 
     private static float vig(float px, float py) {
         float d = 1f - (float) Math.sqrt(px * px + py * py) * 0.6f;
-        return d <= 0f ? 0.88f : 0.88f + 0.12f * (float) Math.pow(d, 0.6);
+        return d <= 0f ? 0.88f : 0.88f + 0.12f * (float) Math.sqrt(d);   // 原本是 0.6 次方；開根號差不多，便宜很多
     }
 
     // ---------------------------------------------------------------- 漸層百葉
@@ -263,7 +263,7 @@ final class BgGradient {
 
     // ---------------------------------------------------------------- 色塊雜訊
 
-    private static final int SNX = 80, SNY = 45;
+    private static final int SNX = 64, SNY = 36;
     private final float[] sq = new float[(SNX + 1) * (SNY + 1)], pal = new float[10 * 3];
     private float bandE;
     private final float[][] poly = new float[3][36];   // 三個工作多邊形，每個頂點 x, y, q
@@ -336,6 +336,16 @@ final class BgGradient {
         float lo = Math.min(aq, Math.min(bq, cq)), hi = Math.max(aq, Math.max(bq, cq));
         // 分界兩側的漸層半寬 e 整個畫面用同一個值：相鄰三角形在共用的邊上切在完全相同的點，不會有縫
         final float e = bandE;
+        if (Math.ceil(lo - e) > Math.floor(hi + e)) {
+            // 整個三角形在同一階裡（絕大多數）：不用切，三個頂點同一個顏色
+            if (!b.room(3, 3)) return;
+            int ci = (Math.max(-2, Math.min(10, (int) Math.floor(lo))) + 10) % 10 * 3;
+            int v = b.vert(ax, ay, pal[ci], pal[ci + 1], pal[ci + 2], 1f);
+            b.vert(bx, by, pal[ci], pal[ci + 1], pal[ci + 2], 1f);
+            b.vert(cx, cy, pal[ci], pal[ci + 1], pal[ci + 2], 1f);
+            b.tri(v, v + 1, v + 2);
+            return;
+        }
         float[] cur = poly[0];
         cur[0] = ax; cur[1] = ay; cur[2] = aq; cur[3] = bx; cur[4] = by; cur[5] = bq; cur[6] = cx; cur[7] = cy; cur[8] = cq;
         int n = 3, which = 0;

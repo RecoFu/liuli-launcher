@@ -28,7 +28,7 @@ final class BgLines {
     // ---------------------------------------------------------------- 特魯謝緞帶
 
     private static final float T_WIDTH = 0.085f + 0.35f * 0.19f;   // 緞帶半寬（格子單位）
-    private static final int T_SEG = 10;
+    private static final int T_SEG = 8;
     private final float[] tOff = new float[12], tCol = new float[12 * 4];
 
     /** 每格的翻轉（固定的雜湊，64 格一循環）。 */

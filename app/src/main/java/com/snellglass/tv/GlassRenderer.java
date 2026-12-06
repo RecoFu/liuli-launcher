@@ -425,6 +425,14 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glEnableVertexAttribArray(0);
         GLES20.glEnableVertexAttribArray(1);
 
+        // 海報牆以外的背景：幾何只畫一次，畫進全解析度的貼圖；螢幕、霧面的小圖、玻璃的取樣都從這張貼圖來。
+        // 以前螢幕、小圖、玻璃取樣各畫一次：頂點多的樣式（上萬個頂點）等於每格處理三遍
+        if (!wallBg) {
+            bind(scene);
+            backdrop.draw(-1f);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+        }
+
         // 霧面：整面牆畫到 1/4 解析度，再做兩次可分離模糊（只算玻璃附近）
         if (frost > 0.001f) {
             float sigma = Math.max(p[Settings.BLUR] * dpr, 0.5f);
@@ -437,8 +445,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             GLES20.glScissor(sx, sy, Math.max(1, ex - sx), Math.max(1, ey - sy));
 
             bind(q0);
-            if (wallBg) drawWall(-1f);
-            else backdrop.draw(-1f);
+            drawWall(-1f);
 
             GLES20.glDisableVertexAttribArray(1);
             GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
@@ -459,24 +466,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             GLES20.glEnableVertexAttribArray(1);
         }
 
-        // 給玻璃取樣的那一份背景：只畫玻璃加上折射最遠會取到的範圍
-        if (!wallBg) {
-            float reach = m.bezel * 2f * (1f + disp) + 8f;
-            int sx = clampI((int) Math.floor(bx0 - reach), 0, W), sy = clampI((int) Math.floor(by0 - reach), 0, H);
-            int ex = clampI((int) Math.ceil(bx1 + reach), 0, W), ey = clampI((int) Math.ceil(by1 + reach), 0, H);
-            bind(scene);
-            GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
-            GLES20.glScissor(sx, sy, Math.max(1, ex - sx), Math.max(1, ey - sy));
-            backdrop.draw(-1f);
-            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
-        }
-
         // 背景
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
         GLES20.glViewport(0, 0, W, H);
-        if (wallBg) drawWall(1f);
-        else backdrop.draw(1f);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+        drawWall(1f);
 
         // 玻璃網格
         Prog g = frost > 0.001f ? meshFrostProg : meshProg;

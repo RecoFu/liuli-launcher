@@ -21,10 +21,10 @@ import java.util.Random;
 final class Backdrop {
     static final int WALL = 0, MESH = 1, BOKEH = 2, SPIRAL = 3, WAVES = 4, TRIANGLES = 5, DOTS = 6, TRAILS = 7,
             CONTOUR = 8, BEAMS = 9, SOLID = 10, BLACK = 11, GALAXY = 12, DEEPSEA = 13,
-            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20, WATERCOLOR = 21, ETHER = 22;
+            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20, WATERCOLOR = 21, ETHER = 22, YUSHAN = 23, COUNT = 24;
     static final String[] NAMES = {"海報牆", "網格漸層", "光斑", "螺旋", "流線浪潮", "幾何三角", "波點圓圈", "光軌",
             "等高線", "光束", "純色", "純黑", "星空銀河", "深海",
-            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬", "水彩暈染", "液態以太"};
+            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬", "水彩暈染", "液態以太", "玉山星軌"};
 
     static final float LW = 480f, LH = 270f;
     static final double TAU = Math.PI * 2;
@@ -46,8 +46,12 @@ final class Backdrop {
     private float hueShift, hueShiftGoal;
     int style = WALL;
 
-    private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg;
-    private int noiseTex, dotTex, auxTex;
+    private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg, rampProg;
+    private int noiseTex, dotTex, auxTex, lutTex;
+    /** 色表（RAMP 與扭曲色帶用）：每格可換，離線預覽也讀這份。 */
+    byte[] lutData;
+    int lutW, lutH;
+    private final byte[] warpLut = new byte[256 * 3];
     /** 離線預覽用：留著貼圖資料給軟體繪圖讀。 */
     static boolean KEEP;
     byte[] auxData;
@@ -58,7 +62,7 @@ final class Backdrop {
     float k = 1f;
 
     // ---- 每格重建的批次。分成幾段，每段一種畫法
-    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6, MULTIPLY = 7;   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
+    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6, MULTIPLY = 7, RAMP = 8;   // RAMP：顏色從色表貼圖查（頂點給座標）   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
     final float[] va = new float[MAXV * VSZ];
     final short[] ia = new short[MAXI];
     private FloatBuffer vb;
@@ -91,6 +95,16 @@ final class Backdrop {
     private final BgGradient gradient = new BgGradient(this);
     private final BgLines lines = new BgLines(this);
     private final BgFluid fluid = new BgFluid(this);
+    private final BgYushan yushan = new BgYushan(this);
+    /** 各樣式開放調整的參數目前的值（見 BgParams）。在 GL 執行緒換。 */
+    float[][] pv = BgParams.defaults();
+    /** 現在是一天裡的第幾分鐘（0～1440，可帶小數）：玉山的天色用。由呼叫端每格設定。 */
+    float clockMin = 20f * 60f;
+
+    /** 目前樣式的第 [i] 個參數。 */
+    float par(int i) {
+        return pv[style][i];
+    }
     /** 這一格玻璃剛撞到邊界。 */
     boolean bounced;
     /** 這一格經過的實際秒數（不乘「背景流動」的速度）。 */
@@ -121,8 +135,11 @@ final class Backdrop {
         sprProg = host.program("#define SPRITE\n" + vs, "#define SPRITE\n" + fs, "aPos", "aCol", "aUv");
         texProg = host.program("#define TEXADD\n" + vs, "#define TEXADD\n#define DITHER\n" + fs, "aPos", "aCol", "aUv");
         grainProg = host.program(vs, "#define GRAIN\n#define DITHER\n" + fs, "aPos", "aCol", "aUv");
-        warpProg = host.program(host.asset("warp.vert"), "#define DITHER\n" + fs, "aPos");
+        String rf = host.asset("ramp.frag");
+        warpProg = host.program(host.asset("warp.vert"), rf, "aPos");
+        rampProg = host.program("#define SPRITE\n" + vs, rf, "aPos", "aCol", "aUv");
         auxTex = 0;
+        lutTex = 0;
         particles.reset();
         gradProg = host.program(host.asset("mgrad.vert"), "#define DITHER\n" + fs, "aPos");
 
@@ -190,6 +207,36 @@ final class Backdrop {
         }
     }
 
+    /** 換色表（RGB，線性取樣）。要在 GL 執行緒呼叫。 */
+    void setLut(byte[] rgb, int w, int h) {
+        boolean fresh = lutTex == 0 || w != lutW || h != lutH;
+        if (lutTex == 0) {
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            lutTex = id[0];
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        if (fresh) {
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGB, w, h, 0, GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(rgb));
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        } else {
+            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(rgb));
+        }
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        lutData = rgb;
+        lutW = w;
+        lutH = h;
+    }
+
+    private static float sstep(float a, float b, float x) {
+        float t = Math.max(0f, Math.min(1f, (x - a) / (b - a)));
+        return t * t * (3f - 2f * t);
+    }
+
     void resize(int w, int h) {
         if (w == W && h == H) return;
         W = w;
@@ -245,13 +292,28 @@ final class Backdrop {
             System.arraycopy(hslGl(0f, 0.95f, 0.70f), 0, mgC, 3, 3);
             System.arraycopy(hslGl(12f, 0.85f, 0.32f), 0, mgC, 6, 3);
             System.arraycopy(hslGl(-10f, 1f, 0.58f), 0, mgC, 9, 3);
+            // 色表：四個顏色之間的分段與高光壓縮，逐像素查（頂點只內插平滑的 m，色帶邊緣才不會變成一格一格）
+            final float[] o = rgb;
+            for (int i = 0; i < 256; i++) {
+                float m = i / 255f * 3.5f - 0.5f, a = sstep(0f, 1f, m), bb = sstep(1f, 2f, m), cc = sstep(2f, 3f, m);
+                for (int c = 0; c < 3; c++) {
+                    float f = mgC[c] + (mgC[3 + c] - mgC[c]) * a;
+                    f += (mgC[6 + c] - f) * bb;
+                    f += (mgC[9 + c] - f) * cc;
+                    o[c] = f;
+                }
+                toned(o, o);
+                for (int c = 0; c < 3; c++) warpLut[i * 3 + c] = (byte) Math.round(255f * Math.max(0f, Math.min(1f, o[c])));
+            }
+            setLut(warpLut, 256, 1);
         } else {
             vn = 0;
             in = 0;
             rn = 0;
             vigA = 0f;
             clear = false;
-            if (style >= WATERCOLOR) fluid.build(style);
+            if (style == YUSHAN) yushan.build();
+            else if (style >= WATERCOLOR) fluid.build(style);
             else if (style >= TRUCHET) lines.build(style);
             else if (style >= AURORA) gradient.build(style);
             else if (style >= GALAXY) particles.build(style);
@@ -277,8 +339,15 @@ final class Backdrop {
             GLES20.glUniform1i(gp.u("uNoise"), 0);
             GLES20.glUniform3f(gp.u("uView"), W / 64f, H / 64f, ySign);
             GLES20.glUniform4fv(gp.u("uT"), 1, mgT, 0);
-            if (!warp) GLES20.glUniform2fv(gp.u("uP"), 5, mgP, 0);
-            GLES20.glUniform3fv(gp.u("uC"), warp ? 4 : 5, mgC, 0);
+            if (warp) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex);
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+                GLES20.glUniform1i(gp.u("uTex"), 1);
+            } else {
+                GLES20.glUniform2fv(gp.u("uP"), 5, mgP, 0);
+                GLES20.glUniform3fv(gp.u("uC"), 5, mgC, 0);
+            }
             FloatBuffer gv = warp ? wgVb : ggVb;
             ShortBuffer gi = warp ? wgIb : ggIb;
             gv.position(0);
@@ -312,8 +381,8 @@ final class Backdrop {
         for (int i = 0; i < rn; i++) {
             int start = rStart[i], end = i + 1 < rn ? rStart[i + 1] : in, mode = rMode[i];
             if (end <= start) continue;
-            GlassRenderer.Prog p = mode == BLEND || mode == MULTIPLY ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : ditherProg;
-            if (mode == OPAQUE || mode == TEXADD || mode == GRAIN) GLES20.glDisable(GLES20.GL_BLEND);
+            GlassRenderer.Prog p = mode == BLEND || mode == MULTIPLY ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : mode == RAMP ? rampProg : ditherProg;
+            if (mode == OPAQUE || mode == TEXADD || mode == GRAIN || mode == RAMP) GLES20.glDisable(GLES20.GL_BLEND);
             else GLES20.glEnable(GLES20.GL_BLEND);
             // 濾色：結果＝1 -（1 - 底）×（1 - 這一層），幾層光疊起來不會過曝
             if (mode == MULTIPLY) GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ZERO);   // 相乘：顏料是濾光片
@@ -325,11 +394,13 @@ final class Backdrop {
             } else if (mode != BLEND && mode != MULTIPLY) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex);
                 GLES20.glUniform1i(p.u("uNoise"), 0);
-                if (mode == TEXADD) {
+                if (mode == TEXADD || mode == RAMP) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, auxTex);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mode == RAMP ? lutTex : auxTex);
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
                     GLES20.glUniform1i(p.u("uTex"), 1);
+                }
+                if (mode == TEXADD) {
                     GLES20.glUniform3f(p.u("uAdd"), auxTint[0], auxTint[1], auxTint[2]);
                 }
             }
