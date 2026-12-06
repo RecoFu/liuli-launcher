@@ -104,7 +104,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     /** 背景貼到螢幕時的亮度（面板後面的壓暗、簡潔模式的微光都併在這一趟，不另外蓋一層半透明的黑）。 */
     float bgGain = 1f;
     private float wallGain = 1f;
-    private int bgPhase;
+    private int bgPhase, bgDiv = 1, bigFrames;
+    private boolean slowBig;
     private int sceneStyle = -1, sceneEpoch = -1;
     private final Target[] qb = new Target[Conf.GROUPS];
     final Backdrop backdrop = new Backdrop();
@@ -261,8 +262,14 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 Glass g = ui.glasses.get(i);
                 if (g.visible && g.alpha > 0.002f && (float) g.w * g.h > 0.08f * W * H) big = true;
             }
-            bgPhase = (int) (frameNo % (big ? 3 : 2));
-            skipBg = bgStyle == Backdrop.YUSHAN && bgPhase != 0 && sceneStyle == bgStyle && sceneEpoch == epoch;
+            // 其他背景：抽屜或面板開著、而且實測跟不上 60 格時，背景降到隔格重畫（每秒 30 格），關掉後恢復
+            if (!big) {
+                bigFrames = 0;
+                slowBig = false;
+            } else if (++bigFrames > 90 && fps > 0 && fps < 55) slowBig = true;
+            bgDiv = bgStyle == Backdrop.YUSHAN ? (big ? 3 : 2) : slowBig ? 2 : 1;
+            bgPhase = frameNo % bgDiv;
+            skipBg = bgDiv > 1 && bgPhase != 0 && sceneStyle == bgStyle && sceneEpoch == epoch;
             if (!skipBg) {
                 backdrop.pv = conf.bgPar;
                 backdrop.sat = ui.bgSat;
@@ -333,7 +340,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 if (g.group != grp || !g.visible || g.alpha <= 0.002f) continue;
                 // 大片玻璃（抽屜、面板）停著不動時，模糊圖隔一格才更新一次：背景動得慢，看不出來，省下一半
                 boolean still = g.blurCx == g.cx && g.blurCy == g.cy && g.blurSigma == sigma && g.blurEpoch == epoch;
-                boolean halfBg = sceneStyle == Backdrop.YUSHAN && !wallBg;
+                boolean halfBg = bgDiv > 1 && !wallBg;
                 if (halfBg) {
                     // 背景隔格重畫時：停著的玻璃只在背景沒重畫的那一格更新模糊（把兩件重的事錯開）
                     if (still && bgPhase != 1) continue;
