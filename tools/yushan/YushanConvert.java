@@ -46,6 +46,9 @@ public class YushanConvert {
     static final double MITER = 2.5;
     static final int NCLS = 10;
     static double ERODE = 1.0, DEEP_TOL = 0.4;   // 被後面的色塊蓋住的部分：留這麼寬墊在下面，其餘挖掉；埋在下面的輪廓可以簡化得很粗
+    static double LOW_TOL = 0.35;
+    static double CONTRAST = 0.08;   // 兩側顏色差不到這麼多的邊不加反鋸齒邊
+    static final double[][] CLS = new double[NCLS][2];
     static double AMIN = 0.12;   // 面積（邏輯單位平方）不到這麼大的碎片、小洞拿掉
 
     /** 「之後才畫的色塊」蓋住的範圍（點陣，每單位 8 格）：判斷一條邊看不看得到、一個點是不是深深埋在下面。 */
@@ -66,13 +69,18 @@ public class YushanConvert {
             g.fill(a);
         }
 
+        /** 塗的時候用的灰階值 ÷ 16（顏色類別＋1）。 */
+        int val(double x, double y) {
+            int ix = (int) Math.floor((x - X0) * S), iy = (int) Math.floor((y - Y0) * S);
+            return ix >= 0 && iy >= 0 && ix < w && iy < h ? ((px[iy * w + ix] & 255) + 8) / 16 : 0;
+        }
+
         boolean at(double x, double y) {
             int ix = (int) Math.floor((x - X0) * S), iy = (int) Math.floor((y - Y0) * S);
             return ix >= 0 && iy >= 0 && ix < w && iy < h && px[iy * w + ix] != 0;
         }
 
-        boolean deep(double x, double y) {
-            double r = ERODE * 0.55;
+        boolean deep(double x, double y, double r) {
             for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (!at(x + i * r, y + j * r)) return false;
             return true;
         }
@@ -317,7 +325,7 @@ public class YushanConvert {
     }
 
     // ------------------------------------------------------------------ 輪廓簡化、量化
-    static void dp(double[] p, int a, int b, boolean[] keep, boolean[] deep) {
+    static void dp(double[] p, int a, int b, boolean[] keep, double[] deep) {
         if (b <= a + 1) return;
         double ax = p[a * 2], ay = p[a * 2 + 1], bx = p[b * 2], by = p[b * 2 + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
         double best = -1;
@@ -329,7 +337,7 @@ public class YushanConvert {
                 double t = Math.max(0, Math.min(1, (px * dx + py * dy) / l2));
                 d = Math.hypot(px - t * dx, py - t * dy);
             }
-            d /= deep != null && deep[i] ? DEEP_TOL : TOL;
+            d /= deep[i];
             if (d > best) { best = d; bi = i; }
         }
         if (best > 1) {
@@ -340,7 +348,21 @@ public class YushanConvert {
     }
 
     /** 封閉輪廓：簡化、量化到格點、去掉重複點與共線點。太小的回傳 null。 */
-    static double[] simplify(double[] p, Mask mask) {
+    /** 這個點周圍（半徑 0.5）是不是都有顏色、而且彼此差不多：這種交界線的鋸齒看不出來，可以簡化得粗一點。 */
+    static boolean flatAround(Mask top, double x, double y) {
+        double l0 = 9, l1 = -9, d0 = 9, d1 = -9;
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                int o = top.val(x + i * 0.5, y + j * 0.5);
+                if (o == 0) return false;
+                l0 = Math.min(l0, CLS[o - 1][0]); l1 = Math.max(l1, CLS[o - 1][0]);
+                d0 = Math.min(d0, CLS[o - 1][1]); d1 = Math.max(d1, CLS[o - 1][1]);
+            }
+        }
+        return l1 - l0 + 0.6 * (d1 - d0) < CONTRAST;
+    }
+
+    static double[] simplify(double[] p, Mask mask, Mask top) {
         int n = p.length / 2;
         if (n >= 2 && p[0] == p[n * 2 - 2] && p[1] == p[n * 2 - 1]) n--;
         if (n < 3) return null;
@@ -354,8 +376,10 @@ public class YushanConvert {
         System.arraycopy(p, 0, q, 0, n * 2);
         q[n * 2] = p[0];
         q[n * 2 + 1] = p[1];
-        boolean[] keep = new boolean[n + 1], deep = new boolean[n + 1];
-        for (int i = 0; i <= n; i++) deep[i] = mask.deep(q[i * 2], q[i * 2 + 1]);
+        // 每個點容許的誤差：看得到的＝TOL；被後面的色塊蓋住、離邊緣還有一段的可以粗一點；深埋的更粗
+        boolean[] keep = new boolean[n + 1];
+        double[] deep = new double[n + 1];
+        for (int i = 0; i <= n; i++) deep[i] = mask.deep(q[i * 2], q[i * 2 + 1], ERODE * 0.55) ? DEEP_TOL : mask.deep(q[i * 2], q[i * 2 + 1], 0.7) ? Math.max(TOL, 0.45) : flatAround(top, q[i * 2], q[i * 2 + 1]) ? Math.max(TOL, LOW_TOL) : TOL;
         keep[0] = keep[far] = keep[n] = true;
         dp(q, 0, far, keep, deep);
         dp(q, far, n, keep, deep);
@@ -669,7 +693,8 @@ public class YushanConvert {
     static int nHid, nVis;
 
     interface Hidden {
-        boolean test(double x, double y);
+        /** 邊的中點 (mx,my)、指向沒有顏色那一側的單位法線 (nx,ny)、這一塊的顏色類別：這條邊要不要省掉反鋸齒邊。 */
+        boolean test(double mx, double my, double nx, double ny, int cls);
     }
 
     /** 一塊（外圈＋洞）：三角化，再加外圈（反鋸齒邊或裙邊）。 */
@@ -723,7 +748,7 @@ public class YushanConvert {
             if (flip) { nx[i] = -nx[i]; ny[i] = -ny[i]; }
             int a = s + i, b = s + (i + 1) % n;
             double mx = (d[a * 2] + d[b * 2]) / 2, my = (d[a * 2 + 1] + d[b * 2 + 1]) / 2;
-            hid[i] = hidden.test(mx + nx[i] * 0.3, my + ny[i] * 0.3);
+            hid[i] = hidden.test(mx, my, nx[i], ny[i], (int) m.v.get(base + s)[4]);
         }
         int[] outer = new int[n];
         for (int i = 0; i < n; i++) {
@@ -794,6 +819,7 @@ public class YushanConvert {
         if (args.length > 3) AMIN = Double.parseDouble(args[3]);
         if (args.length > 4) ERODE = Double.parseDouble(args[4]);
         if (args.length > 5) DEEP_TOL = Double.parseDouble(args[5]);
+        if (args.length > 6) CONTRAST = Double.parseDouble(args[6]);
         Map<String, Object> root = map(new Json(new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8)).value());
         Map<String, Object> svg = map(root.get("svg"));
         double sx = num(svg.get("sx")), ox = num(svg.get("ox")), oy = num(svg.get("oy"));
@@ -859,6 +885,10 @@ public class YushanConvert {
             System.out.println("層 " + li + " " + L.get("name") + " 色塊 " + shapes.size() + " → " + groups.size());
         }
 
+        for (int c = 0; c < NCLS; c++) {
+            CLS[c][0] = num(list(colors.get("st" + c)).get(0));
+            CLS[c][1] = num(list(colors.get("st" + c)).get(1));
+        }
         DataOutputStream out = new DataOutputStream(new java.io.BufferedOutputStream(new FileOutputStream(args[1])));
         out.writeInt(0x59534831);
         out.writeInt(nl);
@@ -896,7 +926,28 @@ public class YushanConvert {
             final boolean hasCut = li + 1 < nl;
             final Mask mask = new Mask();
             // edge 的分類：0＝看得到（加反鋸齒邊）、1＝被切掉的那條線或深埋在後面的色塊底下（什麼都不加）
-            Hidden hid = (x, y) -> !view.contains(x, y) || (hasCut && cut.contains(x, y)) || mask.deep(x, y);
+            // 這一層畫完之後每個位置最上面是哪一種顏色（0＝沒有）
+            final Mask top = new Mask();
+            for (Object[] gr : G.get(li)) {
+                Area t = new Area((Area) gr[1]);
+                if (hasCut) t.subtract(cut);
+                t.intersect(new Area(view));
+                top.g.setColor(new java.awt.Color(((Integer) gr[0] + 1) * 16, 0, 0));
+                top.add(t);
+            }
+            final double[][] LD = CLS;
+            Hidden hid = (ex, ey, nx, ny, cls) -> {
+                double x = ex + nx * 0.3, y = ey + ny * 0.3;
+                // 被切掉的那條線、畫面外
+                if (!view.contains(x, y) || (hasCut && cut.contains(x, y))) return true;
+                // 整條邊埋在後面的色塊底下（往裡一點也還是被蓋住）
+                if (mask.at(x, y) && mask.at(ex, ey) && mask.at(ex - nx * 0.15, ey - ny * 0.15)) return true;
+                // 另一側的顏色幾乎一樣：鋸齒看不出來
+                int o = top.val(x, y);
+                if (o == 0) return false;
+                o--;
+                return Math.abs(LD[o][0] - LD[cls][0]) + 0.6 * Math.abs(LD[o][1] - LD[cls][1]) < CONTRAST;
+            };
             Mesh m = new Mesh();
             double want = 0;
             int np = 0;
@@ -917,7 +968,7 @@ public class YushanConvert {
                 }
                 ArrayList<double[]> loops = new ArrayList<>();
                 for (double[] p : polys(ar)) {
-                    double[] s2 = simplify(p, mask);
+                    double[] s2 = simplify(p, mask, top);
                     if (s2 != null) loops.add(s2);
                 }
                 Mesh gm = new Mesh();

@@ -112,6 +112,13 @@ final class Backdrop {
     private FloatBuffer wgVb;
     private ShortBuffer wgIb;
     private int wgIn;
+    // 扭曲色帶的細網格：靜止時分成幾條橫帶輪流更新（這台電視的頂點處理慢，整張細網格每格重算會掉幀）
+    private static final int FGX = 320, FGY = 180, BANDS = 5;
+    private FloatBuffer fgVb;
+    private ShortBuffer fgIb;
+    private final byte[] warpPrev = new byte[256 * 3];
+    private float warpP2 = Float.NaN, warpP3;
+    private int warpStable, warpBand;
 
     private static final float[] EXPN = new float[2049];
 
@@ -205,6 +212,15 @@ final class Backdrop {
             ib = ByteBuffer.allocateDirect(MAXI * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
             buildGrid(GX, GY, false);
             buildGrid(192, 108, true);
+            FloatBuffer cv = wgVb;
+            ShortBuffer ci = wgIb;
+            int cn = wgIn;
+            buildGrid(FGX, FGY, true);
+            fgVb = wgVb;
+            fgIb = wgIb;
+            wgVb = cv;
+            wgIb = ci;
+            wgIn = cn;
         }
     }
 
@@ -331,6 +347,12 @@ final class Backdrop {
                 for (int c = 0; c < 3; c++) warpLut[i * 3 + c] = (byte) Math.round(255f * Math.max(0f, Math.min(1f, o[c])));
             }
             setLut(warpLut, 256, 1);
+            // 顏色或扭曲的強度還在變：整張一起更新（粗網格）；都不變了才換成細網格分帶更新
+            boolean same = mgT[2] == warpP2 && mgT[3] == warpP3 && java.util.Arrays.equals(warpLut, warpPrev);
+            warpStable = same ? warpStable + 1 : 0;
+            warpP2 = mgT[2];
+            warpP3 = mgT[3];
+            System.arraycopy(warpLut, 0, warpPrev, 0, warpLut.length);
         } else {
             vn = 0;
             in = 0;
@@ -375,6 +397,16 @@ final class Backdrop {
             } else {
                 GLES20.glUniform2fv(gp.u("uP"), 5, mgP, 0);
                 GLES20.glUniform3fv(gp.u("uC"), 5, mgC, 0);
+            }
+            if (warp && warpStable > 0) {
+                // 細網格：這一格只重畫一條橫帶，其餘沿用貼圖裡上一次畫的（色帶動得很慢，帶與帶之間差不到一個像素）
+                int rows = FGY / BANDS, band = warpBand++ % BANDS;
+                fgVb.position(0);
+                GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, fgVb);
+                fgIb.position(band * rows * FGX * 6);
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, rows * FGX * 6, GLES20.GL_UNSIGNED_SHORT, fgIb);
+                GLES20.glEnableVertexAttribArray(1);
+                return;
             }
             FloatBuffer gv = warp ? wgVb : ggVb;
             ShortBuffer gi = warp ? wgIb : ggIb;
