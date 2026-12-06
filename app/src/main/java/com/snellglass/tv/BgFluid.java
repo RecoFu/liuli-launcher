@@ -29,7 +29,7 @@ final class BgFluid {
     // ---------------------------------------------------------------- 水彩暈染
 
     private static final int ND = 6, ACTIVE = 4, WC_ANG = 80;
-    private static final float RETIRE = 1.5f, LIFE = 38f, GROW_TAU = 2.6f, AMBIENT_EVERY = 7f, MIN_GAP = 0.7f;
+    private static final float RETIRE = 1.5f, LIFE = 38f, GROW_TAU = 2.6f, MIN_GAP = 0.7f;
     private static final float[] WC_FR = {0f, 0.25f, 0.5f, 0.75f}, WC_E = {-0.2f, -0.14f, -0.1f, -0.07f, -0.039f};
     private static final int PNX = 84, PNY = 48;
     private final float[] dX = new float[ND], dY = new float[ND], dHue = new float[ND], dRmax = new float[ND], dSeed = new float[ND],
@@ -108,6 +108,7 @@ final class BgFluid {
             }
         }
         float at = (float) wcClk;
+        final float size = b.par(0), AMBIENT_EVERY = Math.max(1f, b.par(1)), thick = b.par(2), rim = b.par(3), hueRange = b.par(4);
         if (!wcStarted) {
             wcStarted = true;
             spawn(at, b.fx, b.fy, b.hue, true);
@@ -118,7 +119,7 @@ final class BgFluid {
         } else if (at >= nextAmbient) {
             float ang = rnd.nextFloat() * 6.2832f, dist = 0.12f + rnd.nextFloat() * 0.22f;
             spawn(at, Math.max(0.05f, Math.min(0.95f, b.fx + (float) Math.cos(ang) * dist * 0.7f)),
-                    Math.max(0.05f, Math.min(0.95f, b.fy + (float) Math.sin(ang) * dist)), b.hue + (rnd.nextFloat() - 0.5f) * 70f, false);
+                    Math.max(0.05f, Math.min(0.95f, b.fy + (float) Math.sin(ang) * dist)), b.hue + (rnd.nextFloat() - 0.5f) * hueRange, false);
             nextAmbient = at + AMBIENT_EVERY + rnd.nextFloat() * 4f;
         }
 
@@ -148,7 +149,7 @@ final class BgFluid {
             if (dens <= 0f || !b.room(WC_ANG * rows, WC_ANG * (rows - 1) * 6)) continue;
             float age = at - dBirth[i];
             // 半徑：先快後慢長大，之後每秒再蔓延一點點；剛滴下時跟著脈動多鼓起一點
-            float az = Math.max(0.001f, dRmax[i] * (1f - (float) Math.exp(-age / GROW_TAU)) + 0.0025f * age + (age < 3f ? 0.02f * b.pulse : 0f));
+            float az = Math.max(0.001f, dRmax[i] * size * (1f - (float) Math.exp(-age / GROW_TAU)) + 0.0025f * age + (age < 3f ? 0.02f * b.pulse : 0f));
             Backdrop.hsl(dHue[i], Math.min(0.95f, 0.55f + 0.8f * b.sat), 0.5f, c1);
             int seed = (int) dSeed[i];
             // 邊緣：水彩的邊是乾掉時顏料聚在邊上形成的，本來就清楚（柔邊至少 1.5 個像素）；往裡一圈寬而柔的水痕
@@ -167,7 +168,7 @@ final class BgFluid {
                     float q = rb + e, qx = ux * q, qy = uy * q;
                     float inside = 1f - smooth(-soft, soft * 0.8f, e), re = (e + 0.039f) / 0.06f;
                     float body = 0.34f + 0.26f * BgParticles.noise(qx * 1.9f + 40f, qy * 1.9f + 40f + t3, seed + 31);
-                    float kk = dens * inside * Math.min(1f, body + 0.55f * Backdrop.expn(re * re));
+                    float kk = Math.min(1f, dens * thick * inside * Math.min(1f, body + rim * Backdrop.expn(re * re)));
                     // 水的擾動：緩慢流動的位移場把邊界和裡面的顏料帶著漂
                     float u = dX[i] + qx * az / ASP, v = dY[i] + qy * az, sx = u * ASP * 2.2f, sy = v * 2.2f;
                     u -= (BgParticles.noise(sx + t1 + 20f, sy + 23f, 7) - 0.5f) * 0.045f;
@@ -188,7 +189,7 @@ final class BgFluid {
     private float[] fu = new float[FN], fv = new float[FN], fu0 = new float[FN], fv0 = new float[FN], fd = new float[FN], fd0 = new float[FN];
     private final float[] fp = new float[FN], fdiv = new float[FN];
     private double feLast = Double.NaN;
-    private float feFx = Float.NaN, feFy;
+    private float feFx = Float.NaN, feFy, feFade = 0.12f;
 
     /** 在 (cx, cy)（格子座標）附近把流速往 (tx, ty) 拉過去、注入顏料，半徑 [r] 格的高斯範圍。 */
     private void splat(float cx, float cy, float tx, float ty, float dye, float r, float blend) {
@@ -244,7 +245,7 @@ final class BgFluid {
         }
         advect(fd0, fd, dt);
         t = fd; fd = fd0; fd0 = t;
-        float kv = (float) Math.exp(-dt * 0.3f), kd = (float) Math.exp(-dt * 0.12f);
+        float kv = (float) Math.exp(-dt * 0.3f), kd = (float) Math.exp(-dt * feFade);
         for (int i = 0; i < FN; i++) {
             fu[i] *= kv;
             fv[i] *= kv;
@@ -258,31 +259,34 @@ final class BgFluid {
      */
     private void ether() {
         final float W = b.W, H = b.H;
+        final float stir = b.par(1), brush = Math.max(0.25f, b.par(2)), gain = b.par(3), spread = b.par(4);
+        feFade = b.par(0);
         float dt = Double.isNaN(feLast) ? 1f / 30f : (float) Math.max(0.0, Math.min(0.1, b.at - feLast));
         feLast = b.at;
         if (dt > 0f) {
             float gx = b.fx * (FW - 1), gy = b.fy * (FH - 1);
             if (!Float.isNaN(feFx)) {
                 float vx = (b.fx - feFx) / dt, vy = (b.fy - feFy) / dt, sp = (float) Math.sqrt(vx * vx + vy * vy);
-                if (sp > 0.02f) splat(gx, gy, vx * FW * 0.9f, vy * FH * 0.9f, Math.min(1f, sp * 1.6f) * dt * 9f, 3.2f, 0.6f);
+                if (sp > 0.02f) splat(gx, gy, vx * FW * 0.9f, vy * FH * 0.9f, Math.min(1f, sp * 1.6f) * dt * 9f, 3.2f * brush, 0.6f);
             }
             feFx = b.fx;
             feFy = b.fy;
             double a = (b.at * 0.45) % Backdrop.TAU;
             float ax = Math.max(0.05f, Math.min(0.95f, b.fx + 0.22f * (float) Math.sin(a))) * (FW - 1);
             float ay = Math.max(0.05f, Math.min(0.95f, b.fy + 0.16f * (float) Math.sin(a * 2))) * (FH - 1);
-            splat(ax, ay, (float) Math.cos(a) * 12f, (float) Math.cos(a * 2) * 8f, dt * 1.4f, 3.4f, 0.18f);
+            splat(ax, ay, (float) Math.cos(a) * 12f * stir, (float) Math.cos(a * 2) * 8f * stir, dt * 1.4f, 3.4f * brush, 0.18f);
             step(dt);
         }
         System.arraycopy(b.hslGl(20f, 0.6f, 0.03f), 0, c0, 0, 3);
-        System.arraycopy(b.hslGl(-40f, 0.9f, 0.42f), 0, c1, 0, 3);
+        System.arraycopy(b.hslGl(-40f * spread, 0.9f, 0.42f), 0, c1, 0, 3);
         System.arraycopy(b.hslGl(0f, 0.95f, 0.58f), 0, c2, 0, 3);
-        System.arraycopy(b.hslGl(50f, 0.9f, 0.78f), 0, c3, 0, 3);
+        System.arraycopy(b.hslGl(50f * spread, 0.9f, 0.78f), 0, c3, 0, 3);
         // 色表：橫軸流速、縱軸顏料濃度。頂點只帶這兩個平滑的量，分段取色交給每個像素查表
         final float[] o = b.rgb;
-        if (b.hue != lutHue || b.sat != lutSat) {
+        if (b.hue != lutHue || b.sat != lutSat || spread != lutSpread) {
             lutHue = b.hue;
             lutSat = b.sat;
+            lutSpread = spread;
             for (int j = 0; j < LN; j++) {
                 float dye = j / (LN - 1f);
                 for (int i = 0; i < LN; i++) {
@@ -301,7 +305,7 @@ final class BgFluid {
         // 流速與顏料先細分一次（三次 B-spline）：格子從 80×45 變成 159×89，內插出來的面是平滑的，不會看到一格一格
         for (int i = 0; i < FN; i++) {
             es[i] = Math.min(1f, (float) Math.sqrt(fu[i] * fu[i] + fv[i] * fv[i]) * 0.12f);
-            ed[i] = Math.min(1f, Math.abs(fd[i]) * 1.3f);
+            ed[i] = Math.min(1f, Math.abs(fd[i]) * gain);
         }
         subdiv(es, fs);
         subdiv(ed, fdd);
@@ -331,7 +335,7 @@ final class BgFluid {
 
     private static final int LN = 64, FW2 = FW * 2 - 1, FH2 = FH * 2 - 1;
     private final byte[] lut = new byte[LN * LN * 3];
-    private float lutHue = Float.NaN, lutSat;
+    private float lutHue = Float.NaN, lutSat, lutSpread;
     private final float[] es = new float[FN], ed = new float[FN], fs = new float[FW2 * FH2], fdd = new float[FW2 * FH2], sub = new float[FW2 * FH];
 
     /** 三次 B-spline 細分一次：原格點取 (1,6,1)/8，中間點取兩邊平均。先橫向再縱向。 */

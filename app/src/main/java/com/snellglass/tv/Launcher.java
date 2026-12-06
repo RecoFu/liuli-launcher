@@ -1,0 +1,1040 @@
+package com.snellglass.tv;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.view.KeyEvent;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Launcher 的介面：主畫面（時鐘、天氣、圓形按鈕、常用列）、所有 App 抽屜、右側設定面板。
+ * 全部在 GL 執行緒：按鍵由 Activity 轉過來，每格先 update（動畫與排版）再 draw（由下往上畫玻璃與貼圖）。
+ * 排版單位是 dp，畫面固定當成 960×540dp（1080p 時 1dp＝2 像素）。文字與圖示用 Canvas 畫成貼圖，內容有變才重畫。
+ */
+final class Launcher {
+    static final float DW = 960f, DH = 540f;
+    private static final int TOP = 0, DOCK = 1, DRAWER = 2;
+    // 主畫面
+    private static final float TILE_W = 150f, TILE_H = 84f, DOCK_X = 62f, DOCK_Y = 332f, DOCK_PITCH = 172f;
+    // 抽屜
+    private static final float DR_TOP = 100f, DR_X = 20f, DR_W = 920f, DR_H = 440f, CELL_W = 124f, CELL_H = 70f,
+            GRID_X = 53f, GRID_Y = DR_TOP + 64f, PITCH_X = 146f, PITCH_Y = 114f;
+    private static final int COLS = 6, VIS_ROWS = 3;
+    // 設定面板
+    static final float PW = 340f, PH = 500f, PX = DW - 20f - PW, PY = 20f, ROW_H = 52f, LIST_TOP = 86f;
+    static final int VIS = 7;
+
+    // ---------------------------------------------------------------- 小工具
+
+    /** 彈簧（阻尼比 [zeta]）：位置 x 追著 to 跑。 */
+    static final class Spring {
+        float x, v, to, k, c;
+
+        Spring(float k, float zeta) {
+            set(k, zeta);
+        }
+
+        void set(float k, float zeta) {
+            this.k = k;
+            c = 2f * zeta * (float) Math.sqrt(k);
+        }
+
+        void snap(float p) {
+            x = to = p;
+            v = 0f;
+        }
+
+        void step(float dt) {
+            int n = dt > 0.012f ? 3 : 1;
+            float h = dt / n;
+            for (int i = 0; i < n; i++) {
+                v += (k * (to - x) - c * v) * h;
+                x += v * h;
+            }
+        }
+    }
+
+    /** 一段文字的貼圖。[face]：0 一般、1 粗、2 細、3 極細。 */
+    static final class Txt {
+        String s = "";
+        final float size;
+        final int face;
+        float maxW;            // dp；大於 0 時太長就截斷加「…」
+        boolean shadow = true;
+        GlassRenderer.Tex tex;
+        float w, h, pad;
+        boolean dirty = true;
+
+        Txt(float size, int face) {
+            this.size = size;
+            this.face = face;
+        }
+
+        Txt(float size, int face, String s) {
+            this(size, face);
+            this.s = s;
+        }
+
+        void set(String t) {
+            if (t == null) t = "";
+            if (!t.equals(s)) {
+                s = t;
+                dirty = true;
+            }
+        }
+    }
+
+    /** 可以取得焦點的東西：位置（dp）、焦點縮放的彈簧、移動方向上的彈跳。 */
+    static final class Item {
+        float x, y, w, h, fs = 1.07f, fa;
+        final Spring s = new Spring(420f, 0.52f), kx = new Spring(300f, 0.5f), ky = new Spring(300f, 0.5f);
+
+        Item() {
+            s.snap(1f);
+        }
+
+        void step(float dt, boolean focused) {
+            s.to = focused ? fs : 1f;
+            if (focused) s.set(420f, 0.52f);
+            else s.set(650f, 1f);
+            s.step(dt);
+            kx.step(dt);
+            ky.step(dt);
+            fa += ((focused ? 1f : 0f) - fa) * (1f - (float) Math.exp(-dt / 0.09f));
+        }
+
+        float cx() {
+            return x + w * 0.5f + kx.x;
+        }
+
+        float cy() {
+            return y + h * 0.5f + ky.x;
+        }
+
+        void kick(int dx, int dy, float amount) {
+            kx.v += dx * amount;
+            ky.v += dy * amount;
+        }
+    }
+
+    interface Val {
+        String get();
+    }
+
+    interface Adj {
+        void adjust(int dir, int repeat);
+    }
+
+    interface Frac {
+        float get();
+    }
+
+    interface Bool {
+        boolean get();
+    }
+
+    interface Fill {
+        void fill(Page p);
+    }
+
+    static final class Row {
+        String label, sub;
+        Val val;
+        Adj adj;
+        Runnable ok;
+        Frac frac;
+        Bool on;
+        boolean nav;
+    }
+
+    /** 設定面板的一頁。[fill] 重新產生每一列（數值變了、可見的項目可能跟著變）。 */
+    static final class Page {
+        String title, sub;
+        final ArrayList<Row> rows = new ArrayList<>();
+        int sel, top;
+        Fill fill;
+        Runnable onBack, onMove;
+        boolean previewDrawer;
+
+        Page(String title, String sub, Fill fill) {
+            this.title = title;
+            this.sub = sub;
+            this.fill = fill;
+        }
+
+        Row add(String label, String sub) {
+            Row r = new Row();
+            r.label = label;
+            r.sub = sub;
+            rows.add(r);
+            return r;
+        }
+
+        Row nav(String label, String sub, Runnable go) {
+            Row r = add(label, sub);
+            r.nav = true;
+            r.ok = go;
+            return r;
+        }
+    }
+
+    // ---------------------------------------------------------------- 狀態
+
+    final MainActivity act;
+    final GlassRenderer r;
+    final Conf conf;
+    final Pages pages;
+    int W, H;
+    float u = 2f;
+    final ArrayList<GlassRenderer.Glass> glasses = new ArrayList<>();
+
+    // 給背景的連動：焦點位置（0～1）、顏色、脈動
+    float bgHue = 228f, bgSat = 0.5f, bgX = 0.5f, bgY = 0.5f;
+    private float tHue = 228f, tSat = 0.5f, tX = 0.5f, tY = 0.5f;
+    private boolean pulse;
+
+    private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Typeface[] faces = {Typeface.create("sans-serif", Typeface.NORMAL), Typeface.create("sans-serif", Typeface.BOLD),
+            Typeface.create("sans-serif-light", Typeface.NORMAL), Typeface.create("sans-serif-thin", Typeface.NORMAL)};
+
+    // App
+    List<Apps.App> apps = new ArrayList<>();
+    final ArrayList<Apps.App> dock = new ArrayList<>(), grid = new ArrayList<>();
+    private final HashMap<String, Apps.App> byPkg = new HashMap<>();
+    private final ArrayList<Item> dockItems = new ArrayList<>(), gridItems = new ArrayList<>();
+
+    // 焦點
+    private int zone = DOCK, topSel, dockSel, gridSel, gridRow;
+    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item();
+    private final Item[] topItems = {clockI, weatherI, netI, gearI};
+    private boolean okDown, longFired;
+
+    // 主畫面
+    private final Txt time = new Txt(84f, 3), date = new Txt(17f, 0), temp = new Txt(48f, 2, "—°"), cond = new Txt(16f, 0),
+            city = new Txt(13f, 0), appName = new Txt(16f, 0), hint = new Txt(13f, 0, "︾　所有 App");
+    private final Txt sTime = new Txt(40f, 2), sDate = new Txt(15f, 0), sWeather = new Txt(15f, 0);
+    private final Txt drTitle = new Txt(20f, 1, "所有 App"), drCount = new Txt(13f, 0), drHint = new Txt(12f, 0, "長按確定鍵：更多選項　　返回：收合");
+    private final Txt fpsTxt = new Txt(10f, 0);
+    private long minute = -1;
+    private final Spring dockScroll = new Spring(260f, 1f), gridScroll = new Spring(260f, 1f);
+    private final GlassRenderer.Glass clockG = new GlassRenderer.Glass(Conf.BUTTON, 9000), weatherG = new GlassRenderer.Glass(Conf.BUTTON, 9000),
+            netG = new GlassRenderer.Glass(Conf.BUTTON, 5000), gearG = new GlassRenderer.Glass(Conf.BUTTON, 5000),
+            drawerG = new GlassRenderer.Glass(Conf.DRAWER, 40000), panelG = new GlassRenderer.Glass(Conf.SIDE, 24000);
+    private GlassRenderer.Tex ringTex, hlTex, gearTex, wifiTex;
+    private int bakedEpoch = -1;
+
+    // 抽屜、面板
+    private boolean drawerOpen;
+    private final Spring drawerS = new Spring(200f, 0.66f), panelS = new Spring(200f, 0.66f), hlY = new Spring(380f, 0.62f);
+    final ArrayList<Page> stack = new ArrayList<>();
+    private Page shown;
+    private boolean panelDirty = true;
+    private float contentA = 1f;
+    private Bitmap panelBmp;
+    private Canvas panelCanvas;
+    private GlassRenderer.Tex panelTex;
+    private final RectF rf = new RectF();
+
+    Launcher(MainActivity act, GlassRenderer r, Conf conf) {
+        this.act = act;
+        this.r = r;
+        this.conf = conf;
+        pages = new Pages(this);
+        glasses.add(clockG);
+        glasses.add(weatherG);
+        glasses.add(netG);
+        glasses.add(gearG);
+        glasses.add(drawerG);
+        glasses.add(panelG);
+        clockI.fs = weatherI.fs = 1.02f;
+        netI.fs = gearI.fs = 1.12f;
+        hint.shadow = true;
+        appName.maxW = 300f;
+        bgHue = tHue = conf.hue;
+        bgSat = tSat = conf.sat;
+    }
+
+    void resize(int w, int h) {
+        W = w;
+        H = h;
+        float nu = W / DW;
+        if (nu != u) {
+            u = nu;
+            bakedEpoch = -1;
+            panelDirty = true;
+            for (Txt t : new Txt[]{time, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt}) t.dirty = true;
+            for (Apps.App a : apps) if (a.name != null) a.name.dirty = true;
+        }
+    }
+
+    boolean takePulse() {
+        boolean p = pulse;
+        pulse = false;
+        return p;
+    }
+
+    boolean takeBounce() {
+        return false;
+    }
+
+    // ---------------------------------------------------------------- 資料
+
+    /** App 清單載好了（或有 App 安裝、移除）。 */
+    void setApps(List<Apps.App> list) {
+        for (Apps.App a : apps) {
+            r.free(a.tex);
+            if (a.name != null) r.free(a.name.tex);
+        }
+        apps = list;
+        byPkg.clear();
+        for (Apps.App a : apps) {
+            byPkg.put(a.pkg, a);
+            a.name = new Txt(13f, 0, a.label);
+            a.name.maxW = CELL_W + 14f;
+        }
+        if (!conf.dockSet) {
+            conf.dock.clear();
+            Apps.defaultDock(apps, conf.dock);
+            conf.save();
+        }
+        rebuildLists();
+    }
+
+    /** 依設定（常用列的順序、隱藏的 App）重排兩個清單。 */
+    void rebuildLists() {
+        Apps.App cur = focusedApp();
+        dock.clear();
+        for (String p : conf.dock) {
+            Apps.App a = byPkg.get(p);
+            if (a != null && !conf.hidden.contains(p)) dock.add(a);
+        }
+        grid.clear();
+        for (Apps.App a : apps) if (!conf.hidden.contains(a.pkg)) grid.add(a);
+        while (dockItems.size() < dock.size()) dockItems.add(new Item());
+        while (gridItems.size() < grid.size()) {
+            Item it = new Item();
+            gridItems.add(it);
+        }
+        dockSel = Math.max(0, Math.min(dock.size() - 1, zone == DOCK && cur != null && dock.contains(cur) ? dock.indexOf(cur) : dockSel));
+        gridSel = Math.max(0, Math.min(grid.size() - 1, zone == DRAWER && cur != null && grid.contains(cur) ? grid.indexOf(cur) : gridSel));
+        if (zone == DOCK && dock.isEmpty()) zone = TOP;
+        drCount.set(grid.size() + " 個");
+        focusChanged(0, 0);
+    }
+
+    void setWeather(Weather.Now n) {
+        temp.set(n.temp + "°");
+        cond.set(Weather.text(n.code) + "　" + n.hi + "° / " + n.lo + "°");
+        city.set(n.city + "　降雨 " + n.rain + "%");
+        sWeather.set(n.city + "　" + Weather.text(n.code) + " " + n.temp + "°");
+    }
+
+    Apps.App focusedApp() {
+        if (zone == DOCK && dockSel < dock.size()) return dock.get(dockSel);
+        if (zone == DRAWER && gridSel < grid.size()) return grid.get(gridSel);
+        return null;
+    }
+
+    // ---------------------------------------------------------------- 按鍵
+
+    void key(int code, boolean down, int repeat) {
+        boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (ok) {
+            if (down && repeat == 0) {
+                okDown = true;
+                longFired = false;
+                Item it = focusItem();
+                if (it != null) it.s.v -= 1.6f;
+            } else if (down && !longFired && okDown && repeat >= 1) {
+                longFired = true;
+                longPress();
+            } else if (!down) {
+                if (okDown && !longFired) click();
+                okDown = false;
+            }
+            return;
+        }
+        if (!down) return;
+        if (code == KeyEvent.KEYCODE_MENU) {
+            if (repeat == 0) {
+                if (stack.isEmpty()) open(pages.root());
+                else closePanel();
+            }
+            return;
+        }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (repeat == 0) back();
+            return;
+        }
+        int dx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
+        int dy = code == KeyEvent.KEYCODE_DPAD_UP ? -1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : 0;
+        if (dx == 0 && dy == 0) return;
+        if (!stack.isEmpty()) panelMove(dx, dy, repeat);
+        else if (zone == DRAWER) drawerMove(dx, dy);
+        else homeMove(dx, dy);
+    }
+
+    private Item focusItem() {
+        if (!stack.isEmpty()) return null;
+        if (zone == TOP) return topItems[topSel];
+        if (zone == DOCK) return dockSel < dock.size() ? dockItems.get(dockSel) : null;
+        return gridSel < grid.size() ? gridItems.get(gridSel) : null;
+    }
+
+    private void wall(int dx, int dy) {
+        Item it = focusItem();
+        if (it != null) it.kick(dx, dy, 170f);
+    }
+
+    private void homeMove(int dx, int dy) {
+        if (zone == TOP) {
+            if (dx != 0) {
+                int n = topSel + dx;
+                if (n < 0 || n > 3) { wall(dx, 0); return; }
+                topSel = n;
+            } else if (dy > 0) {
+                if (dock.isEmpty()) { openDrawer(); return; }
+                zone = DOCK;
+            } else { wall(0, dy); return; }
+        } else {
+            if (dx != 0) {
+                int n = dockSel + dx;
+                if (n < 0 || n >= dock.size()) { wall(dx, 0); return; }
+                dockSel = n;
+            } else if (dy < 0) {
+                zone = TOP;
+            } else {
+                openDrawer();
+                return;
+            }
+        }
+        focusChanged(dx, dy);
+    }
+
+    private void drawerMove(int dx, int dy) {
+        int n = grid.size();
+        if (n == 0) { closeDrawer(); return; }
+        int col = gridSel % COLS, row = gridSel / COLS, rows = (n + COLS - 1) / COLS;
+        if (dx != 0) {
+            int c2 = col + dx;
+            if (c2 < 0 || c2 >= COLS || row * COLS + c2 >= n) { wall(dx, 0); return; }
+            gridSel = row * COLS + c2;
+        } else if (dy < 0) {
+            if (row == 0) { closeDrawer(); return; }
+            gridSel -= COLS;
+        } else {
+            if (row + 1 >= rows) { wall(0, 1); return; }
+            gridSel = Math.min(n - 1, gridSel + COLS);
+        }
+        focusChanged(dx, dy);
+    }
+
+    private void openDrawer() {
+        drawerOpen = true;
+        zone = DRAWER;
+        gridSel = Math.min(gridSel, Math.max(0, grid.size() - 1));
+        focusChanged(0, 1);
+    }
+
+    private void closeDrawer() {
+        drawerOpen = false;
+        zone = dock.isEmpty() ? TOP : DOCK;
+        focusChanged(0, -1);
+    }
+
+    private void back() {
+        if (!stack.isEmpty()) {
+            popPage();
+        } else if (zone == DRAWER) {
+            closeDrawer();
+        } else if (!dock.isEmpty()) {
+            zone = DOCK;
+            dockSel = 0;
+            focusChanged(0, 0);
+        }
+    }
+
+    private void click() {
+        if (!stack.isEmpty()) {
+            Page p = stack.get(stack.size() - 1);
+            if (p.rows.isEmpty()) return;
+            Row row = p.rows.get(p.sel);
+            if (row.ok != null) row.ok.run();
+            else if (row.adj != null) {
+                row.adj.adjust(1, 0);
+                refresh();
+            }
+            return;
+        }
+        Apps.App a = focusedApp();
+        if (a != null) {
+            act.launch(a.pkg, a.cls);
+            return;
+        }
+        if (zone == TOP) {
+            if (topSel == 2) act.openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS);
+            else if (topSel == 3) open(pages.root());
+        }
+    }
+
+    private void longPress() {
+        if (!stack.isEmpty()) return;
+        Apps.App a = focusedApp();
+        if (a != null) open(pages.appMenu(a, zone == DOCK));
+    }
+
+    /** 焦點換了：新的那個往移動方向彈一下，背景的焦點與顏色跟過去。 */
+    private void focusChanged(int dx, int dy) {
+        Item it = focusItem();
+        if (it != null && (dx != 0 || dy != 0)) it.kick(dx, dy, 270f);
+        pulse = true;
+        Apps.App a = focusedApp();
+        appName.set(zone == DOCK && a != null ? a.label : "");
+        if (zone == DRAWER) {
+            int row = gridSel / COLS;
+            if (row < gridRow) gridRow = row;
+            if (row > gridRow + VIS_ROWS - 1) gridRow = row - VIS_ROWS + 1;
+            gridScroll.to = gridRow * PITCH_Y;
+        }
+    }
+
+    // ---------------------------------------------------------------- 設定面板
+
+    void open(Page p) {
+        if (stack.isEmpty()) {
+            panelS.to = 1f;
+        }
+        stack.add(p);
+        p.rows.clear();
+        p.fill.fill(p);
+        p.sel = Math.max(0, Math.min(p.rows.size() - 1, p.sel));
+        showTop(true);
+    }
+
+    /** 目前這一頁的數值變了：重新產生每一列再重畫。 */
+    void refresh() {
+        if (stack.isEmpty()) return;
+        Page p = stack.get(stack.size() - 1);
+        p.rows.clear();
+        p.fill.fill(p);
+        p.sel = Math.max(0, Math.min(p.rows.size() - 1, p.sel));
+        showTop(false);
+    }
+
+    void popPage() {
+        if (stack.isEmpty()) return;
+        Page p = stack.remove(stack.size() - 1);
+        if (p.onBack != null) p.onBack.run();
+        if (stack.isEmpty()) {
+            panelS.to = 0f;
+            conf.save();
+        } else {
+            Page q = stack.get(stack.size() - 1);
+            q.rows.clear();
+            q.fill.fill(q);
+            q.sel = Math.max(0, Math.min(q.rows.size() - 1, q.sel));
+            showTop(true);
+        }
+    }
+
+    void closePanel() {
+        while (!stack.isEmpty()) popPage();
+    }
+
+    private void showTop(boolean pageChanged) {
+        Page p = stack.get(stack.size() - 1);
+        if (p.sel < p.top) p.top = p.sel;
+        if (p.sel > p.top + VIS - 1) p.top = p.sel - VIS + 1;
+        p.top = Math.max(0, Math.min(Math.max(0, p.rows.size() - VIS), p.top));
+        shown = p;
+        panelDirty = true;
+        hlY.to = LIST_TOP + (p.sel - p.top) * ROW_H;
+        if (pageChanged) {
+            hlY.snap(hlY.to);
+            contentA = 0f;
+        }
+    }
+
+    private void panelMove(int dx, int dy, int repeat) {
+        Page p = stack.get(stack.size() - 1);
+        if (p.rows.isEmpty()) return;
+        if (dy != 0) {
+            int n = p.sel + dy;
+            if (n < 0 || n >= p.rows.size()) {
+                hlY.v += dy * 160f;
+                return;
+            }
+            p.sel = n;
+            int oldTop = p.top;
+            boolean was = panelDirty;
+            showTop(false);
+            if (p.top == oldTop) panelDirty = was;       // 只有亮條在動，內容不必重畫
+            else hlY.snap(hlY.to);
+            if (p.onMove != null) p.onMove.run();
+        } else {
+            Row row = p.rows.get(p.sel);
+            if (row.adj != null) {
+                row.adj.adjust(dx, repeat);
+                refresh();
+            }
+        }
+    }
+
+    private void rasterPanel() {
+        int pw = Math.round(PW * u), ph = Math.round(PH * u);
+        if (panelBmp == null || panelBmp.getWidth() != pw || panelBmp.getHeight() != ph) {
+            panelBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888);
+            panelCanvas = new Canvas(panelBmp);
+        }
+        panelBmp.eraseColor(0);
+        Canvas c = panelCanvas;
+        Page p = shown;
+        if (p != null) {
+            paint.clearShadowLayer();
+            ct(c, p.title, 24f, 22f, 22f, 1, 0xFFFFFFFF, Paint.Align.LEFT, PW - 48f);
+            if (p.sub != null) ct(c, p.sub, 24f, 54f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, PW - 48f);
+            int end = Math.min(p.rows.size(), p.top + VIS);
+            for (int i = p.top; i < end; i++) {
+                Row row = p.rows.get(i);
+                float y = LIST_TOP + (i - p.top) * ROW_H, right = PW - 24f, valW = 0f;
+                if (row.on != null && row.on.get()) {
+                    paint.setColor(0xFFFFD99A);
+                    c.drawCircle((right - 4f) * u, (y + ROW_H * 0.5f) * u, 3.5f * u, paint);
+                    valW = 16f;
+                }
+                String v = row.val != null ? row.val.get() : null;
+                if (row.nav) v = v == null ? "›" : v + "　›";
+                else if (row.adj != null && v != null) v = "‹ " + v + " ›";
+                if (v != null) {
+                    valW = ct(c, v, right, y + (row.sub != null ? 9f : 16f), 15f, 0, 0xD9FFFFFF, Paint.Align.RIGHT, 190f) + 10f;
+                }
+                ct(c, row.label, 24f, y + (row.sub != null ? 7f : 15f), 16f, 0, 0xFFFFFFFF, Paint.Align.LEFT, PW - 48f - valW);
+                if (row.sub != null) ct(c, row.sub, 24f, y + 30f, 11.5f, 0, 0x8CFFFFFF, Paint.Align.LEFT, PW - 48f);
+                if (row.frac != null) {
+                    float f = Math.max(0f, Math.min(1f, row.frac.get()));
+                    float bx = right - 96f, by = y + ROW_H - 12f;
+                    if (row.sub == null) by = y + ROW_H - 10f;
+                    paint.setColor(0x33FFFFFF);
+                    rf.set(bx * u, by * u, right * u, (by + 2f) * u);
+                    c.drawRoundRect(rf, u, u, paint);
+                    paint.setColor(0xCCFFFFFF);
+                    rf.set(bx * u, by * u, (bx + 96f * f) * u, (by + 2f) * u);
+                    c.drawRoundRect(rf, u, u, paint);
+                }
+            }
+            if (p.top > 0) ct(c, "▲", PW * 0.5f, LIST_TOP - 13f, 8f, 0, 0x80FFFFFF, Paint.Align.CENTER, 0f);
+            if (end < p.rows.size()) ct(c, "▼", PW * 0.5f, LIST_TOP + VIS * ROW_H + 2f, 8f, 0, 0x80FFFFFF, Paint.Align.CENTER, 0f);
+        }
+        if (panelTex == null) panelTex = r.tex(panelBmp);
+        else r.upload(panelTex, panelBmp);
+    }
+
+    /** 在 Canvas 上畫一行字（座標 dp，[top] 是字的上緣），回傳寬度（dp）。 */
+    private float ct(Canvas c, String s, float x, float top, float size, int face, int color, Paint.Align align, float maxW) {
+        if (s == null || s.isEmpty()) return 0f;
+        paint.setTypeface(faces[face]);
+        paint.setTextSize(size * u);
+        paint.setColor(color);
+        paint.setTextAlign(align);
+        if (maxW > 0f) s = TextUtils.ellipsize(s, paint, maxW * u, TextUtils.TruncateAt.END).toString();
+        c.drawText(s, x * u, top * u - paint.getFontMetrics().ascent, paint);
+        return paint.measureText(s) / u;
+    }
+
+    // ---------------------------------------------------------------- 每格：動畫與排版
+
+    void update(float dt) {
+        long m = System.currentTimeMillis() / 60000L;
+        if (m != minute) {
+            minute = m;
+            Date now = new Date();
+            boolean h24 = android.text.format.DateFormat.is24HourFormat(act);
+            String t = new SimpleDateFormat(h24 ? "H:mm" : "h:mm", Locale.TAIWAN).format(now);
+            String d = new SimpleDateFormat("M月d日 EEEE", Locale.TAIWAN).format(now);
+            if (!h24) d = new SimpleDateFormat("a", Locale.TAIWAN).format(now) + "　" + d;
+            time.set(t);
+            date.set(d);
+            sTime.set(t);
+            sDate.set(d);
+        }
+        boolean panel = !stack.isEmpty();
+        boolean preview = panel && stack.get(stack.size() - 1).previewDrawer;
+        drawerS.to = drawerOpen || preview ? 1f : 0f;
+        if (drawerS.to > 0.5f) drawerS.set(200f, 0.66f);
+        else drawerS.set(520f, 0.92f);
+        if (panelS.to > 0.5f) panelS.set(200f, 0.66f);
+        else panelS.set(520f, 0.92f);
+        drawerS.step(dt);
+        panelS.step(dt);
+        hlY.step(dt);
+        dockScroll.step(dt);
+        gridScroll.step(dt);
+        contentA = Math.min(1f, contentA + dt / 0.17f);
+
+        for (int i = 0; i < 4; i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
+        for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
+        boolean drawerVisible = drawerS.x > 0.01f;
+        if (drawerVisible) for (int i = 0; i < grid.size(); i++) gridItems.get(i).step(dt, !panel && zone == DRAWER && gridSel == i);
+
+        // 排版：主畫面上方
+        prep(time);
+        prep(date);
+        prep(temp);
+        prep(cond);
+        prep(city);
+        clockI.w = Math.max(time.w, date.w) + 40f;
+        clockI.h = 142f;
+        clockI.x = 60f;
+        clockI.y = 42f;
+        weatherI.w = Math.max(temp.w, Math.max(cond.w, city.w)) + 40f;
+        weatherI.h = 126f;
+        weatherI.x = 816f + 20f - weatherI.w;
+        weatherI.y = 48f;
+        netI.w = netI.h = gearI.w = gearI.h = 44f;
+        netI.x = gearI.x = 840f;
+        netI.y = 62f;
+        gearI.y = 112f;
+        // 常用列：焦點那一張要整張在畫面裡
+        if (zone == DOCK && dockSel < dock.size()) {
+            float fx = DOCK_X + dockSel * DOCK_PITCH;
+            if (fx - dockScroll.to < DOCK_X) dockScroll.to = fx - DOCK_X;
+            if (fx + TILE_W - dockScroll.to > DW - DOCK_X) dockScroll.to = fx + TILE_W - (DW - DOCK_X);
+        }
+        for (int i = 0; i < dock.size(); i++) {
+            Item it = dockItems.get(i);
+            it.x = DOCK_X + i * DOCK_PITCH - dockScroll.x;
+            it.y = DOCK_Y;
+            it.w = TILE_W;
+            it.h = TILE_H;
+        }
+        float dy = (1f - drawerS.x) * (DR_H + 24f);
+        if (drawerVisible) {
+            for (int i = 0; i < grid.size(); i++) {
+                Item it = gridItems.get(i);
+                it.x = GRID_X + (i % COLS) * PITCH_X;
+                it.y = GRID_Y + (i / COLS) * PITCH_Y - gridScroll.x + dy;
+                it.w = CELL_W;
+                it.h = CELL_H;
+            }
+        }
+
+        // 背景連動：焦點位置與顏色
+        Item f = focusItem();
+        if (f != null) {
+            tX = Math.max(0.05f, Math.min(0.95f, (f.x + f.w * 0.5f) / DW));
+            tY = Math.max(0.05f, Math.min(0.95f, (f.y + f.h * 0.5f) / DH));
+        }
+        Apps.App a = focusedApp();
+        if (!conf.follow) { tHue = conf.hue; tSat = conf.sat; }
+        else if (a != null) { tHue = a.hue; tSat = a.sat; }
+        else if (stack.isEmpty() && zone == TOP) {
+            if (topSel == 0) { tHue = 42f; tSat = 0.42f; }
+            else if (topSel == 1) { tHue = 208f; tSat = 0.45f; }
+            else { tHue = conf.hue; tSat = 0.18f; }
+        }
+        float kp = 1f - (float) Math.exp(-dt / 0.42f), kc = 1f - (float) Math.exp(-dt / 0.5f);
+        bgX += (tX - bgX) * kp;
+        bgY += (tY - bgY) * kp;
+        float dh = ((tHue - bgHue) % 360f + 540f) % 360f - 180f;
+        bgHue = (bgHue + dh * kc + 360f) % 360f;
+        bgSat += (tSat - bgSat) * kc;
+
+        // 玻璃
+        float home = 1f - smooth(drawerS.x);
+        place(clockG, clockI, 28f, home * clockI.fa);
+        place(weatherG, weatherI, 28f, home * weatherI.fa);
+        place(netG, netI, 22f, home);
+        place(gearG, gearI, 22f, home);
+        netG.haze = 0.14f * netI.fa;
+        gearG.haze = 0.14f * gearI.fa;
+        clockG.haze = weatherG.haze = 0.04f;
+        float rd = conf.glass[Conf.DRAWER][Conf.G_RADIUS] * r.dpr, rs = conf.glass[Conf.SIDE][Conf.G_RADIUS] * r.dpr;
+        drawerG.visible = drawerVisible;
+        drawerG.w = Math.round(DR_W * u);
+        drawerG.h = Math.round((DR_H + 40f) * u);       // 下緣伸到畫面外：看不到底邊
+        drawerG.r[0] = drawerG.r[1] = rd;
+        drawerG.r[2] = drawerG.r[3] = 0f;
+        drawerG.cx = Math.round((DR_X + DR_W * 0.5f) * u);
+        drawerG.cy = Math.round((DR_TOP + dy + (DR_H + 40f) * 0.5f) * u);
+        drawerG.alpha = Math.min(1f, drawerS.x * 3f);
+        float px = (1f - panelS.x) * (PW + 30f);
+        panelG.visible = panelS.x > 0.01f;
+        panelG.w = Math.round(PW * u);
+        panelG.h = Math.round(PH * u);
+        panelG.radius(rs);
+        panelG.cx = Math.round((PX + px + PW * 0.5f) * u);
+        panelG.cy = Math.round((PY + PH * 0.5f) * u);
+        panelG.alpha = Math.min(1f, panelS.x * 3f);
+
+        // 抽屜完全打開且不透明時，它蓋住的地方（圓角以下）背景不必貼
+        boolean solid = drawerVisible && drawerS.x > 0.995f && drawerG.alpha > 0.999f && conf.glass[Conf.DRAWER][Conf.G_FROST] > 0.999f;
+        r.opaque[0] = DR_X * u + 2f;
+        r.opaque[1] = (DR_TOP + dy) * u + rd + 2f;
+        r.opaque[2] = solid ? DR_W * u - 4f : 0f;
+        r.opaque[3] = H;
+        if (r.epoch != bakedEpoch) bake();
+        if (panelDirty && shown != null) {
+            panelDirty = false;
+            rasterPanel();
+        }
+    }
+
+    private static float smooth(float x) {
+        x = Math.max(0f, Math.min(1f, x));
+        return x * x * (3f - 2f * x);
+    }
+
+    private void place(GlassRenderer.Glass g, Item it, float radius, float alpha) {
+        g.visible = alpha > 0.01f;
+        g.w = Math.round(it.w * u);
+        g.h = Math.round(it.h * u);
+        g.radius(radius * u);
+        g.cx = it.cx() * u;
+        g.cy = it.cy() * u;
+        g.scale = it.s.x;
+        g.alpha = alpha;
+    }
+
+    // ---------------------------------------------------------------- 每格：畫
+
+    void draw() {
+        float home = 1f - smooth(drawerS.x);
+        if (home > 0.01f) drawHome(home);
+        if (drawerS.x > 0.01f) drawDrawer();
+        if (panelS.x > 0.01f) drawPanel();
+        if (r.fps > 0 && panelS.x > 0.5f) {
+            fpsTxt.set(r.fps + " fps");
+            text(fpsTxt, PX + (1f - panelS.x) * (PW + 30f) + PW - 24f - fpsTxt.w, PY + 30f, 0.45f * contentA);
+        }
+    }
+
+    private void drawHome(float al) {
+        // 時鐘
+        r.glass(clockG);
+        float ox = clockI.cx() - clockI.w * 0.5f, oy = clockI.cy() - clockI.h * 0.5f;
+        text(time, ox + 18f, oy + 2f, al);
+        text(date, ox + 21f, oy + 104f, al * 0.86f);
+        // 天氣
+        r.glass(weatherG);
+        ox = weatherI.cx() + weatherI.w * 0.5f - 20f;
+        oy = weatherI.cy() - weatherI.h * 0.5f;
+        text(temp, ox - temp.w, oy + 8f, al);
+        text(cond, ox - cond.w, oy + 72f, al * 0.9f);
+        text(city, ox - city.w, oy + 96f, al * 0.62f);
+        // 圓形按鈕
+        r.glass(netG);
+        icon(wifiTex, netI, al);
+        r.glass(gearG);
+        icon(gearTex, gearI, al);
+        // 常用列：焦點那一張最後畫，蓋在鄰居上面
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < dock.size(); i++) {
+                boolean foc = zone == DOCK && i == dockSel;
+                if (foc != (pass == 1)) continue;
+                Item it = dockItems.get(i);
+                if (it.x > DW || it.x + it.w < 0f) continue;
+                tile(dock.get(i), it, al);
+            }
+        }
+        if (zone == DOCK && dockSel < dock.size()) {
+            prep(appName);
+            Item it = dockItems.get(dockSel);
+            float cx = Math.max(16f + appName.w * 0.5f, Math.min(DW - 16f - appName.w * 0.5f, it.x + it.w * 0.5f));
+            text(appName, cx - appName.w * 0.5f, 426f, al * it.fa);
+            prep(hint);
+            text(hint, DW * 0.5f - hint.w * 0.5f, 498f, al * 0.6f);
+        }
+    }
+
+    private void icon(GlassRenderer.Tex t, Item it, float al) {
+        float s = it.w * it.s.x;
+        spr(t, it.cx() - s * 0.5f, it.cy() - s * 0.5f, s, s, al * (0.78f + 0.22f * it.fa));
+    }
+
+    private void tile(Apps.App a, Item it, float al) {
+        if (a.tex == null || a.tex.epoch != r.epoch) {
+            if (a.tile == null) return;
+            a.tex = r.tex(a.tile);
+        }
+        float w = it.w * it.s.x, h = it.h * it.s.x, x = it.cx() - w * 0.5f, y = it.cy() - h * 0.5f;
+        spr(a.tex, x, y, w, h, al);
+        if (it.fa > 0.01f) {
+            float p = 4f * w / TILE_W;
+            spr(ringTex, x - p, y - p, w + 2f * p, h + 2f * p, al * it.fa);
+        }
+    }
+
+    private void drawDrawer() {
+        float open = drawerS.x, al = Math.min(1f, open * 1.6f), dy = (1f - open) * (DR_H + 24f);
+        // 上方狀態列
+        float st = smooth(open);
+        prep(sTime);
+        prep(sDate);
+        prep(sWeather);
+        text(sTime, GRID_X, 28f, st);
+        text(sDate, GRID_X + sTime.w + 14f, 51f, st * 0.8f);
+        text(sWeather, DW - GRID_X - sWeather.w, 51f, st * 0.8f);
+
+        r.glass(drawerG);
+        prep(drTitle);
+        prep(drCount);
+        prep(drHint);
+        text(drTitle, GRID_X, DR_TOP + 20f + dy, al);
+        text(drCount, GRID_X + drTitle.w + 12f, DR_TOP + 28f + dy, al * 0.6f);
+        text(drHint, DW - GRID_X - drHint.w, DR_TOP + 28f + dy, al * 0.5f);
+
+        float clipTop = DR_TOP + 54f + dy;
+        r.clip(DR_X * u, clipTop * u, DR_W * u, (DH - clipTop) * u);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < grid.size(); i++) {
+                boolean foc = zone == DRAWER && i == gridSel;
+                if (foc != (pass == 1)) continue;
+                Item it = gridItems.get(i);
+                if (it.y + PITCH_Y < clipTop || it.y > DH) continue;
+                // 捲到上緣的那一列淡出
+                float fade = Math.max(0f, Math.min(1f, (it.y - (GRID_Y + dy - PITCH_Y * 0.45f)) / (PITCH_Y * 0.45f)));
+                Apps.App a = grid.get(i);
+                tile(a, it, al * fade);
+                prep(a.name);
+                text(a.name, it.cx() - a.name.w * 0.5f, it.y + CELL_H + 7f + (it.s.x - 1f) * CELL_H * 0.5f, al * fade * (0.72f + 0.28f * it.fa));
+            }
+        }
+        r.clip(0, 0, 0, 0);
+    }
+
+    private void drawPanel() {
+        float open = panelS.x, al = Math.min(1f, open * 1.6f), px = (1f - open) * (PW + 30f);
+        // 後面壓暗：面板蓋住的地方不必畫（只補四個圓角外的小方塊），少一大片混色
+        float sa = 0.35f * Math.min(1f, open), sx = (PX + px) * u, sy = PY * u, sw = PW * u, sh = PH * u, cr = panelG.r[0] + u;
+        r.fill(0, 0, sx, H, 0f, 0f, 0f, sa);
+        r.fill(sx, 0, W - sx, sy, 0f, 0f, 0f, sa);
+        r.fill(sx, sy + sh, W - sx, H - sy - sh, 0f, 0f, 0f, sa);
+        r.fill(sx + sw, sy, Math.max(0f, W - sx - sw), sh, 0f, 0f, 0f, sa);
+        r.fill(sx, sy, cr, cr, 0f, 0f, 0f, sa);
+        r.fill(sx + sw - cr, sy, cr, cr, 0f, 0f, 0f, sa);
+        r.fill(sx, sy + sh - cr, cr, cr, 0f, 0f, 0f, sa);
+        r.fill(sx + sw - cr, sy + sh - cr, cr, cr, 0f, 0f, 0f, sa);
+        r.glass(panelG);
+        if (shown != null && !shown.rows.isEmpty()) {
+            spr(hlTex, PX + px + 10f, PY + hlY.x, PW - 20f, ROW_H, al * 0.15f);
+        }
+        if (panelTex != null) spr(panelTex, PX + px, PY, PW, PH, al * (0.35f + 0.65f * contentA));
+    }
+
+    private void spr(GlassRenderer.Tex t, float x, float y, float w, float h, float a) {
+        r.sprite(t, x * u, y * u, w * u, h * u, a);
+    }
+
+    // ---------------------------------------------------------------- 文字與圖示
+
+    private void prep(Txt t) {
+        if (!t.dirty && (t.tex == null || t.tex.epoch == r.epoch)) return;
+        t.dirty = false;
+        paint.setTypeface(faces[t.face]);
+        paint.setTextSize(t.size * u);
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setColor(0xFFFFFFFF);
+        String s = t.s;
+        if (t.maxW > 0f) s = TextUtils.ellipsize(s, paint, t.maxW * u, TextUtils.TruncateAt.END).toString();
+        if (s.isEmpty()) {
+            t.w = 0f;
+            r.free(t.tex);
+            t.tex = null;
+            return;
+        }
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        float tw = paint.measureText(s), th = fm.descent - fm.ascent;
+        int pad = (int) Math.ceil(4f * u);
+        Bitmap b = Bitmap.createBitmap((int) Math.ceil(tw) + 2 * pad, (int) Math.ceil(th) + 2 * pad, Bitmap.Config.ARGB_8888);
+        if (t.shadow) paint.setShadowLayer(2.2f * u, 0f, 0.8f * u, 0x66000000);
+        new Canvas(b).drawText(s, pad, pad - fm.ascent, paint);
+        paint.clearShadowLayer();
+        if (t.tex == null) t.tex = r.tex(b);
+        else r.upload(t.tex, b);
+        b.recycle();
+        t.w = tw / u;
+        t.h = th / u;
+        t.pad = pad;
+    }
+
+    /** 畫一段文字：(x, y) 是字的左上角（dp）。 */
+    private void text(Txt t, float x, float y, float a) {
+        prep(t);
+        if (t.tex == null) return;
+        r.sprite(t.tex, x * u - t.pad, y * u - t.pad, t.tex.w, t.tex.h, a);
+    }
+
+    /** 固定的小圖：焦點外框、面板的亮條、圖示。GL 環境重建或解析度變了就重畫。 */
+    private void bake() {
+        bakedEpoch = r.epoch;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // 圖卡的焦點外框：對角漸層的細亮邊＋左上角的反光
+        int pad = Math.round(4f * u), tw = Math.round(TILE_W * u), th = Math.round(TILE_H * u);
+        Bitmap b = Bitmap.createBitmap(tw + 2 * pad, th + 2 * pad, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        RectF q = new RectF(pad, pad, pad + tw, pad + th);
+        float rad = 18f * u;
+        p.setShader(new LinearGradient(q.left, q.top, q.left + tw * 0.38f, q.top + th * 0.6f, 0x29FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        c.drawRoundRect(q, rad, rad, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.6f * u);
+        p.setShader(new LinearGradient(q.left, q.top, q.right, q.bottom, new int[]{0xF2FFFFFF, 0x4DFFFFFF, 0x38FFFFFF, 0x9EFFFFFF},
+                new float[]{0f, 0.38f, 0.62f, 1f}, Shader.TileMode.CLAMP));
+        q.inset(-0.8f * u, -0.8f * u);
+        c.drawRoundRect(q, rad + 0.8f * u, rad + 0.8f * u, p);
+        ringTex = r.tex(b);
+        b.recycle();
+        // 面板的亮條
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFFFFFFF);
+        b = Bitmap.createBitmap(Math.round((PW - 20f) * u), Math.round(ROW_H * u), Bitmap.Config.ARGB_8888);
+        new Canvas(b).drawRoundRect(new RectF(0, 2f * u, b.getWidth(), b.getHeight() - 2f * u), 14f * u, 14f * u, p);
+        hlTex = r.tex(b);
+        b.recycle();
+        // 齒輪
+        int n = Math.round(44f * u);
+        float m = n * 0.5f;
+        b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        c = new Canvas(b);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(3.4f * u);
+        for (int i = 0; i < 8; i++) {
+            double an = i * Math.PI / 4;
+            float cs = (float) Math.cos(an), sn = (float) Math.sin(an);
+            c.drawLine(m + cs * 7.2f * u, m + sn * 7.2f * u, m + cs * 9.6f * u, m + sn * 9.6f * u, p);
+        }
+        p.setStrokeWidth(2.6f * u);
+        c.drawCircle(m, m, 6.4f * u, p);
+        p.setStrokeWidth(1.8f * u);
+        c.drawCircle(m, m, 2.4f * u, p);
+        gearTex = r.tex(b);
+        b.recycle();
+        // 網路（Wi-Fi 的三道弧）
+        b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        c = new Canvas(b);
+        p.setStrokeWidth(2.2f * u);
+        float by = m + 7f * u;
+        for (int i = 1; i <= 3; i++) {
+            float rr = i * 5.2f * u;
+            c.drawArc(new RectF(m - rr, by - rr, m + rr, by + rr), -135f, 90f, false, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(m, by - 0.6f * u, 1.7f * u, p);
+        wifiTex = r.tex(b);
+        b.recycle();
+    }
+}

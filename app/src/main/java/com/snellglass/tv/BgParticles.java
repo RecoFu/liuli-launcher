@@ -53,11 +53,13 @@ final class BgParticles {
     // ---------------------------------------------------------------- 星空銀河
 
     private static final float ANG = (float) Math.toRadians(-24.0), CA = (float) Math.cos(ANG), SA = (float) Math.sin(ANG);
-    private static final int NCLOUD = 1900, NFIELD = 520, NET = 36, BRIGHT = 14;
+    // 星點照「星星數量」的上限（1.5 倍）備好；預設只畫前面原本那 1900／520 顆抽出來的
+    private static final int NCLOUD = 1900, NFIELD = 520, NCLOUD_ALL = 2850, NFIELD_ALL = 780, NET = 36, BRIGHT = 14;
     private static final float[] CLOUD_ALPHA = {0f, 0.24f, 0.36f, 0.56f}, FIELD_ALPHA = {0.18f, 0.3f, 0.48f, 0.75f};
-    private final float[] clX = new float[NCLOUD], clY = new float[NCLOUD], clA = new float[NCLOUD];
-    private final float[] fdX = new float[NFIELD], fdY = new float[NFIELD], fdA = new float[NFIELD];
-    private int nCloud;
+    private final float[] clX = new float[NCLOUD_ALL], clY = new float[NCLOUD_ALL], clA = new float[NCLOUD_ALL];
+    private final float[] fdX = new float[NFIELD_ALL], fdY = new float[NFIELD_ALL], fdA = new float[NFIELD_ALL];
+    private int nCloud, nCloudDef;
+    private float starR = 1.05f;
     private final float[] netX = new float[NET], netY = new float[NET];
 
     /** 中線的彎曲：星點與星雲貼圖用同一條。 */
@@ -71,7 +73,8 @@ final class BgParticles {
      */
     private void seedStars() {
         nCloud = 0;
-        for (int i = 0; i < NCLOUD; i++) {
+        for (int i = 0; i < NCLOUD_ALL; i++) {
+            if (i == NCLOUD) nCloudDef = nCloud;
             float x = h(i, 101) * LW * 1.3f - LW * 0.15f;
             float g = h(i, 102) + h(i, 103) + h(i, 104) + h(i, 105) - 2f;
             float u = (x + LW * 0.15f) / (LW * 1.3f), q = (u - 0.55f) / 0.25f;
@@ -84,7 +87,7 @@ final class BgParticles {
             clY[nCloud] = LH / 2f + dx * SA + dy * CA;
             clA[nCloud++] = CLOUD_ALPHA[bucket];
         }
-        for (int i = 0; i < NFIELD; i++) {
+        for (int i = 0; i < NFIELD_ALL; i++) {
             fdA[i] = FIELD_ALPHA[Math.min(3, (int) (Math.pow(h(i, 111), 2.6) * 4))];
             fdX[i] = h(i, 112) * LW * 1.1f - LW * 0.05f;
             fdY[i] = h(i, 113) * LH;
@@ -176,13 +179,18 @@ final class BgParticles {
         b.ca[1] = col[1] * a;
         b.ca[2] = col[2] * a;
         b.ca[3] = a;
-        b.dot(x, y, 1.05f);
+        b.dot(x, y, starR);
     }
 
     private void galaxy() {
         final float W = b.W, H = b.H, k = b.k;
         final double t = b.at;
         float par = -(b.fx - 0.5f), parY = -(b.fy - 0.5f);
+        final float many = Math.max(0f, Math.min(1.5f, b.par(0))), neb = b.par(2), netA = b.par(3), every = Math.max(1f, b.par(4));
+        starR = 1.05f * b.par(1);
+        // 數量 1 以下：原本的星抽掉一部分；1 以上：再加上多備的
+        final int nc = many <= 1f ? Math.round(nCloudDef * many) : nCloudDef + Math.round((nCloud - nCloudDef) * (many - 1f) * 2f);
+        final int nf = many <= 1f ? Math.round(NFIELD * many) : NFIELD + Math.round((NFIELD_ALL - NFIELD) * (many - 1f) * 2f);
         if (!nebulaAsked) {
             nebulaAsked = true;
             if (Backdrop.KEEP) {
@@ -205,7 +213,7 @@ final class BgParticles {
         c(c0, -10f, 0.5f, 0.018f);
         c(c1, 14f, 0.55f, 0.045f);
         float[] tint = b.hslV(0f, 0.5f, 0.72f);
-        for (int i = 0; i < 3; i++) b.auxTint[i] = nebulaReady ? 1f + (tint[i] - 1f) * 0.3f : 0f;
+        for (int i = 0; i < 3; i++) b.auxTint[i] = nebulaReady ? (1f + (tint[i] - 1f) * 0.3f) * neb : 0f;
         b.mode(Backdrop.TEXADD);
         b.vignette(0.35f);
         final int nx = 32, ny = 18;
@@ -231,10 +239,10 @@ final class BgParticles {
         // 星點：銀河裡的細星（偏暖的白）跟著星雲，滿天的星（偏冷的白）視差稍大
         b.mode(Backdrop.SPRITE);
         Backdrop.hsl(40f, 0.15f, 0.9f, c2);
-        for (int i = 0; i < nCloud; i++) star(clX[i] * k + gx, clY[i] * k, clA[i], c2);
+        for (int i = 0; i < nc; i++) star(clX[i] * k + gx, clY[i] * k, clA[i], c2);
         Backdrop.hsl(220f, 0.1f, 0.92f, c2);
         float fpx = par * W * 0.04f, fpy = parY * H * 0.02f;
-        for (int i = 0; i < NFIELD; i++) star(fdX[i] * k + fpx, fdY[i] * k + fpy, fdA[i], c2);
+        for (int i = 0; i < nf; i++) star(fdX[i] * k + fpx, fdY[i] * k + fpy, fdA[i], c2);
 
         b.mode(Backdrop.BLEND);
         // 少數亮星的柔光
@@ -254,22 +262,22 @@ final class BgParticles {
         b.colA(-6f, 0.35f, 0.8f, 1f, true);
         System.arraycopy(b.ca, 0, b.cb, 0, 4);
         float maxD = W * 0.17f;
-        for (int i = 0; i < NET; i++) {
+        for (int i = 0; i < NET && netA > 0f; i++) {
             for (int j = i + 1; j < NET; j++) {
                 float dx = netX[i] - netX[j], dy = netY[i] - netY[j];
                 if (Math.abs(dx) > maxD || Math.abs(dy) > maxD) continue;
                 float dist = (float) Math.sqrt(dx * dx + dy * dy);
                 if (dist > maxD) continue;
                 float wave = 0.5f + 0.5f * sin(t * 0.3 + (i * 7 + j * 13) * 0.37);
-                float a = (float) Math.pow(1f - dist / maxD, 1.6) * 0.2f * wave;
+                float a = (float) Math.pow(1f - dist / maxD, 1.6) * netA * wave;
                 if (a < 0.015f) continue;
                 b.seg(netX[i], netY[i], netX[j], netY[j], 1f, a, a);
             }
         }
-        // 流星：約每 12 秒有四分之三的機會劃過一道
-        double ph = t / 12.0;
+        // 流星：約每 12 秒（可調）有四分之三的機會劃過一道
+        double ph = t / every;
         int cyc = (int) Math.floor(ph);
-        float u = (float) (ph - cyc) * 12f;
+        float u = (float) (ph - cyc) * every;
         if (u < 0.9f && h(cyc, 51) > 0.25f) {
             float p = u / 0.9f, x0 = W * (0.2f + 0.6f * h(cyc, 52)), y0 = H * (0.05f + 0.3f * h(cyc, 53));
             float dxs = W * 0.28f, dys = H * 0.16f, hx = x0 + dxs * p, hy = y0 + dys * p;
@@ -307,10 +315,12 @@ final class BgParticles {
         final float W = b.W, H = b.H, k = b.k;
         final double t = b.at;
         float par = -(b.fx - 0.5f);
+        final float rayA = b.par(0), rayW = b.par(1), glowA = b.par(3), shadeA = b.par(4);
+        final int motes = Math.max(0, Math.min(100, Math.round(b.par(2))));
         // 水面附近晃動的光：幾團很大的柔光各自漂移、明暗起伏。直接算進底色那一層
         int ng = 0;
         for (int i = 0; i < 7; i++) {
-            float a = 0.09f * (0.45f + 0.55f * sin(t * (0.35 + 0.4 * h(i, 26)) + i * 2.0));
+            float a = glowA * (0.45f + 0.55f * sin(t * (0.35 + 0.4 * h(i, 26)) + i * 2.0));
             if (a < 0.01f) continue;
             glow[ng * 4] = (h(i, 21) * 1.3f - 0.15f) * W + 30f * k * sin(t * (0.11 + 0.08 * h(i, 22)) + i) + par * W * 0.06f;
             glow[ng * 4 + 1] = H * 0.14f * h(i, 23) + 5f * k * sin(t * (0.17 + 0.1 * h(i, 24)) + i * 1.3);
@@ -359,10 +369,10 @@ final class BgParticles {
             float deg = (-26f + 52f * (i + h1) / 16f) + 2.2f * sin(t * (0.07 + 0.06 * h2) + i * 1.3);
             double rad = Math.toRadians(deg);
             float dirX = -(float) Math.sin(rad), dirY = (float) Math.cos(rad);
-            float w = (18f + 110f * h2 * h2) * k * 0.5f;
+            float w = (18f + 110f * h2 * h2) * k * 0.5f * rayW;
             float flicker = 0.55f + 0.45f * sin(t * (0.25 + 0.45 * h3) + i * 2.7) * sin(t * (0.11 + 0.2 * h4) + i);
             float q = (sx + (H * 0.5f - sy) * dirX / dirY - b.fx * W) / (W * 0.4f);
-            float a = (0.07f + 0.17f * (1f - h2) * h3 + 0.07f * exp(-q * q)) * flicker;
+            float a = (0.07f + 0.17f * (1f - h2) * h3 + 0.07f * exp(-q * q)) * flicker * rayA;
             if (a < 0.012f || !b.room(24, 84)) continue;
             b.colA(-10f + 14f * (h4 - 0.5f), 0.42f, 0.78f, 1f, true);
             int v0 = b.vn;
@@ -390,14 +400,14 @@ final class BgParticles {
             float m = 1f;
             for (int i = 0; i < 4; i++) {
                 float dx = va[o] - shade[i * 3], dy = va[o + 1] - shade[i * 3 + 1], rr = shade[i * 3 + 2], d2 = (dx * dx + dy * dy) / (rr * rr);
-                if (d2 < 1f) m *= 1f - 0.18f * exp(-4.5f * d2);
+                if (d2 < 1f) m *= 1f - shadeA * exp(-4.5f * d2);
             }
             va[o + 2] *= m; va[o + 3] *= m; va[o + 4] *= m;
         }
 
         // 懸浮微粒（海雪）：慢慢往下飄；近的大、亮、飄得快、視差大
         b.mode(Backdrop.SPRITE);
-        for (int p = 0; p < 46; p++) {
+        for (int p = 0; p < motes; p++) {
             float d = 0.2f + 0.8f * h(p, 5);
             float x = frac(h(p, 1) + t * 0.004 * (h(p, 6) - 0.5)) * W * 1.2f - W * 0.1f + par * W * 0.12f * d;
             float y = frac(h(p, 2) + t * (0.006 + 0.014 * d)) * (H + 10f * k) - 5f * k;

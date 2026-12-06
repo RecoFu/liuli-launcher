@@ -1,22 +1,19 @@
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
 precision mediump float;
-#endif
-
-// 可分離高斯模糊，取樣範圍 ±2σ、共 13 點（與 snell-glass 相同的權重公式）。
 uniform sampler2D uTex;
-uniform vec2 uStep;   // 每一點的 uv 間距
-varying vec2 vUv;
-
+uniform vec4 uW;          // centre weight, then the three pairs
+uniform mat3 uM;          // colour grade (identity on the first pass)
+uniform vec3 uOff;
+varying vec2 v0;
+varying vec2 v1;
+varying vec2 v2;
+varying vec2 v3;
+varying vec2 v4;
+varying vec2 v5;
+varying vec2 v6;
 void main() {
-  vec3 acc = vec3(0.0);
-  float wsum = 0.0;
-  for (int i = -6; i <= 6; i++) {
-    float x = float(i);
-    float w = exp(-x * x * 0.0555556);
-    acc += texture2D(uTex, vUv + uStep * x).rgb * w;
-    wsum += w;
-  }
-  gl_FragColor = vec4(acc / wsum, 1.0);
+  vec3 c = texture2D(uTex, v0).rgb * uW.x;
+  c += (texture2D(uTex, v1).rgb + texture2D(uTex, v2).rgb) * uW.y;
+  c += (texture2D(uTex, v3).rgb + texture2D(uTex, v4).rgb) * uW.z;
+  c += (texture2D(uTex, v5).rgb + texture2D(uTex, v6).rgb) * uW.w;
+  gl_FragColor = vec4(uM * c + uOff, 1.0);
 }

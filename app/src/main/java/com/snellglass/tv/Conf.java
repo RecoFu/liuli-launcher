@@ -1,0 +1,187 @@
+package com.snellglass.tv;
+
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 所有設定的目前數值與存檔。只在 GL 執行緒讀寫（介面邏輯都在那裡）。
+ * 玻璃樣式分三組，各自一份參數：下方抽屜、按鈕、側邊設定。長度單位是「720p 參考像素」。
+ */
+final class Conf {
+    static final int DRAWER = 0, BUTTON = 1, SIDE = 2, GROUPS = 3;
+    static final String[] GROUP_NAMES = {"下方抽屜", "按鈕", "側邊設定"};
+
+    static final int G_TONE = 0, G_TINT = 1, G_TINT_AMT = 2, G_PROFILE = 3, G_IOR = 4, G_DEPTH = 5, G_BEZEL = 6,
+            G_DISP = 7, G_FROST = 8, G_BLUR = 9, G_WASH = 10, G_WASH_FLAT = 11, G_SAT = 12, G_SHINE = 13,
+            G_RIM = 14, G_SEAM = 15, G_LIGHT = 16, G_RADIUS = 17, G_COUNT = 18;
+
+    static final int[] TINT_COLORS = {0x00000000, 0xFF0A84FF, 0xFFFF3B30, 0xFF34C759, 0xFFAF52DE};
+
+    /** 一個可調項目：有 [options] 的是選項，其餘是滑桿。 */
+    static final class Def {
+        final String label, hint;
+        final String[] options;
+        final float min, max, step;
+        final int decimals;
+
+        Def(String label, String hint, String... options) {
+            this.label = label;
+            this.hint = hint;
+            this.options = options;
+            min = 0f;
+            max = options.length - 1;
+            step = 1f;
+            decimals = 0;
+        }
+
+        Def(String label, String hint, float min, float max, float step, int decimals) {
+            this.label = label;
+            this.hint = hint;
+            this.options = null;
+            this.min = min;
+            this.max = max;
+            this.step = step;
+            this.decimals = decimals;
+        }
+
+        String text(float v) {
+            if (options != null) return options[Math.max(0, Math.min(options.length - 1, Math.round(v)))];
+            if (decimals == 0) return String.valueOf(Math.round(v));
+            return String.format(java.util.Locale.US, "%." + decimals + "f", v);
+        }
+
+        /** 左右鍵調一格；選項會繞圈（長按不繞）。 */
+        float step(float v, int dir, int repeat) {
+            if (options != null) {
+                int n = options.length, i = Math.round(v) + dir;
+                return repeat > 0 ? Math.max(0, Math.min(n - 1, i)) : (i % n + n) % n;
+            }
+            int mult = repeat > 20 ? 4 : repeat > 6 ? 2 : 1;
+            float nv = Math.round((v + dir * step * mult) / step) * step;
+            return Math.max(min, Math.min(max, nv));
+        }
+    }
+
+    static final Def[] GLASS = new Def[G_COUNT];
+
+    static {
+        GLASS[G_TONE] = new Def("色調", null, "亮", "暗", "自動");
+        GLASS[G_TINT] = new Def("染色", null, "無", "藍", "紅", "綠", "紫");
+        GLASS[G_TINT_AMT] = new Def("染色強度", null, 0.1f, 1f, 0.05f, 2);
+        GLASS[G_PROFILE] = new Def("邊緣輪廓", null, "Squircle", "Circle", "Chamfer");
+        GLASS[G_IOR] = new Def("折射率", "1 是空氣，玻璃約 1.5", 1f, 2.5f, 0.05f, 2);
+        GLASS[G_DEPTH] = new Def("厚度", "邊緣能折射到多遠的內容", 0f, 160f, 2f, 0);
+        GLASS[G_BEZEL] = new Def("邊緣寬度", "發生折射的圓弧邊寬", 4f, 140f, 2f, 0);
+        GLASS[G_DISP] = new Def("色散", "邊緣紅藍分離的程度", 0f, 0.6f, 0.02f, 2);
+        GLASS[G_FROST] = new Def("霧面", "0 透明 → 1 全霧", 0f, 1f, 0.05f, 2);
+        GLASS[G_BLUR] = new Def("霧面模糊", "霧面的模糊半徑", 0f, 30f, 1f, 0);
+        GLASS[G_WASH] = new Def("染白／染暗", "一層薄霧，讓上面的字好讀", 0f, 1.5f, 0.05f, 2);
+        GLASS[G_WASH_FLAT] = new Def("薄霧分布", "0 由上往下漸變 → 1 整片平面", 0f, 1f, 0.1f, 1);
+        GLASS[G_SAT] = new Def("飽和度", null, 0f, 2f, 0.05f, 2);
+        GLASS[G_SHINE] = new Def("亮邊強度", "邊緣高光與反光", 0f, 2f, 0.05f, 2);
+        GLASS[G_RIM] = new Def("亮邊擴散", "越大越寬、越柔", 0.4f, 12f, 0.2f, 1);
+        GLASS[G_SEAM] = new Def("內圈暗線", "0 消失 → 3 突顯", 0f, 3f, 0.1f, 1);
+        GLASS[G_LIGHT] = new Def("光源角度", "由正上方順時針的角度", -180f, 180f, 3f, 0);
+        GLASS[G_RADIUS] = new Def("圓角半徑", null, 0f, 120f, 2f, 0);
+    }
+
+    /** 2026-12-06 在電視上調好的那一組（全霧的膠囊）當三組共同的起點。 */
+    static float[] glassDefaults(int group) {
+        float[] d = new float[G_COUNT];
+        d[G_TINT_AMT] = 0.5f;
+        d[G_PROFILE] = 1f;
+        d[G_IOR] = 1.55f;
+        d[G_DEPTH] = 48f;
+        d[G_BEZEL] = 140f;
+        d[G_DISP] = 0.16f;
+        d[G_FROST] = 1f;
+        d[G_BLUR] = group == BUTTON ? 3f : 9f;
+        d[G_WASH] = 0.35f;
+        d[G_SAT] = 1.8f;
+        d[G_SHINE] = 0.1f;
+        d[G_RIM] = 0.6f;
+        d[G_SEAM] = 1f;
+        d[G_LIGHT] = -51f;
+        d[G_RADIUS] = group == DRAWER ? 46f : 40f;
+        return d;
+    }
+
+    static boolean glassVisible(int group, float[] v, int id) {
+        if (id == G_TINT_AMT) return v[G_TINT] > 0.5f;
+        if (id == G_BLUR) return v[G_FROST] > 0.001f;
+        if (id == G_RADIUS) return group != BUTTON;   // 按鈕的圓角跟著按鈕的形狀
+        return true;
+    }
+
+    // ---------------------------------------------------------------- 數值
+
+    final float[][] glass = new float[GROUPS][];
+    float[][] bgPar = BgParams.defaults();
+    int bg = Backdrop.BOKEH;
+    float hue = 228f, sat = 0.5f, flow = 1f;
+    boolean follow = true;         // 背景顏色跟著焦點上的 App
+    int quality;                   // 0＝100%、1＝75%、2＝50%
+    String city = "taipei";
+    final List<String> dock = new ArrayList<>();
+    final Set<String> hidden = new HashSet<>();
+    boolean dockSet;
+
+    private SharedPreferences sp;
+
+    Conf() {
+        for (int g = 0; g < GROUPS; g++) glass[g] = glassDefaults(g);
+    }
+
+    void load(SharedPreferences sp) {
+        this.sp = sp;
+        for (int g = 0; g < GROUPS; g++) {
+            for (int i = 0; i < G_COUNT; i++) {
+                Def d = GLASS[i];
+                glass[g][i] = Math.max(d.min, Math.min(d.max, sp.getFloat("g" + g + "_" + i, glass[g][i])));
+            }
+        }
+        for (int s = 0; s < bgPar.length; s++) {
+            for (int i = 0; i < bgPar[s].length; i++) {
+                BgParams.Par p = BgParams.PARS[s][i];
+                bgPar[s][i] = Math.max(p.min, Math.min(p.max, sp.getFloat("bg" + s + "_" + i, p.def)));
+            }
+        }
+        bg = Math.max(0, Math.min(Backdrop.COUNT - 1, sp.getInt("bg", bg)));
+        hue = sp.getFloat("hue", hue);
+        sat = sp.getFloat("sat", sat);
+        flow = sp.getFloat("flow", flow);
+        follow = sp.getBoolean("follow", follow);
+        quality = sp.getInt("quality", 0);
+        city = sp.getString("city", city);
+        dockSet = sp.contains("dock");
+        dock.clear();
+        for (String s : sp.getString("dock", "").split(",")) if (!s.isEmpty()) dock.add(s);
+        hidden.clear();
+        for (String s : sp.getString("hidden", "").split(",")) if (!s.isEmpty()) hidden.add(s);
+    }
+
+    void save() {
+        if (sp == null) return;
+        SharedPreferences.Editor e = sp.edit();
+        for (int g = 0; g < GROUPS; g++) for (int i = 0; i < G_COUNT; i++) e.putFloat("g" + g + "_" + i, glass[g][i]);
+        for (int s = 0; s < bgPar.length; s++) for (int i = 0; i < bgPar[s].length; i++) e.putFloat("bg" + s + "_" + i, bgPar[s][i]);
+        e.putInt("bg", bg).putFloat("hue", hue).putFloat("sat", sat).putFloat("flow", flow).putBoolean("follow", follow)
+                .putInt("quality", quality).putString("city", city);
+        e.putString("dock", join(dock)).putString("hidden", join(hidden));
+        e.apply();
+        dockSet = true;
+    }
+
+    private static String join(Iterable<String> it) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : it) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+}

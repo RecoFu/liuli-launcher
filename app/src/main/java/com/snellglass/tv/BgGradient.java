@@ -70,11 +70,12 @@ final class BgGradient {
     private void aurora() {
         final float W = b.W, H = b.H;
         final double t = b.at;
+        final float bright = b.par(0), wavy = b.par(1), thick = b.par(2), veilK = 5f / Math.max(0.1f, b.par(3));
         gl(c0, 30f, 0.5f, 0.09f);
         gl(c1, 20f, 0.6f, 0.025f);
         sky(c0, c1);
         Backdrop.toned(gl(c2, 0f, 0.95f, 0.42f), c2);
-        Backdrop.toned(gl(c3, 55f, 0.9f, 0.42f), c3);
+        Backdrop.toned(gl(c3, b.par(4), 0.9f, 0.42f), c3);
         b.mode(Backdrop.SCREEN);
         final int cols = 128, rows = AU_ABS.length + AU_TH.length;
         float edge = 0.75f / H;
@@ -84,9 +85,10 @@ final class BgGradient {
             int first = b.vn;
             for (int i = 0; i <= cols; i++) {
                 float u = i / (float) cols, x = u * ASP;
-                float wv = 0.06f * sin(x * 2.1f + ph0 + kb * 1.7f) + 0.035f * sin(x * 4.3f - ph1 + kb * 2.9f)
-                        + 0.1f * (vn(x * 1.1f + kb * 7f, nt) - 0.5f);
-                float th = 0.03f + 0.03f * (0.5f + 0.3f * sin(x * 1.9f + kb * 5f + ph2) + 0.2f * sin(x * 3.7f - kb * 2.3f - ph4));
+                float wv = (0.06f * sin(x * 2.1f + ph0 + kb * 1.7f) + 0.035f * sin(x * 4.3f - ph1 + kb * 2.9f)
+                        + 0.1f * (vn(x * 1.1f + kb * 7f, nt) - 0.5f)) * wavy;
+                float th = (0.03f + 0.03f * (0.5f + 0.3f * sin(x * 1.9f + kb * 5f + ph2) + 0.2f * sin(x * 3.7f - kb * 2.3f - ph4))) * thick;
+                th = Math.min(0.105f, th);   // 光帶的最上一列不能超過光幕最下面那一列（-0.25），網格才不會摺起來
                 float m = 0.5f + 0.5f * sin(x * 1.3f + kb * 2f + ph3);
                 float rays = 0.8f + 0.2f * sin(x * 70f + kb * 3f);
                 float cr = c2[0] + (c3[0] - c2[0]) * m, cg = c2[1] + (c3[1] - c2[1]) * m, cb = c2[2] + (c3[2] - c2[2]) * m;
@@ -105,8 +107,8 @@ final class BgGradient {
                         else if (q == 7) d = edge;
                     }
                     float s = 0.6f * Backdrop.expn(d * d / (th * th));
-                    if (above) s += 0.35f * rays * Backdrop.expn(-d * 5f);
-                    s *= AU_AMP[kb] * 1.1f;
+                    if (above) s += 0.35f * rays * Backdrop.expn(-d * veilK);
+                    s *= AU_AMP[kb] * 1.1f * bright;
                     if (r == 0 || r == rows - 1) s = 0f;
                     b.vert(u * W, (yc + d) * H, 1f - Backdrop.expn(cr * s), 1f - Backdrop.expn(cg * s), 1f - Backdrop.expn(cb * s), 1f);
                 }
@@ -133,6 +135,8 @@ final class BgGradient {
      */
     private void curtain() {
         final float W = b.W, H = b.H;
+        final float bright = b.par(0), wavy = b.par(1), tall = Math.max(0.1f, b.par(2)), fibre = b.par(3) - 1f;
+        final double fine = b.par(4);
         float act = 0.35f + 0.65f * b.pulse;
         // 流動的相位逐格累加：速度跟著脈動變，不能用「累計時間 × 速度」（速度一變相位就跳）
         double dt = Double.isNaN(cuLast) ? 0.0 : Math.max(0.0, Math.min(0.25, b.at - cuLast));
@@ -172,12 +176,14 @@ final class BgGradient {
             float veilK = 0.5f + act * 0.52f, lipK = 0.55f + act * 0.4f;
             for (int i = 0; i <= cols; i++) {
                 float u = i / (float) cols, px = (u - 0.5f) * ASP, x = px + li * 0.42f;
-                float bend = 0.15f * sin(x * 2.2f + ph1) + (0.03f + act * 0.08f) * sin(x * 4.8f - ph2 + li);
+                float bend = (0.15f * sin(x * 2.2f + ph1) + (0.03f + act * 0.08f) * sin(x * 4.8f - ph2 + li)) * wavy;
                 float hem = -0.10f - li * 0.13f + bend + (0.012f + act * 0.028f) * (vn(x * 15.0, tx + li) - 0.5f);
-                float pa = (0.48f + 0.8f * vn(x * 8.0 + li, tw)) * CU_AMT[li] * 1.4f;
-                float re = 5.5f + 5f * vn(x * 11.0, li + 4.0) - 1.5f * act;
-                float grain = vn((x + (0.017f + act * 0.015f) * vn(x * 8.0, ty + li)) * 60.0, tz + li * 4);
-                float threads = 0.445f + 0.64f * (float) Math.sqrt(grain), lipW = 1f / (0.012f + grain * 0.013f);
+                float pa = (0.48f + 0.8f * vn(x * 8.0 + li, tw)) * CU_AMT[li] * 1.4f * bright;
+                float re = (5.5f + 5f * vn(x * 11.0, li + 4.0) - 1.5f * act) / tall;
+                float grain = vn((x + (0.017f + act * 0.015f) * vn(x * 8.0, ty + li)) * fine, tz + li * 4);
+                float threads = 0.445f + 0.64f * (float) Math.sqrt(grain);
+                threads = Math.max(0f, threads + (threads - 0.9f) * fibre);   // 「細絲對比」：以平均亮度為中心拉開或壓平
+                float lipW = 1f / (0.012f + grain * 0.013f);
                 for (int r = 0; r < rows; r++) {
                     float rise = CU_RISE[r], py = hem + rise, ar = Math.abs(rise);
                     float veil = smooth(-0.012f, 0.022f, rise) * Backdrop.expn(Math.max(rise, 0f) * re) * threads * veilK
@@ -220,8 +226,10 @@ final class BgGradient {
      */
     private void blinds() {
         final float W = b.W, H = b.H;
-        final float per = 7f, slide = (b.ripple % 8f) * 0.07f;
-        final float ca = (float) Math.cos(-0.62), sa = (float) Math.sin(-0.62);
+        final float per = Math.max(2f, Math.min(12f, b.par(0))), slide = (b.ripple % 8f) * 0.07f;
+        final double tilt = -Math.round(b.par(1) * 100f) / 100.0;   // 取到小數兩位（滑桿的刻度）
+        final float ca = (float) Math.cos(tilt), sa = (float) Math.sin(tilt);
+        final float reach = Math.max(0.1f, b.par(2)), bright = b.par(3), alongK = 1.4f / (reach * reach);
         gl(c0, 0f, 0.6f, 0.025f);
         gl(c1, -12f, 0.95f, 0.38f);
         gl(c2, 14f, 0.6f, 0.86f);
@@ -234,16 +242,16 @@ final class BgGradient {
         }
         b.mode(Backdrop.GRAIN);
         final int na = 20, nf = BL_F.length;
-        float fall = 2.2f - 0.8f * b.pulse;
+        float fall = (2.2f - 0.8f * b.pulse) / (reach * reach);
         int k0 = (int) Math.floor(rx0 * per + slide), k1 = (int) Math.floor(rx1 * per + slide);
         for (int kk = k0; kk <= k1; kk++) {
             if (!b.room((na + 1) * nf, na * (nf - 1) * 6)) return;
             float cx = (kk + 0.5f - slide) / per, across = Backdrop.expn(cx * cx * fall);
             int first = b.vn;
             for (int j = 0; j <= na; j++) {
-                float ry = ry0 + (ry1 - ry0) * j / na, along = Backdrop.expn(ry * ry * 1.4f) * across;
+                float ry = ry0 + (ry1 - ry0) * j / na, along = Backdrop.expn(ry * ry * alongK) * across;
                 for (int f = 0; f < nf; f++) {
-                    float rx = (kk + BL_F[f] - slide) / per, lum = BL_P[f] * along;
+                    float rx = (kk + BL_F[f] - slide) / per, lum = BL_P[f] * along * bright;
                     float m1 = Math.min(1f, lum * 1.6f), m2 = Math.min(1f, lum * lum * 1.3f);
                     float r = c0[0] + (c1[0] - c0[0]) * m1, g = c0[1] + (c1[1] - c0[1]) * m1, bl = c0[2] + (c1[2] - c0[2]) * m1;
                     c3[0] = r + (c2[0] - r) * m2; c3[1] = g + (c2[1] - g) * m2; c3[2] = bl + (c2[2] - bl) * m2;
@@ -294,11 +302,12 @@ final class BgGradient {
      */
     private void simplex() {
         final float W = b.W, H = b.H;
-        final double t1 = b.at * 0.03, t2 = b.at * 0.032;
-        gl(c0, -150f, 0.6f, 0.45f);
-        gl(c1, 10f, 0.9f, 0.78f);
+        final double t1 = b.at * 0.03, t2 = b.at * 0.032, zoom = b.par(0);
+        final float amp = b.par(1), detail = b.par(2), spread = b.par(3);
+        gl(c0, -150f * spread, 0.6f, 0.45f);
+        gl(c1, 10f * spread, 0.9f, 0.78f);
         gl(c2, 0f, 0.95f, 0.58f);
-        gl(c3, 40f, 1f, 0.66f);
+        gl(c3, 40f * spread, 1f, 0.66f);
         gl(c4, 0f, 0.25f, 0.8f);
         final float[][] cs = {c0, c1, c2, c3, c4};
         for (int i = 0; i < 5; i++) {
@@ -313,12 +322,12 @@ final class BgGradient {
         }
         for (int j = 0; j <= SNY; j++) {
             for (int i = 0; i <= SNX; i++) {
-                double sx = (i / (double) SNX - 0.5) * ASP * 0.75, sy = (j / (double) SNY - 0.5) * 0.75;
-                sq[j * (SNX + 1) + i] = 4.5f + 5f * (0.5f * gn(sx, sy - t1) + 0.5f * gn(2.0 * sx, 2.0 * sy + t2));
+                double sx = (i / (double) SNX - 0.5) * ASP * zoom, sy = (j / (double) SNY - 0.5) * zoom;
+                sq[j * (SNX + 1) + i] = 4.5f + amp * ((1f - detail) * gn(sx, sy - t1) + detail * gn(2.0 * sx, 2.0 * sy + t2));
             }
         }
         b.mode(Backdrop.OPAQUE);
-        bandE = Math.max(0.004f, Math.min(0.03f, 7f / H));   // 一般的坡度下約 0.8 個像素
+        bandE = Math.min(0.45f, Math.max(0.004f, Math.min(0.03f, 7f / H)) * Math.max(1f, b.par(4)));   // 一般的坡度下約 0.8 個像素（×「邊緣柔和」）
         float cw = W / SNX, ch = H / SNY;
         for (int j = 0; j < SNY; j++) {
             for (int i = 0; i < SNX; i++) {

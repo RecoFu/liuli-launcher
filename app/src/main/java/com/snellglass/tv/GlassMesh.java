@@ -10,7 +10,9 @@ import java.util.Arrays;
  * 打光被整理成 final = 顏色 * K + A（每個頂點一組 K、A），所以片段著色器不需要任何幾何運算。
  */
 final class GlassMesh {
-    static final int MAXV = 60000, MAXB = 3000, MAXSEG = 4000, MAXR = 96, STAT = 6;
+    static final int MAXB = 3000, MAXSEG = 4000, MAXR = 96, STAT = 6;
+    /** 這一片最多幾個頂點（大面板給多一點，小按鈕幾千個就夠）。 */
+    final int MAXV;
 
     // ---- 輸入 ----
     int count = 1;
@@ -18,12 +20,31 @@ final class GlassMesh {
     final float[] corner = new float[8];   // 每片：tl, tr, br, bl
     float merge, bezel, depth, dpr = 1f, ior = 1.5f, profile, tone, shine, lightX, lightY = -1f, wash, frost;
     float tintA, tr, tg, tb, press, pressR = 1f;
+    /** 染白／染暗：0＝由上往下漸變，1＝整片一樣濃。 */
+    float washFlat;
+    /** 亮邊往內擴散的寬度（720p 像素）；0.6 是原本的髮絲細線。 */
+    float rimSoft = 0.6f;
+    /** 邊緣內側那一圈暗線的濃度倍率：0＝沒有，1＝原本。 */
+    float seam = 1f;
 
     // ---- 輸出 ----
     int vcount, icount, builds;
-    final float[] lx = new float[MAXV], ly = new float[MAXV], sx = new float[MAXV], sy = new float[MAXV];
-    final float[] stat = new float[MAXV * STAT];   // A.rgb, K, 霧面混合, 覆蓋率
-    final short[] idx = new short[MAXSEG * MAXR * 6 / 4];
+    /** idx 前面 [iEdge] 個是邊緣（有折射）的三角形，後面到 icount 是平坦的內部：內部可以用便宜的畫法。 */
+    int iEdge;
+    private short[] inner = new short[0];
+    final float[] lx, ly, sx, sy;
+    final float[] stat;   // A.rgb, K, 霧面混合, 覆蓋率
+    final short[] idx;
+
+    GlassMesh(int maxV) {
+        MAXV = maxV;
+        lx = new float[maxV];
+        ly = new float[maxV];
+        sx = new float[maxV];
+        sy = new float[maxV];
+        stat = new float[maxV * STAT];
+        idx = new short[Math.min(MAXSEG * MAXR * 6 / 4, maxV * 6)];
+    }
 
     private final float[] sig = new float[40];
     private boolean built;
@@ -43,7 +64,7 @@ final class GlassMesh {
         float[] s = sig;
         int n = 0;
         float[] cur = {count, merge, bezel, depth, dpr, ior, profile, tone, shine, lightX, lightY, wash, frost,
-                tintA, tr, tg, tb, press, pressR};
+                tintA, tr, tg, tb, press, pressR, washFlat, rimSoft, seam};
         boolean same = built;
         for (float v : cur) { if (s[n] != v) same = false; s[n++] = v; }
         for (int i = 0; i < 8; i++) { if (s[n] != shape[i]) same = false; s[n++] = shape[i]; }
@@ -51,6 +72,8 @@ final class GlassMesh {
         if (same) return false;
         builds++;
         float g = (count < 2 ? 8f : 11f) * dpr;
+        // 大片玻璃（抽屜、面板）內部是平的，格子可以粗很多
+        if (count < 2) g = Math.max(g, Math.min(22f * dpr, Math.min(shape[2], shape[3]) / 18f));
         while (!build(g)) g *= 1.4f;
         built = true;
         return true;
@@ -229,8 +252,12 @@ final class GlassMesh {
         // 垂直染色
         float wlr = 1f + (tr - 1f) * 0.55f * tintA, wlg = 1f + (tg - 1f) * 0.55f * tintA, wlb = 1f + (tb - 1f) * 0.55f * tintA;
         float wdr = 0.02f + (tr * 0.18f - 0.02f) * tintA, wdg = 0.02f + (tg * 0.18f - 0.02f) * tintA, wdb = 0.02f + (tb * 0.18f - 0.02f) * tintA;
-        float lw = tone >= 1f ? 0f : clamp01((0.2f + 0.06f * frost + 0.78f * lut(P085, 1f - yN)) * wash * (1f - 0.45f * tintA));
-        float dw = tone <= 0f ? 0f : clamp01((0.25f + 0.5f * lut(P13, 1f - yN)) * wash);
+        // 漸變：上濃下淡。平面：整片取漸變的平均濃度
+        float gl = 0.78f * lut(P085, 1f - yN), gdk = 0.5f * lut(P13, 1f - yN);
+        gl += (0.42f - gl) * washFlat;
+        gdk += (0.22f - gdk) * washFlat;
+        float lw = tone >= 1f ? 0f : clamp01((0.2f + 0.06f * frost + gl) * wash * (1f - 0.45f * tintA));
+        float dw = tone <= 0f ? 0f : clamp01((0.25f + gdk) * wash);
         float K = (1f - lw) * (1f - tone) + (1f - dw) * tone;
         float ar = wlr * lw * (1f - tone) + wdr * dw * tone;
         float ag = wlg * lw * (1f - tone) + wdg * dw * tone;
@@ -246,7 +273,7 @@ final class GlassMesh {
         float add = fres * (fp * fp + fn * fn * 0.12f) * 0.3f * light + (fres > 0f ? fres * lut(P18, fp) * 0.35f * light : 0f);
         ar += add; ag += add; ab += add;
         // 髮絲亮邊
-        float line = expNeg(Math.max(-d, 0f) / (0.6f * dpr));
+        float line = expNeg(Math.max(-d, 0f) / (Math.max(rimSoft, 0.3f) * dpr));
         float lit = 0.5f + 0.5f * facing, l2 = lit * lit;
         float rimL = 0.25f + 0.55f * l2, rimD = 0.08f + 0.37f * l2;
         float a = clamp01(line * (rimL + (rimD - rimL) * tone) * sh);
@@ -254,10 +281,10 @@ final class GlassMesh {
         // 邊緣內側的第二道反光與暗縫
         float inset = -d / dpr;
         float b1 = (inset - 6f) / 3f, s1 = (inset - 2.6f) / 1.2f;
-        float band = expNeg(b1 * b1), seam = expNeg(s1 * s1);
+        float band = expNeg(b1 * b1), seam = this.seam <= 0f ? 0f : expNeg(s1 * s1);
         a = band > 0f ? clamp01(band * fp * (float) Math.sqrt(fp) * (0.2f - 0.1f * tone) * sh) : 0f;
         K *= 1f - a; ar = ar * (1f - a) + a; ag = ag * (1f - a) + a; ab = ab * (1f - a) + a;
-        float sm = 1f - seam * (0.10f + 0.08f * tone) * (1f - 0.5f * lit);
+        float sm = Math.max(0f, 1f - seam * this.seam * (0.10f + 0.08f * tone) * (1f - 0.5f * lit));
         K *= sm; ar *= sm; ag *= sm; ab *= sm;
         // 按壓柔光
         if (press > 0.001f) {
@@ -403,16 +430,21 @@ final class GlassMesh {
         final float[] cand = new float[64];
         int cn = 0;
         for (float v : fine) cand[cn++] = v * dpr;
+        for (float v = 14f + rimSoft; v < rimSoft * 4f && cn < 40; v += Math.max(2f, rimSoft * 0.5f)) cand[cn++] = v * dpr;
         int nb = count < 2 ? 16 : 8;
-        for (int i = 1; i <= nb; i++) cand[cn++] = bezel * i / nb;
-        for (float v = bezel + 1.5f; v < maxDepth && cn < 62; v += 30f * dpr) cand[cn++] = v;
-        cand[cn++] = maxDepth;
+        // 等高線圈只鋪到實際有折射的深度（邊寬不會超過最大的圓角）；更裡面交給襯底的格子，內部才不會畫兩遍
+        float maxCorner = 0f;
+        for (int i = 0; i < count * 4; i++) maxCorner = Math.max(maxCorner, corner[i]);
+        float effB = Math.min(bezel, Math.max(maxCorner, 1f));
+        for (int i = 1; i <= nb; i++) cand[cn++] = effB * i / nb;
+        float bandMax = Math.min(maxDepth, Math.max(effB, Math.max(16f, rimSoft * 4f) * dpr) + 2f * dpr);
+        cand[cn++] = bandMax;
         Arrays.sort(cand, 0, cn);
         lev[r++] = -0.5f;
         lev[r++] = 0.5f;
         float gap = count < 2 ? 0.7f : 1.6f * dpr;
         // two shapes: rings only hug the edge; the interior (incl. the neck, where rings from both sides would collide) is the continuous grid
-        float ringMax = count < 2 ? maxDepth : Math.min(maxDepth, bezel);
+        float ringMax = count < 2 ? bandMax : Math.min(maxDepth, bezel);
         for (int i = 0; i < cn && r < MAXR; i++) {
             if (cand[i] > ringMax || cand[i] - lev[r - 1] < gap) continue;
             lev[r++] = cand[i];
@@ -519,6 +551,22 @@ final class GlassMesh {
                 idx[ic++] = (short) (a + k); idx[ic++] = (short) (b + k + 1); idx[ic++] = (short) (a + k + 1);
             }
         }
+        // 8. 平坦的內部（沒有折射、霧面比例固定）排到後面
+        if (inner.length < ic) inner = new short[idx.length];
+        float flat = 1f - frost;
+        int ne = 0, n = 0;
+        for (int i = 0; i < ic; i += 3) {
+            int a = idx[i] & 0xFFFF, b = idx[i + 1] & 0xFFFF, c = idx[i + 2] & 0xFFFF;
+            boolean in = sx[a] == 0f && sy[a] == 0f && sx[b] == 0f && sy[b] == 0f && sx[c] == 0f && sy[c] == 0f
+                    && Math.abs(stat[a * STAT + 4] - flat) < 1e-4f && Math.abs(stat[b * STAT + 4] - flat) < 1e-4f && Math.abs(stat[c * STAT + 4] - flat) < 1e-4f;
+            if (in) {
+                inner[n++] = idx[i]; inner[n++] = idx[i + 1]; inner[n++] = idx[i + 2];
+            } else {
+                idx[ne++] = idx[i]; idx[ne++] = idx[i + 1]; idx[ne++] = idx[i + 2];
+            }
+        }
+        System.arraycopy(inner, 0, idx, ne, n);
+        iEdge = ne;
         icount = ic;
         return true;
     }

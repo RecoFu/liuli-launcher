@@ -11,7 +11,7 @@ final class BgLines {
 
     BgLines(Backdrop b) {
         this.b = b;
-        solveBounds();
+        solveBounds(9, 1.5);
     }
 
     void build(int style) {
@@ -28,7 +28,7 @@ final class BgLines {
     // ---------------------------------------------------------------- 特魯謝緞帶
 
     private static final float T_WIDTH = 0.085f + 0.35f * 0.19f;   // 緞帶半寬（格子單位）
-    private static final int T_SEG = 8;
+    private int tSeg = 8;                                          // 每段四分之一圓切幾段：格子大就多切、格子小就少切
     private final float[] tOff = new float[12], tCol = new float[12 * 4];
 
     /** 每格的翻轉（固定的雜湊，64 格一循環）。 */
@@ -44,13 +44,15 @@ final class BgLines {
      * 每段圓弧是一條橫切面有十二個頂點的帶子：外緣 → 細線 → 亮面 → 細線 → 外緣，交界各一個像素漸層。
      */
     private void truchet() {
-        final float W = b.W, H = b.H, cell = H / 7f;
+        final float rows = Math.max(4f, Math.min(9f, b.par(0))), spread = b.par(3);
+        final float W = b.W, H = b.H, cell = H / rows;
+        tSeg = rows > 7f ? 6 : rows < 6f ? 12 : 8;       // 格子越多每段越短：頂點總數守在批次的上限裡
         final double t = b.at * 0.055;
         b.clear(gl(c0, 0f, 0.75f, 0.13f));
-        gl(c1, 40f, 0.85f, 0.48f);                       // 緞帶亮面
-        gl(c2, 20f, 0.8f, 0.38f);                        // 外緣色
+        gl(c1, 40f * spread, 0.85f, b.par(2));           // 緞帶亮面
+        gl(c2, 20f * spread, 0.8f, 0.38f);               // 外緣色
         gl(c3, 0f, 0.8f, 0.24f);                         // 細線色
-        float tw = T_WIDTH * cell, fw = Math.max(0.012f * cell, 1.2f), o1 = tw, o2 = 0.68f * tw + fw, o3 = 0.68f * tw - fw;
+        float tw = T_WIDTH * cell * b.par(1), fw = Math.max(0.012f * cell, 1.2f), o1 = tw, o2 = 0.68f * tw + fw, o3 = 0.68f * tw - fw;
         // 橫切面：位置（離中心線幾個像素）與顏色（0 外緣、1 細線、2 亮面）
         final float[] off = tOff;
         off[0] = -o1 - 0.5f; off[1] = -o1 + 0.5f; off[2] = -o2 - 0.5f; off[3] = -o2 + 0.5f; off[4] = -o3 - 0.5f; off[5] = -o3 + 0.5f;
@@ -69,8 +71,9 @@ final class BgLines {
         b.mode(Backdrop.BLEND);
         int i0 = (int) Math.floor(t - W / 2f / cell) - 1, cols = (int) (W / cell) + 3;
         float reach = 0.5f * cell + o1 + 1f;
+        final int j0 = (int) Math.floor(-rows / 2f) - 1, j1 = (int) Math.ceil(rows / 2f);
         for (int i = i0; i < i0 + cols; i++) {
-            for (int j = -5; j <= 4; j++) {
+            for (int j = j0; j <= j1; j++) {
                 boolean fl = flip(i, j);
                 float x0 = W / 2f + (float) ((i - t) * cell), y0 = H / 2f + j * cell;
                 // 兩個四分之一圓：不翻＝圓心在左上、右下角；翻＝右上、左下角
@@ -83,6 +86,7 @@ final class BgLines {
     /** 一段四分之一圓的緞帶。[start]＝起始角度（256 等分的圓，順時針）。 */
     private void arc(float cx, float cy, int start, float r, float reach) {
         if (cx + reach < 0f || cx - reach > b.W || cy + reach < 0f || cy - reach > b.H) return;
+        final int T_SEG = tSeg;
         if (!b.room((T_SEG + 1) * 12, T_SEG * 11 * 6)) return;
         int first = b.vn;
         for (int s = 0; s <= T_SEG; s++) {
@@ -103,17 +107,25 @@ final class BgLines {
 
     // ---------------------------------------------------------------- 三色濃醬
 
-    private static final int WEDGES = 9, SW_IN = 96, SW_OUT = 12, SW_PTS = SW_IN + SW_OUT;
-    private static final double WAVE = 1.5, TURNS = 0.45, SIGMA2 = 0.09;
-    private final double[] boundTheta = new double[WEDGES];
-    private final int[] boundM = new int[WEDGES];
-    private final float[] curve = new float[WEDGES * SW_PTS * 2];
+    // 陣列照最多 15 瓣、每條交界線捲紋裡最多 192 個點配；預設 9 瓣、96 個點
+    private static final int WMAX = 15, SW_IN_MAX = 192, SW_OUT = 12;
+    private int SW_IN = 96, SW_PTS = SW_IN + SW_OUT;
+    private int WEDGES;
+    private double WAVE;
+    private final double[] boundTheta = new double[WMAX];
+    private final int[] boundM = new int[WMAX];
+    private final float[] curve = new float[WMAX * (SW_IN_MAX + SW_OUT) * 2];
     // 攪拌的狀態：中心是阻尼彈簧，外圈的中心慢慢跟上，移動中捲紋鬆開、停下來再捲緊
     private float sCx = Float.NaN, sCy, sVx, sVy, sOx, sOy, sWind;
     private double sBreath;
 
-    /** 九條交界線的原始角度：瓣座標 t＝(9θ＋1.5·sin(2θ＋0.7))／2π 是整數的地方，牛頓法各解一次。 */
-    private void solveBounds() {
+    /**
+     * 交界線的原始角度（預設九條）：瓣座標 t＝(9θ＋1.5·sin(2θ＋0.7))／2π 是整數的地方，牛頓法各解一次。
+     * 「瓣數」或「瓣的不均勻」改了才重解。
+     */
+    private void solveBounds(int wedges, double wave) {
+        WEDGES = wedges;
+        WAVE = wave;
         int m0 = (int) Math.ceil((WEDGES * -Math.PI + WAVE * Math.sin(-2 * Math.PI + 0.7)) / Backdrop.TAU);
         for (int i = 0; i < WEDGES; i++) {
             int m = m0 + i;
@@ -133,7 +145,15 @@ final class BgLines {
      * 每條交界線是「角度＝原始角度 − a(r)」的曲線，相鄰兩條之間鋪成網格、外側各一個像素反鋸齒。
      */
     private void sauce() {
-        final float H = b.H, unit = H / 0.8f;
+        final float H = b.H, unit = H / 0.8f, spread = b.par(4);
+        // 參數取到滑桿的刻度（雙精度的 0.45、0.3 才和原本的常數一個位元都不差）
+        final double TURNS = Math.round(b.par(0) * 100f) / 100.0, sig0 = Math.max(0.05, Math.round(b.par(1) * 100f) / 100.0), SIGMA2 = sig0 * sig0;
+        int wedges = Math.max(6, Math.min(WMAX, 3 * Math.round(b.par(2) / 3f)));   // 三種顏色輪流：一定是 3 的倍數
+        double wave = Math.max(0.0, Math.min(2.5, Math.round(b.par(3) * 10f) / 10.0));
+        if (wedges != WEDGES || wave != WAVE) solveBounds(wedges, wave);
+        // 捲得比預設緊時交界線彎得更急：點數跟著加，曲線才不會看得出一段一段
+        SW_IN = TURNS <= 0.45 ? 96 : Math.min(SW_IN_MAX, (int) Math.round(96 * TURNS / 0.45));
+        SW_PTS = SW_IN + SW_OUT;
         float dt = Math.max(0f, Math.min(0.25f, b.dt));
         float tx = b.fx * ASP * 0.8f, ty = b.fy * 0.8f;
         if (Float.isNaN(sCx)) { sCx = tx; sCy = ty; sOx = tx; sOy = ty; }
@@ -154,7 +174,7 @@ final class BgLines {
         sBreath += dt * 0.7;
         double amp = Backdrop.TAU * TURNS * sWind * (1 + 0.06 * Math.sin(sBreath) + 0.15 * b.pulse);
 
-        double sig = Math.sqrt(SIGMA2), rMax = 3.0;
+        double sig = sig0, rMax = 3.0;
         for (int w = 0; w < WEDGES; w++) {
             for (int k = 0; k < SW_PTS; k++) {
                 double r = k < SW_IN ? 3 * sig * k / (SW_IN - 1) : 3 * sig + (rMax - 3 * sig) * (k - SW_IN + 1) / (double) SW_OUT;
@@ -166,9 +186,9 @@ final class BgLines {
                 curve[o + 1] = (sCy + (sOy - sCy) * wg + (float) (r * Math.sin(th))) * unit;
             }
         }
-        b.clear(gl(c0, -10f, 0.75f, 0.16f));   // 深（巧克力）鋪底
-        gl(c1, 30f, 0.8f, 0.40f);              // 中（焦糖）
-        gl(c2, 8f, 0.7f, 0.66f);               // 淺（奶油）
+        b.clear(gl(c0, -10f * spread, 0.75f, 0.16f));   // 深（巧克力）鋪底
+        gl(c1, 30f * spread, 0.8f, 0.40f);              // 中（焦糖）
+        gl(c2, 8f * spread, 0.7f, 0.66f);               // 淺（奶油）
         b.mode(Backdrop.BLEND);
         // 中間色的瓣在和淺色相接的那一側多鋪一個像素、不留半透明邊，最後才鋪淺色：
         // 每條交界只有上面那一層是半透明邊，底下墊的是正確的顏色（各自貼齊的話，兩邊的半透明邊會把底色透出來變成一條深色線）

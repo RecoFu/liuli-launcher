@@ -2,9 +2,6 @@ package com.snellglass.tv;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.GLUtils;
@@ -16,26 +13,21 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
- * 折射、打光、背景透視全部在 CPU 算（見 GlassMesh），GPU 只負責貼圖：
- * 海報牆 →（霧面時）1/4 解析度模糊 → 玻璃網格 → 標籤。
- * 座標是「由上往下」的螢幕像素；長度參數以 720p 為基準再乘上 dpr。
+ * 整個畫面只有這一個 GL 圖層。每格的順序：
+ * 背景畫進一張全解析度貼圖 →（有霧面玻璃時）各組玻璃附近縮成 1/4 做模糊 → 背景貼到螢幕 → 介面（Launcher）由下往上畫玻璃與貼圖。
+ * 折射與打光在 CPU 算（GlassMesh），片段著色器只貼圖。座標是「由上往下」的螢幕像素；玻璃的長度參數以 720p 為基準再乘上 dpr。
  */
 final class GlassRenderer implements GLSurfaceView.Renderer {
     private static final String TAG = "SnellGlass";
-    private static final float PRESS_SCALE = 0.05f;
     private static final float TONE_TO_DARK = 0.42f, TONE_TO_LIGHT = 0.52f;
     private static final int DYN = 11;      // 每個頂點的動態資料：pos3 + 四組 uv
-    private static final int LUMA_N = 64;
-
-    interface FpsListener {
-        void onFps(int fps);
-    }
 
     static final class Prog {
         int id;
@@ -55,129 +47,132 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         int fbo, tex, w, h;
     }
 
+    /** 一張貼圖。GL 環境重建後舊的編號全部失效，用 [epoch] 分辨。 */
+    static final class Tex {
+        int id, w, h, epoch;
+    }
+
+    /** 一片玻璃：形狀與樣式組決定網格（有變才重建），位置與縮放每格可以動。 */
+    static final class Glass {
+        final GlassMesh mesh;
+        final int group, maxV;
+        float w, h;                         // 像素
+        final float[] r = new float[4];     // 四個圓角（像素）：左上、右上、右下、左下
+        float cx, cy, scale = 1f, alpha = 1f, haze;
+        boolean visible;
+
+        private float[] dyn;
+        private FloatBuffer dynBuf, statBuf;
+        private ShortBuffer idxBuf;
+        private float lcx = Float.NaN, lcy, lscale, ldisp;
+        private int epoch = -1;
+        private float bx0, by0, bx1, by1, blurCx = Float.NaN, blurCy, blurSigma;
+        private int blurEpoch = -1;
+        private final int[] vbo = new int[3];   // 動態（位置與貼圖座標）、靜態（打光）、索引
+        private int vboEpoch = -1;
+
+        Glass(int group, int maxV) {
+            this.group = group;
+            this.maxV = maxV;
+            mesh = new GlassMesh(maxV);
+        }
+
+        void radius(float all) {
+            r[0] = r[1] = r[2] = r[3] = all;
+        }
+    }
+
     private final Context ctx;
-    private final FpsListener fpsListener;
+    final Conf conf;
+    Launcher ui;
 
-    // 由 UI 執行緒透過 queueEvent 更新
-    private float[] p = Settings.defaults();
-    volatile boolean okHeld;
-    volatile float rightInset;   // 右側被面板佔掉的比例 (0..1)
-
-    private Prog texProg, meshProg, meshFrostProg, blurProg, labelProg, panelProg;
-
-    // 設定面板：UI 執行緒畫成一張圖，這裡當貼圖畫在最上面
-    volatile boolean panelShown = true;
-    private volatile Bitmap panelBmp;
-    private volatile Object panelLock;
-    private volatile boolean panelDirty;
-    private volatile float panelX, panelY, panelW, panelH;   // 佔畫面的比例
-    private int panelTex, panelTexW, panelTexH;
-    private float panelA = 1f;
-
-    /** UI 執行緒呼叫：面板重畫了。 */
-    void setPanel(Bitmap bitmap, Object lock) {
-        panelLock = lock;
-        panelBmp = bitmap;
-        panelDirty = true;
-    }
-
-    void setPanelRect(float x, float y, float w, float h) {
-        panelX = x;
-        panelY = y;
-        panelW = w;
-        panelH = h;
-    }
-    private FloatBuffer quad, wallPos, wallUv, dynBuf, statBuf;
-    private ShortBuffer idxBuf;
+    private Prog texProg, meshProg, meshFrostProg, innerProg, innerFrostProg, innerMixProg, innerFastProg, blurProg, sprProg;
+    private static final float[] IDENT = {1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f};
+    private final float[] colorOff = new float[3];
+    /** 介面每格填：一塊完全不透明的矩形（像素，x y w h；w ≤ 0 表示沒有），背景不必貼到那裡。 */
+    final float[] opaque = new float[4];
+    private final float[] blurW = new float[4], blurO = new float[3];
+    private int frameNo;
+    private FloatBuffer quad, wallPos, wallUv;
     private final float[] wallPosA = new float[12], wallUvA = new float[8];
-    private final float[] dyn = new float[GlassMesh.MAXV * DYN];
-    private final GlassMesh mesh = new GlassMesh();
-    private final float[] luma = new float[LUMA_N * LUMA_N];
     private final float[] colorM = new float[9];
-    private int wallTex, labelTex;
-    private Target q0, q1, scene;
-    private final Backdrop backdrop = new Backdrop();
+    private int wallTex;
+    private Tex white;
+    private Target q1, scene;
+    private final Target[] qb = new Target[Conf.GROUPS];
+    final Backdrop backdrop = new Backdrop();
     private int bgStyle;
+    int epoch;
 
     // 海報牆的投影：uv = (nx·(td,1), ny·(td,1)) / (wc·(td,1))
     private final float[] nx = new float[3], ny = new float[3], wc = new float[3];
 
-    private int W, H;
-    private float dpr = 1f;
-    private boolean placed;
-    private final float[] cx = new float[2], cy = new float[2], hw = new float[2], hh = new float[2];
-    private final float[] dx = {0.78f, -0.56f}, dy = {0.62f, 0.83f};
+    int W, H;
+    float dpr = 1f;
+    int fps;
 
-    private long lastNs, fpsNs, lastProbeNs, cpuNs, drawNs, buildNs;
+    private long lastNs, fpsNs, cpuNs, drawNs, clockMs;
     private int frames;
-    private float press, pulse;
-    private float toneMix;
-    private boolean toneDark, toneInit;
+    private final float[] toneMix = new float[Conf.GROUPS];
+    private final boolean[] toneDark = new boolean[Conf.GROUPS], toneInit = new boolean[Conf.GROUPS];
     private float scrollU, scrollV;
+    private int bound;      // 目前頂點屬性設成哪一種：0 未定、1 貼圖、2 玻璃
 
-    GlassRenderer(Context ctx, FpsListener fpsListener) {
+    GlassRenderer(Context ctx, Conf conf) {
         this.ctx = ctx.getApplicationContext();
-        this.fpsListener = fpsListener;
-    }
-
-    /** 在 GL 執行緒呼叫。 */
-    void setValues(float[] values) {
-        p = values;
+        this.conf = conf;
     }
 
     // ---------------------------------------------------------------- setup
 
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
+        epoch++;
         String quadVert = asset("quad.vert");
         String meshVert = asset("mesh.vert"), meshFrag = asset("mesh.frag");
         String[] meshAttrs = {"aPos", "aUvR", "aUvG", "aUvB", "aUvS", "aOv", "aFc"};
         texProg = program(asset("tex.vert"), asset("tex.frag"), "aPos", "aUv");
         meshProg = program(meshVert, meshFrag, meshAttrs);
         meshFrostProg = program(meshVert, "#define FROST\n" + meshFrag, meshAttrs);
-        blurProg = program(quadVert, asset("blur.frag"), "aPos");
-        labelProg = program(quadVert, asset("label.frag"), "aPos");
-        panelProg = program(quadVert, asset("panel.frag"), "aPos");
-        panelTex = 0;
-        panelDirty = true;
+        innerProg = program(meshVert, "#define INNER\n" + meshFrag, meshAttrs);
+        innerFrostProg = program(meshVert, "#define INNER\n#define FROST\n" + meshFrag, meshAttrs);
+        innerMixProg = program(meshVert, "#define INNER\n#define FROST\n#define MIX\n" + meshFrag, meshAttrs);
+        innerFastProg = program(meshVert, "#define INNER\n#define FROST\n#define FAST\n" + meshFrag, meshAttrs);
+        blurProg = program(asset("blur.vert"), asset("blur.frag"), "aPos");
+        // 高斯權重 exp(-x²/18)，x＝-6…6；相鄰兩點合成一次線性取樣
+        {
+            float[] w = new float[7];
+            float sum = 0f;
+            for (int i = 0; i <= 6; i++) {
+                w[i] = (float) Math.exp(-i * i * 0.0555556);
+                sum += i == 0 ? w[i] : 2f * w[i];
+            }
+            blurW[0] = w[0] / sum;
+            for (int k = 0; k < 3; k++) {
+                float a = w[1 + k * 2], b = w[2 + k * 2];
+                blurW[1 + k] = (a + b) / sum;
+                blurO[k] = ((1 + k * 2) * a + (2 + k * 2) * b) / (a + b);
+            }
+        }
+        sprProg = program(quadVert, asset("spr.frag"), "aPos");
 
         quad = floats(8);
         quad.put(new float[]{0, 0, 1, 0, 0, 1, 1, 1}).position(0);
         wallPos = floats(12);
         wallUv = floats(8);
-        if (dynBuf == null) {
-            dynBuf = floats(GlassMesh.MAXV * DYN);
-            statBuf = floats(GlassMesh.MAXV * GlassMesh.STAT);
-            idxBuf = ByteBuffer.allocateDirect(mesh.idx.length * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
-        }
 
         int[] max = new int[1];
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, max, 0);
         Bitmap wall = WallBitmap.make(max[0] >= 2048 ? 2048 : 1024);
         wallTex = texture(wall, true);
-        // 給「自動」色調用的低解析度亮度圖（CPU 直接查，不必向 GPU 讀回畫面）
-        Bitmap mid = Bitmap.createScaledBitmap(wall, 256, 256, true);
-        Bitmap small = Bitmap.createScaledBitmap(mid, LUMA_N, LUMA_N, true);
-        int[] px = new int[LUMA_N * LUMA_N];
-        small.getPixels(px, 0, LUMA_N, 0, 0, LUMA_N, LUMA_N);
-        for (int i = 0; i < px.length; i++) {
-            luma[i] = (0.2126f * ((px[i] >> 16) & 255) + 0.7152f * ((px[i] >> 8) & 255) + 0.0722f * (px[i] & 255)) / 255f;
-        }
-        mid.recycle();
-        small.recycle();
         wall.recycle();
+        Bitmap one = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        one.eraseColor(0xFFFFFFFF);
+        white = tex(one);
+        one.recycle();
 
-        Bitmap label = Bitmap.createBitmap(384, 96, Bitmap.Config.ARGB_8888);
-        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
-        tp.setColor(0xFFFFFFFF);
-        tp.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        tp.setTextSize(60f);
-        tp.setTextAlign(Paint.Align.CENTER);
-        new Canvas(label).drawText("snell-glass", 192f, 66f, tp);
-        labelTex = texture(label, false);
-        label.recycle();
-
-        q0 = q1 = scene = null;
+        q1 = scene = null;
+        for (int i = 0; i < qb.length; i++) qb[i] = null;
         backdrop.init(this);
         lastNs = 0;
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
@@ -187,27 +182,15 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceChanged(GL10 unused, int width, int height) {
-        if (placed && H > 0) {
-            float k = height / (float) H;
-            for (int i = 0; i < 2; i++) {
-                cx[i] *= k;
-                cy[i] *= k;
-            }
-        }
         W = width;
         H = height;
         dpr = H / 720f;
-        if (!placed) {
-            cx[0] = W * 0.4f;
-            cy[0] = H * 0.5f;
-            cx[1] = W * 0.2f;
-            cy[1] = H * 0.3f;
-            placed = true;
-        }
-        q0 = target(q0, Math.max(1, W / 4), Math.max(1, H / 4));
-        q1 = target(q1, q0.w, q0.h);
+        int qw = Math.max(1, W / 4), qh = Math.max(1, H / 4);
+        q1 = target(q1, qw, qh);
+        for (int i = 0; i < qb.length; i++) qb[i] = target(qb[i], qw, qh);
         scene = target(scene, W, H);
         backdrop.resize(W, H);
+        ui.resize(W, H);
     }
 
     // ---------------------------------------------------------------- frame
@@ -220,30 +203,35 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         frames++;
         if (now - fpsNs > 1_000_000_000L) {
             if (fpsNs != 0) {
-                int fps = Math.round(frames * 1e9f / (now - fpsNs));
-                fpsListener.onFps(fps);
+                fps = Math.round(frames * 1e9f / (now - fpsNs));
                 if (Log.isLoggable(TAG, Log.DEBUG)) {
                     Log.d(TAG, "fps=" + fps + " cpuMs=" + (cpuNs / Math.max(1, frames) / 1e6f) + " drawMs="
-                            + (drawNs / Math.max(1, frames) / 1e6f) + " buildMs=" + (buildNs / Math.max(1, mesh.builds) / 1e6f)
-                            + " builds=" + mesh.builds + " count=" + mesh.count + " verts=" + mesh.vcount + " tris=" + mesh.icount / 3);
+                            + (drawNs / Math.max(1, frames) / 1e6f) + " bg=" + bgStyle);
                 }
             }
-            cpuNs = drawNs = buildNs = 0;
-            mesh.builds = 0;
+            cpuNs = drawNs = 0;
             fpsNs = now;
             frames = 0;
         }
+        long ms = System.currentTimeMillis();
+        if (ms - clockMs > 1000) {
+            clockMs = ms;
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            backdrop.clockMin = c.get(java.util.Calendar.HOUR_OF_DAY) * 60f + c.get(java.util.Calendar.MINUTE) + c.get(java.util.Calendar.SECOND) / 60f;
+        }
 
-        final float[] p = this.p;
-        final int count = p[Settings.MODE] > 0.5f ? 2 : 1;
+        ui.update(dt);
+        frameNo++;
 
-        // 背景流動與投影係數：旋轉 10°、輕微透視（右上遠、左下近），一個螢幕高對應 0.52 張貼圖
-        float ws = p[Settings.WALL_SPEED];
+        // 海報牆的流動與投影係數：旋轉 10°、輕微透視（右上遠、左下近），一個螢幕高對應 0.52 張貼圖
+        float ws = conf.flow;
         scrollU += 0.0055f * ws * dt;
         scrollV += 0.0095f * ws * dt;
         scrollU -= Math.floor(scrollU);
         scrollV -= Math.floor(scrollV);
-        {
+        bgStyle = conf.bg;
+        final boolean wallBg = bgStyle == Backdrop.WALL;
+        if (wallBg) {
             final float c = 0.9848f, s = 0.1736f, sc = 0.52f;
             float su = scrollU - 0.5f, sv = scrollV - 0.5f;
             float gwx = -0.14f / H, gwy = 0.26f / H;
@@ -252,143 +240,219 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             nx[0] = ax + su * gwx; nx[1] = bx + su * gwy; nx[2] = -(ax * W + bx * H) * 0.5f + su * w0;
             ny[0] = ay + sv * gwx; ny[1] = by + sv * gwy; ny[2] = -(ay * W + by * H) * 0.5f + sv * w0;
             wc[0] = gwx; wc[1] = gwy; wc[2] = w0;
-        }
-
-        // 按壓回饋：按住 OK 或撞到邊界的短脈衝
-        boolean interactive = p[Settings.PRESS] > 0.5f;
-        pulse = Math.max(0f, pulse - dt);
-        boolean down = interactive && (okHeld || pulse > 0f);
-        press = down ? Math.min(1f, press + dt / 0.07f) : Math.max(0f, press - dt / 0.18f);
-        float grow = 1f + PRESS_SCALE * press;
-
-        // 形狀大小
-        float bw = p[Settings.WIDTH] * dpr * 0.5f, bh = p[Settings.HEIGHT] * dpr * 0.5f;
-        float small = Math.min(bw, bh) * 0.62f;
-        hw[0] = bw;
-        hh[0] = bh;
-        hw[1] = small * 1.25f;
-        hh[1] = small;
-
-        // 位置：固定（滑順地移到指定位置）或 DVD 式彈跳
-        boolean fixed = p[Settings.MOTION] > 0.5f;
-        if (fixed) {
-            float tx = hw[0] + p[Settings.POS_X] * 0.01f * Math.max(0f, W - 2f * hw[0]);
-            float ty = hh[0] + p[Settings.POS_Y] * 0.01f * Math.max(0f, H - 2f * hh[0]);
-            float k = 1f - (float) Math.exp(-dt / 0.12f);
-            cx[0] += (tx - cx[0]) * k;
-            cy[0] += (ty - cy[0]) * k;
-            if (Math.abs(tx - cx[0]) < 0.05f) cx[0] = tx;
-            if (Math.abs(ty - cy[0]) < 0.05f) cy[0] = ty;
-        }
-        float speed = p[Settings.SPEED] * dpr;
-        float right = W * (1f - rightInset);
-        boolean bounced = false;
-        for (int i = fixed ? 1 : 0; i < count; i++) {
-            float sp = speed * (i == 0 ? 1f : 1.4f);
-            cx[i] += dx[i] * sp * dt;
-            cy[i] += dy[i] * sp * dt;
-            float xmin = hw[i], xmax = Math.max(xmin, right - hw[i]);
-            float ymin = hh[i], ymax = Math.max(ymin, H - hh[i]);
-            if (cx[i] < xmin && dx[i] < 0) { dx[i] = -dx[i]; bounced = true; }
-            if (cx[i] > xmax && dx[i] > 0) { dx[i] = -dx[i]; bounced = true; }
-            if (cy[i] < ymin && dy[i] < 0) { dy[i] = -dy[i]; bounced = true; }
-            if (cy[i] > ymax && dy[i] > 0) { dy[i] = -dy[i]; bounced = true; }
-        }
-        if (bounced && interactive) pulse = 0.14f;
-
-        // 海報牆以外的背景：先畫進一張和螢幕一樣大的貼圖（只畫玻璃附近），玻璃從那張取樣，座標就是螢幕座標
-        bgStyle = Math.round(p[Settings.BG]);
-        final boolean wallBg = bgStyle == Backdrop.WALL;
-        if (!wallBg) {
-            backdrop.update(bgStyle, dt, ws, p[Settings.HUE], cx[0] / W, cy[0] / H, bounced);
+        } else {
+            // 其他背景先畫進一張和螢幕一樣大的貼圖，玻璃從那張取樣，貼圖座標就是螢幕座標
+            backdrop.pv = conf.bgPar;
+            backdrop.sat = ui.bgSat;
+            if (ui.takePulse()) backdrop.pulse = 1f;
+            backdrop.update(bgStyle, dt, ws, ui.bgHue, ui.bgX, ui.bgY, ui.takeBounce());
             nx[0] = 1f / W; nx[1] = 0f; nx[2] = 0f;
             ny[0] = 0f; ny[1] = 1f / H; ny[2] = 0f;
             wc[0] = 0f; wc[1] = 0f; wc[2] = 1f;
         }
 
-        // 色調
-        int toneMode = Math.round(p[Settings.TONE]);
-        if (toneMode == 2) {
-            if (!toneInit || now - lastProbeNs > 150_000_000L) {
-                lastProbeNs = now;
-                float l = probeLuma();
-                if (!toneInit) toneDark = l < (TONE_TO_DARK + TONE_TO_LIGHT) * 0.5f;
-                else if (!toneDark && l < TONE_TO_DARK) toneDark = true;
-                else if (toneDark && l > TONE_TO_LIGHT) toneDark = false;
-                if (!toneInit) toneMix = toneDark ? 1f : 0f;
-                toneInit = true;
+        // 色調（每組各自）：「自動」看背景的亮度，帶一點遲滯
+        float luma = wallBg ? 0.35f : backdrop.luma();
+        for (int g = 0; g < Conf.GROUPS; g++) {
+            int mode = Math.round(conf.glass[g][Conf.G_TONE]);
+            if (mode == 2) {
+                if (!toneInit[g]) toneDark[g] = luma < (TONE_TO_DARK + TONE_TO_LIGHT) * 0.5f;
+                else if (!toneDark[g] && luma < TONE_TO_DARK) toneDark[g] = true;
+                else if (toneDark[g] && luma > TONE_TO_LIGHT) toneDark[g] = false;
+                float goal = toneDark[g] ? 1f : 0f;
+                if (!toneInit[g]) toneMix[g] = goal;
+                toneInit[g] = true;
+                toneMix[g] += (goal - toneMix[g]) * (1f - (float) Math.exp(-dt / 0.073f));
+                if (Math.abs(goal - toneMix[g]) < 0.004f) toneMix[g] = goal;
+            } else {
+                toneInit[g] = false;
+                toneMix[g] = mode == 1 ? 1f : 0f;
             }
-            float goal = toneDark ? 1f : 0f;
-            toneMix += (goal - toneMix) * (1f - (float) Math.exp(-dt / 0.073f));
-            if (Math.abs(goal - toneMix) < 0.004f) toneMix = goal;
-        } else {
-            toneInit = false;
-            toneMix = toneMode == 1 ? 1f : 0f;
         }
 
-        // 網格的原點：單片用玻璃中心（形狀不變就不必重建），兩片用兩者的中點
-        float gcx = count == 1 ? cx[0] : (cx[0] + cx[1]) * 0.5f, gcy = count == 1 ? cy[0] : (cy[0] + cy[1]) * 0.5f;
-        boolean perCorner = p[Settings.CORNERS] > 0.5f;
-        GlassMesh m = mesh;
-        m.count = count;
-        java.util.Arrays.fill(m.shape, 0f);
-        java.util.Arrays.fill(m.corner, 0f);
-        for (int i = 0; i < count; i++) {
-            float w2 = hw[i] * grow, h2 = hh[i] * grow;
-            m.shape[i * 4] = Math.round(cx[i] - gcx);       // 取整：兩片的相對位置沒變時不重建
-            m.shape[i * 4 + 1] = Math.round(cy[i] - gcy);
-            m.shape[i * 4 + 2] = w2;
-            m.shape[i * 4 + 3] = h2;
-            float lim = Math.min(w2, h2);
-            for (int k = 0; k < 4; k++) {
-                float r = (perCorner ? p[Settings.R_TL + k] : p[Settings.RADIUS]) * dpr;
-                m.corner[i * 4 + k] = Math.min(r, lim);
-            }
+        final ArrayList<Glass> glasses = ui.glasses;
+        boolean[] frosted = new boolean[Conf.GROUPS];
+        for (int i = 0; i < glasses.size(); i++) {
+            Glass g = glasses.get(i);
+            if (!g.visible || g.alpha <= 0.002f) continue;
+            sync(g, wallBg);
+            if (conf.glass[g.group][Conf.G_FROST] > 0.001f) frosted[g.group] = true;
         }
-        int tint = Settings.TINT_COLORS[clampI(Math.round(p[Settings.TINT]), 0, Settings.TINT_COLORS.length - 1)];
-        float tr = ((tint >> 16) & 255) / 255f, tg = ((tint >> 8) & 255) / 255f, tb = (tint & 255) / 255f;
-        float ta = (tint >>> 24) == 0 ? 0f : Math.max(0f, Math.min(1f, p[Settings.TINT_AMT]));
-        float frost = p[Settings.FROST];
-        double la = Math.toRadians(p[Settings.LIGHT]);
-        m.merge = count > 1 ? p[Settings.MERGE] * dpr : 0f;
-        m.bezel = p[Settings.BEZEL] * dpr;
-        m.depth = p[Settings.DEPTH] * dpr;
+        long cpuDone = System.nanoTime();
+        cpuNs += cpuDone - now;
+
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        final int srcTex = wallBg ? wallTex : scene.tex;
+        for (int i = 2; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
+        GLES20.glEnableVertexAttribArray(0);
+        GLES20.glEnableVertexAttribArray(1);
+        bound = 0;
+
+        if (!wallBg) {
+            bind(scene);
+            backdrop.draw(-1f);
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+
+        // 霧面：每組各自一張 1/4 解析度的模糊圖（模糊半徑不同），只處理那一組玻璃蓋到的地方
+        for (int grp = 0; grp < Conf.GROUPS; grp++) {
+            if (!frosted[grp]) continue;
+            float sigma = Math.max(conf.glass[grp][Conf.G_BLUR] * dpr, 0.5f);
+            float stepTexels = (2f * sigma / 4f) / 6f;
+            Target q0 = qb[grp];
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+            for (int i = 0; i < glasses.size(); i++) {
+                Glass g = glasses.get(i);
+                if (g.group != grp || !g.visible || g.alpha <= 0.002f) continue;
+                // 大片玻璃（抽屜、面板）停著不動時，模糊圖隔一格才更新一次：背景動得慢，看不出來，省下一半
+                boolean still = g.blurCx == g.cx && g.blurCy == g.cy && g.blurSigma == sigma && g.blurEpoch == epoch;
+                if (still && g.w * g.h > 0.08f * W * H && ((frameNo + i) & 1) == 0) continue;
+                g.blurCx = g.cx;
+                g.blurCy = g.cy;
+                g.blurSigma = sigma;
+                g.blurEpoch = epoch;
+                // 折射最遠偏移兩個邊寬，而邊寬不會超過圓角半徑；模糊核再往外 2σ
+                float maxR = Math.max(Math.max(g.r[0], g.r[1]), Math.max(g.r[2], g.r[3]));
+                float reach = Math.min(g.mesh.bezel, Math.max(maxR, 1f)) * 2f + sigma * 2.5f + 8f;
+                int sx = clampI((int) Math.floor((g.bx0 - reach) / 4f), 0, q0.w);
+                int sy = clampI((int) Math.floor((g.by0 - reach) / 4f), 0, q0.h);
+                int ex = clampI((int) Math.ceil((g.bx1 + reach) / 4f), 0, q0.w);
+                int ey = clampI((int) Math.ceil((g.by1 + reach) / 4f), 0, q0.h);
+                if (ex <= sx || ey <= sy) continue;
+                GLES20.glScissor(sx, sy, ex - sx, ey - sy);
+                bind(q0);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+                GLES20.glEnableVertexAttribArray(1);
+                drawWall(-1f);
+                GLES20.glDisableVertexAttribArray(1);
+                GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
+                GLES20.glUseProgram(blurProg.id);
+                GLES20.glUniform1i(blurProg.u("uTex"), 0);
+                GLES20.glUniform1f(blurProg.u("uYSign"), -1f);
+                GLES20.glUniform3fv(blurProg.u("uOffs"), 1, blurO, 0);
+                GLES20.glUniform4fv(blurProg.u("uW"), 1, blurW, 0);
+                bind(q1);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q0.tex);
+                GLES20.glUniform2f(blurProg.u("uStep"), stepTexels / q0.w, 0f);
+                GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, IDENT, 0);
+                GLES20.glUniform3f(blurProg.u("uOff"), 0f, 0f, 0f);
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+                // 第二趟順便做飽和度與染色（1/4 解析度做，比在玻璃的每個像素做便宜 16 倍）
+                grade(grp);
+                GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, colorM, 0);
+                GLES20.glUniform3fv(blurProg.u("uOff"), 1, colorOff, 0);
+                bind(q0);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q1.tex);
+                GLES20.glUniform2f(blurProg.u("uStep"), 0f, stepTexels / q0.h);
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            }
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+        }
+
+        // 背景
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, W, H);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+        GLES20.glEnableVertexAttribArray(1);
+        if (opaque[2] > 0f) {
+            // 被不透明玻璃整個蓋住的那一塊不貼：分成上、下、左、右四條
+            int ox = clampI(Math.round(opaque[0]), 0, W), oy = clampI(Math.round(opaque[1]), 0, H);
+            int ox1 = clampI(Math.round(opaque[0] + opaque[2]), 0, W), oy1 = clampI(Math.round(opaque[1] + opaque[3]), 0, H);
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+            if (oy > 0) { GLES20.glScissor(0, H - oy, W, oy); drawWall(1f); }
+            if (oy1 < H) { GLES20.glScissor(0, 0, W, H - oy1); drawWall(1f); }
+            if (ox > 0 && oy1 > oy) { GLES20.glScissor(0, H - oy1, ox, oy1 - oy); drawWall(1f); }
+            if (ox1 < W && oy1 > oy) { GLES20.glScissor(ox1, H - oy1, W - ox1, oy1 - oy); drawWall(1f); }
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+        } else {
+            drawWall(1f);
+        }
+        GLES20.glDisableVertexAttribArray(1);
+
+        // 介面
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        this.srcTex = srcTex;
+        ui.draw();
+        for (int i = 1; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        drawNs += System.nanoTime() - cpuDone;
+    }
+
+    private int srcTex;
+
+    /** 把樣式參數交給網格（有變才重建），再把網格放到螢幕上的位置：折射位移換成三組貼圖座標（紅光偏折比藍光少）。 */
+    private void sync(Glass g, boolean wallBg) {
+        final float[] p = conf.glass[g.group];
+        GlassMesh m = g.mesh;
+        m.count = 1;
+        m.shape[0] = 0f;
+        m.shape[1] = 0f;
+        m.shape[2] = g.w * 0.5f;
+        m.shape[3] = g.h * 0.5f;
+        float lim = Math.min(g.w, g.h) * 0.5f;
+        for (int k = 0; k < 4; k++) m.corner[k] = Math.min(g.r[k], lim);
+        int tint = Conf.TINT_COLORS[clampI(Math.round(p[Conf.G_TINT]), 0, Conf.TINT_COLORS.length - 1)];
+        double la = Math.toRadians(p[Conf.G_LIGHT]);
+        m.merge = 0f;
+        m.bezel = p[Conf.G_BEZEL] * dpr;
+        m.depth = p[Conf.G_DEPTH] * dpr;
         m.dpr = dpr;
-        m.ior = p[Settings.IOR];
-        m.profile = p[Settings.PROFILE];
-        m.tone = toneMix;
-        m.shine = p[Settings.SHINE];
+        m.ior = p[Conf.G_IOR];
+        m.profile = p[Conf.G_PROFILE];
+        m.tone = toneMix[g.group];
+        m.shine = p[Conf.G_SHINE];
         m.lightX = (float) Math.sin(la);
         m.lightY = (float) -Math.cos(la);
-        m.wash = p[Settings.WASH];
-        m.frost = frost;
-        m.tintA = ta;
-        m.tr = tr;
-        m.tg = tg;
-        m.tb = tb;
-        m.press = press;
-        m.pressR = Math.max(hw[0], hh[0]) * 2f * 0.6f;
-        long buildStart = System.nanoTime();
+        m.wash = p[Conf.G_WASH];
+        m.washFlat = p[Conf.G_WASH_FLAT];
+        m.rimSoft = p[Conf.G_RIM];
+        m.seam = p[Conf.G_SEAM];
+        m.frost = p[Conf.G_FROST];
+        m.tintA = (tint >>> 24) == 0 ? 0f : Math.max(0f, Math.min(1f, p[Conf.G_TINT_AMT]));
+        m.tr = ((tint >> 16) & 255) / 255f;
+        m.tg = ((tint >> 8) & 255) / 255f;
+        m.tb = (tint & 255) / 255f;
+        m.press = 0f;
         boolean rebuilt = m.update();
-        buildNs += System.nanoTime() - buildStart;
+        if (g.dyn == null) {
+            g.dyn = new float[g.maxV * DYN];
+            g.dynBuf = floats(g.maxV * DYN);
+            g.statBuf = floats(g.maxV * GlassMesh.STAT);
+            g.idxBuf = ByteBuffer.allocateDirect(m.idx.length * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+            rebuilt = true;
+        }
+        // 頂點資料放在 GPU 的緩衝區：有變才上傳，不必每格整份交給驅動
+        if (g.vboEpoch != epoch) {
+            GLES20.glGenBuffers(3, g.vbo, 0);
+            g.vboEpoch = epoch;
+            rebuilt = true;
+        }
         if (rebuilt) {
-            statBuf.position(0);
-            statBuf.put(m.stat, 0, m.vcount * GlassMesh.STAT);
-            idxBuf.position(0);
-            idxBuf.put(m.idx, 0, m.icount);
+            g.statBuf.position(0);
+            g.statBuf.put(m.stat, 0, m.vcount * GlassMesh.STAT).position(0);
+            g.idxBuf.position(0);
+            g.idxBuf.put(m.idx, 0, m.icount).position(0);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, g.vbo[1]);
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, m.vcount * GlassMesh.STAT * 4, g.statBuf, GLES20.GL_STATIC_DRAW);
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, g.vbo[2]);
+            GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, m.icount * 2, g.idxBuf, GLES20.GL_STATIC_DRAW);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
         }
-        if (count > 1) {   // 原點取整造成的小數差補回來
-            gcx = cx[0] - m.shape[0];
-            gcy = cy[0] - m.shape[1];
-        }
-
-        // 每格：把網格放到螢幕上，並把折射位移換成三組貼圖座標（紅光偏折比藍光少）
-        float disp = p[Settings.DISPERSION];
-        float kr = 1f + disp, kb = 1f - disp, iW = 1f / W, iH = 1f / H;
+        float disp = p[Conf.G_DISP];
+        if (!rebuilt && !wallBg && g.lcx == g.cx && g.lcy == g.cy && g.lscale == g.scale && g.ldisp == disp) return;
+        g.lcx = g.cx;
+        g.lcy = g.cy;
+        g.lscale = g.scale;
+        g.ldisp = disp;
+        float kr = 1f + disp, kb = 1f - disp, iW = 1f / W, iH = 1f / H, sc = g.scale;
         float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
-        final float[] d = dyn;
+        final float[] d = g.dyn;
         for (int v = 0, o = 0; v < m.vcount; v++, o += DYN) {
-            float x = gcx + m.lx[v], y = gcy + m.ly[v], sx = m.sx[v], sy = m.sy[v];
+            float x = g.cx + m.lx[v] * sc, y = g.cy + m.ly[v] * sc, sx = m.sx[v], sy = m.sy[v];
             float iw = 1f / (wc[0] * x + wc[1] * y + wc[2]);
             d[o] = (x * iW * 2f - 1f) * iw;
             d[o + 1] = (1f - y * iH * 2f) * iw;
@@ -412,164 +476,169 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             if (y < by0) by0 = y;
             if (y > by1) by1 = y;
         }
-        dynBuf.position(0);
-        dynBuf.put(d, 0, m.vcount * DYN);
-        long cpuDone = System.nanoTime();
-        cpuNs += cpuDone - now;
-
-        GLES20.glDisable(GLES20.GL_BLEND);
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        final int srcTex = wallBg ? wallTex : scene.tex;
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
-        for (int i = 2; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
-        GLES20.glEnableVertexAttribArray(0);
-        GLES20.glEnableVertexAttribArray(1);
-
-        // 海報牆以外的背景：幾何只畫一次，畫進全解析度的貼圖；螢幕、霧面的小圖、玻璃的取樣都從這張貼圖來。
-        // 以前螢幕、小圖、玻璃取樣各畫一次：頂點多的樣式（上萬個頂點）等於每格處理三遍
-        if (!wallBg) {
-            bind(scene);
-            backdrop.draw(-1f);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
-        }
-
-        // 霧面：整面牆畫到 1/4 解析度，再做兩次可分離模糊（只算玻璃附近）
-        if (frost > 0.001f) {
-            float sigma = Math.max(p[Settings.BLUR] * dpr, 0.5f);
-            float reach = m.bezel * 2f + sigma * 4f + 8f;
-            int sx = clampI((int) Math.floor((bx0 - reach) / 4f), 0, q0.w);
-            int sy = clampI((int) Math.floor((by0 - reach) / 4f), 0, q0.h);
-            int ex = clampI((int) Math.ceil((bx1 + reach) / 4f), 0, q0.w);
-            int ey = clampI((int) Math.ceil((by1 + reach) / 4f), 0, q0.h);
-            GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
-            GLES20.glScissor(sx, sy, Math.max(1, ex - sx), Math.max(1, ey - sy));
-
-            bind(q0);
-            drawWall(-1f);
-
-            GLES20.glDisableVertexAttribArray(1);
-            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
-            float stepTexels = (2f * sigma / 4f) / 6f;
-            GLES20.glUseProgram(blurProg.id);
-            GLES20.glUniform1i(blurProg.u("uTex"), 0);
-            rect(blurProg, 0, 0, W, H, -1f);
-            bind(q1);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q0.tex);
-            GLES20.glUniform2f(blurProg.u("uStep"), stepTexels / q0.w, 0f);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-            bind(q0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q1.tex);
-            GLES20.glUniform2f(blurProg.u("uStep"), 0f, stepTexels / q0.h);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
-            GLES20.glEnableVertexAttribArray(1);
-        }
-
-        // 背景
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(0, 0, W, H);
-        drawWall(1f);
-
-        // 玻璃網格
-        Prog g = frost > 0.001f ? meshFrostProg : meshProg;
-        GLES20.glUseProgram(g.id);
-        GLES20.glUniform1i(g.u("uWall"), 0);
-        if (frost > 0.001f) {
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q0.tex);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glUniform1i(g.u("uBlur"), 1);
-        }
-        // 飽和度與染色合成一個 3×3 矩陣加位移（兩者對顏色都是線性的）
-        float sat = p[Settings.SATURATION];
-        float keep = 1f - 0.88f * ta;
-        float[] lumaW = {0.2126f, 0.7152f, 0.0722f}, tintC = {tr, tg, tb};
-        for (int row = 0; row < 3; row++) {
-            float rc = keep * (1f - sat) + ta * (0.4f * tintC[row] - 0.12f);
-            for (int col = 0; col < 3; col++) {
-                colorM[col * 3 + row] = rc * lumaW[col] + (row == col ? keep * sat : 0f);
-            }
-        }
-        GLES20.glUniformMatrix3fv(g.u("uM"), 1, false, colorM, 0);
-        GLES20.glUniform3f(g.u("uOff"), 0.72f * ta * tr, 0.72f * ta * tg, 0.72f * ta * tb);
-
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        for (int i = 2; i < 7; i++) GLES20.glEnableVertexAttribArray(i);
-        int stride = DYN * 4;
-        dynBuf.position(0);
-        GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, stride, dynBuf);
-        for (int i = 0; i < 4; i++) {
-            dynBuf.position(3 + i * 2);
-            GLES20.glVertexAttribPointer(1 + i, 2, GLES20.GL_FLOAT, false, stride, dynBuf);
-        }
-        int sstride = GlassMesh.STAT * 4;
-        statBuf.position(0);
-        GLES20.glVertexAttribPointer(5, 4, GLES20.GL_FLOAT, false, sstride, statBuf);
-        statBuf.position(4);
-        GLES20.glVertexAttribPointer(6, 2, GLES20.GL_FLOAT, false, sstride, statBuf);
-        idxBuf.position(0);
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, m.icount, GLES20.GL_UNSIGNED_SHORT, idxBuf);
-        for (int i = 1; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
-
-        // 玻璃上的字
-        float lh = 34f * dpr, lw = lh * 4f;
-        if (p[Settings.LABEL] < 0.5f && hh[0] * 2f > lh * 1.6f && hw[0] * 2f > lw * 1.15f) {
-            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
-            GLES20.glUseProgram(labelProg.id);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, labelTex);
-            GLES20.glUniform1i(labelProg.u("uTex"), 0);
-            float c = 0.07f + 0.93f * toneMix;
-            GLES20.glUniform4f(labelProg.u("uColor"), c, c, c, 0.92f);
-            rect(labelProg, cx[0] - lw * grow * 0.5f, cy[0] - lh * grow * 0.5f, lw * grow, lh * grow, 1f);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        }
-        drawPanel(dt);
-        GLES20.glDisable(GLES20.GL_BLEND);
-        drawNs += System.nanoTime() - cpuDone;
+        g.bx0 = bx0; g.by0 = by0; g.bx1 = bx1; g.by1 = by1;
+        g.dynBuf.position(0);
+        g.dynBuf.put(d, 0, m.vcount * DYN).position(0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, g.vbo[0]);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, m.vcount * DYN * 4, g.dynBuf, GLES20.GL_DYNAMIC_DRAW);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
     }
 
-    /** 設定面板：內容有變才重新上傳；顯示與隱藏是淡入淡出加一點橫移。混色已開啟、屬性 0 可用。 */
-    private void drawPanel(float dt) {
-        Bitmap bmp = panelBmp;
-        if (bmp == null) return;
-        float goal = panelShown ? 1f : 0f;
-        panelA += (goal - panelA) * (1f - (float) Math.exp(-dt / 0.07f));
-        if (Math.abs(goal - panelA) < 0.004f) panelA = goal;
-        if (panelA <= 0f) return;
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, panelTex);
-        if (panelDirty) {
-            panelDirty = false;
-            synchronized (panelLock) {
-                if (panelTex == 0 || bmp.getWidth() != panelTexW || bmp.getHeight() != panelTexH) {
-                    if (panelTex == 0) {
-                        int[] id = new int[1];
-                        GLES20.glGenTextures(1, id, 0);
-                        panelTex = id[0];
-                    }
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, panelTex);
-                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-                    panelTexW = bmp.getWidth();
-                    panelTexH = bmp.getHeight();
-                } else {
-                    GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp);
-                }
-            }
+    // ---------------------------------------------------------------- 給介面用的畫法（只能在 ui.draw() 裡呼叫）
+
+    /** 畫一片玻璃（先前已在 ui.glasses 裡且 visible）。 */
+    void glass(Glass g) {
+        if (g.dyn == null || g.alpha <= 0.002f) return;
+        final float[] p = conf.glass[g.group];
+        boolean frost = p[Conf.G_FROST] > 0.001f;
+        if (bound != 2) {
+            for (int i = 1; i < 7; i++) GLES20.glEnableVertexAttribArray(i);
+            bound = 2;
         }
-        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
-        GLES20.glUseProgram(panelProg.id);
-        GLES20.glUniform1i(panelProg.u("uTex"), 0);
-        GLES20.glUniform1f(panelProg.u("uAlpha"), panelA);
-        rect(panelProg, panelX * W + (1f - panelA) * panelW * W * 0.25f, panelY * H, panelW * W, panelH * H, 1f);
+        int stride = DYN * 4;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, g.vbo[0]);
+        GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, stride, 0);
+        for (int i = 0; i < 4; i++) GLES20.glVertexAttribPointer(1 + i, 2, GLES20.GL_FLOAT, false, stride, (3 + i * 2) * 4);
+        int sstride = GlassMesh.STAT * 4;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, g.vbo[1]);
+        GLES20.glVertexAttribPointer(5, 4, GLES20.GL_FLOAT, false, sstride, 0);
+        GLES20.glVertexAttribPointer(6, 2, GLES20.GL_FLOAT, false, sstride, 16);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, g.vbo[2]);
+        // 邊緣：三色各取一次＋霧面；平坦的內部：只要一次取樣（全霧）或兩次
+        GlassMesh mm = g.mesh;
+        if (mm.iEdge > 0) {
+            useGlass(frost ? meshFrostProg : meshProg, g, frost);
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.iEdge, GLES20.GL_UNSIGNED_SHORT, 0);
+        }
+        if (mm.icount > mm.iEdge) {
+            boolean fast = p[Conf.G_FROST] > 0.999f && g.alpha > 0.999f && g.haze < 0.001f;
+            useGlass(!frost ? innerProg : fast ? innerFastProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg, g, frost);
+            boolean opaque = g.alpha > 0.999f;     // 內部整片不透明：不必混色
+            if (opaque) GLES20.glDisable(GLES20.GL_BLEND);
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.icount - mm.iEdge, GLES20.GL_UNSIGNED_SHORT, mm.iEdge * 2);
+            if (opaque) GLES20.glEnable(GLES20.GL_BLEND);
+        }
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+
+    private void useGlass(Prog pr, Glass g, boolean frost) {
+        final float[] p = conf.glass[g.group];
+        GLES20.glUseProgram(pr.id);
+        GLES20.glUniform1i(pr.u("uWall"), 0);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+        if (frost) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, qb[g.group].tex);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glUniform1i(pr.u("uBlur"), 1);
+        }
+        grade(g.group);
+        GLES20.glUniformMatrix3fv(pr.u("uM"), 1, false, colorM, 0);
+        GLES20.glUniform3fv(pr.u("uOff"), 1, colorOff, 0);
+        GLES20.glUniform2f(pr.u("uFx"), g.haze, g.alpha);
+    }
+
+    /** 這一組的飽和度與染色合成一個 3×3 矩陣加位移（兩者對顏色都是線性的），寫進 colorM / colorOff。 */
+    private void grade(int group) {
+        final float[] p = conf.glass[group];
+        int tint = Conf.TINT_COLORS[clampI(Math.round(p[Conf.G_TINT]), 0, Conf.TINT_COLORS.length - 1)];
+        float ta = (tint >>> 24) == 0 ? 0f : Math.max(0f, Math.min(1f, p[Conf.G_TINT_AMT]));
+        float[] tintC = {((tint >> 16) & 255) / 255f, ((tint >> 8) & 255) / 255f, (tint & 255) / 255f};
+        float sat = p[Conf.G_SAT], keep = 1f - 0.88f * ta;
+        float[] lumaW = {0.2126f, 0.7152f, 0.0722f};
+        for (int row = 0; row < 3; row++) {
+            float rc = keep * (1f - sat) + ta * (0.4f * tintC[row] - 0.12f);
+            for (int col = 0; col < 3; col++) colorM[col * 3 + row] = rc * lumaW[col] + (row == col ? keep * sat : 0f);
+            colorOff[row] = 0.72f * ta * tintC[row];
+        }
+    }
+
+    /** 這一組玻璃目前偏暗色調的程度（0 亮、1 暗）：上面的字可以跟著選顏色。 */
+    float tone(int group) {
+        return toneMix[group];
+    }
+
+    /** 貼圖畫在 (x, y, w, h)（像素），乘上顏色（非預乘的 r g b 與透明度）。 */
+    void sprite(Tex t, float x, float y, float w, float h, float r, float g, float b, float a) {
+        if (t == null || t.epoch != epoch || a <= 0.003f) return;
+        if (bound != 1) {
+            for (int i = 1; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
+            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
+            GLES20.glUseProgram(sprProg.id);
+            GLES20.glUniform1i(sprProg.u("uTex"), 0);
+            GLES20.glUniform4f(sprProg.u("uView"), 0, 0, W, H);
+            GLES20.glUniform1f(sprProg.u("uYSign"), 1f);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            bound = 1;
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t.id);
+        GLES20.glUniform4f(sprProg.u("uQuad"), x, y, w, h);
+        GLES20.glUniform4f(sprProg.u("uColor"), r * a, g * a, b * a, a);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
     }
 
-    /** 整個畫面的海報牆：四個角的位置與貼圖座標由 CPU 算，透視交給齊次座標內插。 */
+    void sprite(Tex t, float x, float y, float w, float h, float a) {
+        sprite(t, x, y, w, h, 1f, 1f, 1f, a);
+    }
+
+    /** 純色矩形。 */
+    void fill(float x, float y, float w, float h, float r, float g, float b, float a) {
+        sprite(white, x, y, w, h, r, g, b, a);
+    }
+
+    /** 之後只畫在這個矩形裡（像素，由上往下）；[w] ≤ 0 取消。 */
+    void clip(float x, float y, float w, float h) {
+        if (w <= 0f) {
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+            return;
+        }
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        GLES20.glScissor(Math.round(x), Math.round(H - y - h), Math.max(0, Math.round(w)), Math.max(0, Math.round(h)));
+    }
+
+    // ---------------------------------------------------------------- 貼圖
+
+    /** 由一張圖建貼圖（線性取樣、不重複）。圖本身呼叫端自己留或回收。 */
+    Tex tex(Bitmap bmp) {
+        Tex t = new Tex();
+        upload(t, bmp);
+        return t;
+    }
+
+    /** 換掉貼圖的內容（大小不同、或 GL 環境重建過，就整張重建）。 */
+    void upload(Tex t, Bitmap bmp) {
+        if (t.epoch == epoch && t.id != 0 && t.w == bmp.getWidth() && t.h == bmp.getHeight()) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t.id);
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp);
+            return;
+        }
+        if (t.epoch != epoch || t.id == 0) {
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            t.id = id[0];
+            t.epoch = epoch;
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t.id);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        t.w = bmp.getWidth();
+        t.h = bmp.getHeight();
+    }
+
+    void free(Tex t) {
+        if (t == null || t.epoch != epoch || t.id == 0) return;
+        GLES20.glDeleteTextures(1, new int[]{t.id}, 0);
+        t.id = 0;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** 整個畫面的背景：四個角的位置與貼圖座標由 CPU 算，透視交給齊次座標內插。 */
     private void drawWall(float ySign) {
         for (int i = 0; i < 4; i++) {
             float x = (i & 1) == 0 ? 0f : W, y = i < 2 ? 0f : H;
@@ -590,25 +659,6 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 0, wallUv);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
     }
-
-    /** 玻璃後方的平均亮度：在 CPU 上對低解析度亮度圖取 8×8 個點。 */
-    private float probeLuma() {
-        if (bgStyle != Backdrop.WALL) return backdrop.luma();
-        float sum = 0f;
-        for (int j = 0; j < 8; j++) {
-            for (int i = 0; i < 8; i++) {
-                float x = cx[0] + hw[0] * ((i + 0.5f) / 4f - 1f), y = cy[0] + hh[0] * ((j + 0.5f) / 4f - 1f);
-                float iw = 1f / (wc[0] * x + wc[1] * y + wc[2]);
-                float u = (nx[0] * x + nx[1] * y + nx[2]) * iw, v = (ny[0] * x + ny[1] * y + ny[2]) * iw;
-                u -= Math.floor(u);
-                v -= Math.floor(v);
-                sum += luma[Math.min(LUMA_N - 1, (int) (v * LUMA_N)) * LUMA_N + Math.min(LUMA_N - 1, (int) (u * LUMA_N))];
-            }
-        }
-        return sum / 64f;
-    }
-
-    // ---------------------------------------------------------------- helpers
 
     private static FloatBuffer floats(int n) {
         return ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();

@@ -47,7 +47,7 @@ final class Backdrop {
     int style = WALL;
 
     private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg, rampProg;
-    private int noiseTex, dotTex, auxTex, lutTex;
+    private int noiseTex, dotTex, auxTex, lutTex, bandTex;
     /** 色表（RAMP 與扭曲色帶用）：每格可換，離線預覽也讀這份。 */
     byte[] lutData;
     int lutW, lutH;
@@ -81,7 +81,7 @@ final class Backdrop {
     private ShortBuffer spIb;
     private int spIn;
     private final float[] spBg = new float[3], spFg = new float[3];
-    private float spCos = 1f, spSin;
+    private float spCos = 1f, spSin, spTurns, spWide;   // 幾何是照哪組參數建的（參數變了要重建）
 
     // 網格漸層的格子
     private static final int GX = 128, GY = 72;
@@ -136,7 +136,30 @@ final class Backdrop {
         texProg = host.program("#define TEXADD\n" + vs, "#define TEXADD\n#define DITHER\n" + fs, "aPos", "aCol", "aUv");
         grainProg = host.program(vs, "#define GRAIN\n#define DITHER\n" + fs, "aPos", "aCol", "aUv");
         String rf = host.asset("ramp.frag");
-        warpProg = host.program(host.asset("warp.vert"), rf, "aPos");
+        warpProg = host.program(host.asset("warp.vert"), host.asset("warp.frag"), "aPos");
+        // 扭曲色帶的帶狀值：一個週期的 sin·cos，重複貼。頂點只內插平滑的扭曲座標，色帶的形狀逐像素查這張
+        {
+            final int bn = 512;
+            byte[] band = new byte[bn * bn];
+            for (int j = 0; j < bn; j++) {
+                double cy = Math.cos((j + 0.5) * TAU / bn);
+                for (int i = 0; i < bn; i++) {
+                    double m = (0.3927 + 0.5 * Math.sin((i + 0.5) * TAU / bn) * cy) * 3.0;
+                    band[j * bn + i] = (byte) Math.round(255.0 * Math.max(0.0, Math.min(1.0, (m + 0.5) / 3.5)));
+                }
+            }
+            int[] bid = new int[1];
+            GLES20.glGenTextures(1, bid, 0);
+            bandTex = bid[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bandTex);
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, bn, bn, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(band));
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
+        }
         rampProg = host.program("#define SPRITE\n" + vs, rf, "aPos", "aCol", "aUv");
         auxTex = 0;
         lutTex = 0;
@@ -276,26 +299,28 @@ final class Backdrop {
         fy = focusY;
 
         if (style == SPIRAL) {
+            if (W > 0 && (par(0) != spTurns || par(1) != spWide)) buildSpiral();
             double ph = (at * 0.2 + ripple * 0.8) % TAU;
             spCos = (float) Math.cos(ph);
             spSin = (float) Math.sin(ph);
             toned(hslGl(0f, 0.85f, 0.09f), spBg);
-            toned(hslGl(15f, 0.75f, 0.50f), spFg);
+            toned(hslGl(par(3), 0.75f, par(2)), spFg);
         } else if (style == MESH) {
             meshParams();
         } else if (style == WARP) {
             mgT[0] = (float) ((7.375 + at * 0.03125) % 64.0);
             mgT[1] = (float) ((7.375 + at * 0.03125) % TAU);
-            mgT[2] = 0.25f + 0.15f * pulse;
-            mgT[3] = 0.8f;
+            mgT[2] = par(0) + 0.15f * pulse;
+            mgT[3] = par(1);
+            final float half = Math.max(0.05f, par(2)) * 0.5f, spread = par(3);   // 色帶交界的半寬（m 的單位）
             System.arraycopy(hslGl(0f, 0.7f, 0.10f), 0, mgC, 0, 3);
             System.arraycopy(hslGl(0f, 0.95f, 0.70f), 0, mgC, 3, 3);
-            System.arraycopy(hslGl(12f, 0.85f, 0.32f), 0, mgC, 6, 3);
-            System.arraycopy(hslGl(-10f, 1f, 0.58f), 0, mgC, 9, 3);
+            System.arraycopy(hslGl(12f * spread, 0.85f, 0.32f), 0, mgC, 6, 3);
+            System.arraycopy(hslGl(-10f * spread, 1f, 0.58f), 0, mgC, 9, 3);
             // 色表：四個顏色之間的分段與高光壓縮，逐像素查（頂點只內插平滑的 m，色帶邊緣才不會變成一格一格）
             final float[] o = rgb;
             for (int i = 0; i < 256; i++) {
-                float m = i / 255f * 3.5f - 0.5f, a = sstep(0f, 1f, m), bb = sstep(1f, 2f, m), cc = sstep(2f, 3f, m);
+                float m = i / 255f * 3.5f - 0.5f, a = sstep(0.5f - half, 0.5f + half, m), bb = sstep(1.5f - half, 1.5f + half, m), cc = sstep(2.5f - half, 2.5f + half, m);
                 for (int c = 0; c < 3; c++) {
                     float f = mgC[c] + (mgC[3 + c] - mgC[c]) * a;
                     f += (mgC[6 + c] - f) * bb;
@@ -342,8 +367,11 @@ final class Backdrop {
             if (warp) {
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex);
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bandTex);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
                 GLES20.glUniform1i(gp.u("uTex"), 1);
+                GLES20.glUniform1i(gp.u("uM"), 2);
             } else {
                 GLES20.glUniform2fv(gp.u("uP"), 5, mgP, 0);
                 GLES20.glUniform3fv(gp.u("uC"), 5, mgC, 0);
@@ -664,20 +692,25 @@ final class Backdrop {
      * 半徑涵蓋螢幕對角線（焦點在哪裡都夠），每一段的弦高誤差不到 0.1 像素。
      */
     private void buildSpiral() {
-        float u = H / 5.6f, q = u / (float) TAU;
-        double rMax = Math.hypot(W, H), sEnd = TAU * (rMax / u + 0.25);
+        // 「圈數」與「條紋粗細」（條紋在中心線內外各佔幾圈，預設 ¼）；螺旋不是目前的樣式時也可能被叫到，直接讀它的參數
+        spTurns = pv[SPIRAL][0];
+        spWide = pv[SPIRAL][1];
+        final float turns = Math.max(2f, Math.min(12f, spTurns)), wide = Math.max(0.05f, Math.min(0.45f, spWide));
+        final double t0 = -TAU * wide;
+        float u = H / turns, q = u / (float) TAU;
+        double rMax = Math.hypot(W, H), sEnd = TAU * (rMax / u + wide);
         int n = 0;
-        for (double t = -Math.PI / 2; ; ) {
+        for (double t = t0; ; ) {
             n++;
             if (t >= sEnd) break;
-            t = Math.min(sEnd, t + step(u * 0.25 + q * t));
+            t = Math.min(sEnd, t + step(u * (double) wide + q * t));
         }
         float[] v = new float[n * 4 * 6];
         short[] idx = new short[(n - 1) * 18];
         int o = 0, ic = 0, i = 0;
-        for (double t = -Math.PI / 2; ; i++) {
+        for (double t = t0; ; i++) {
             float cx = (float) Math.cos(-t), cy = (float) Math.sin(-t);
-            float ro = u * 0.25f + q * (float) t, ri = q * (float) t - u * 0.25f;
+            float ro = u * wide + q * (float) t, ri = q * (float) t - u * wide;
             boolean cap = ri <= 0.5f;   // 最裡面半圈：內側就是中心點
             o = sv(v, o, cx * (ro + 0.5f), cy * (ro + 0.5f), 0f);
             o = sv(v, o, cx * Math.max(0f, ro - 0.5f), cy * Math.max(0f, ro - 0.5f), 1f);
@@ -692,11 +725,14 @@ final class Backdrop {
                 }
             }
             if (t >= sEnd) break;
-            t = Math.min(sEnd, t + step(u * 0.25 + q * t));
+            t = Math.min(sEnd, t + step(u * (double) wide + q * t));
         }
-        spVb = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        // 拉滑桿時會連續重建：緩衝區夠大就沿用
+        if (spVb == null || spVb.capacity() < v.length) spVb = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        spVb.clear();
         spVb.put(v).position(0);
-        spIb = ByteBuffer.allocateDirect(ic * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+        if (spIb == null || spIb.capacity() < ic) spIb = ByteBuffer.allocateDirect(ic * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
+        spIb.clear();
         spIb.put(idx, 0, ic).position(0);
         spIn = ic;
     }
@@ -753,21 +789,22 @@ final class Backdrop {
     private void meshParams() {
         mgT[0] = (float) phase(1.0);
         mgT[1] = (float) phase(0.2);
-        mgT[2] = 0.12f + 0.25f * pulse;
-        mgT[3] = 0.8f;
+        final float spread = par(2), pull = par(3);
+        mgT[2] = par(0) + 0.25f * pulse;
+        mgT[3] = par(1);
         for (int i = 0; i < 5; i++) {
             double a = i * 0.37, b = 0.6 + ((i / 3.0) % 1.0) * 0.9, c = 0.8 + (((i + 1) / 4.0) % 1.0);
             mgP[i * 2] = (float) (0.5 + 0.5 * Math.sin(phase(b) + a));
             mgP[i * 2 + 1] = (float) (0.5 + 0.5 * Math.cos(phase(c) + a * 1.5));
         }
         // 主色那一團被焦點輕輕吸過去
-        mgP[0] += (fx - mgP[0]) * 0.35f;
-        mgP[1] += (fy - mgP[1]) * 0.35f;
+        mgP[0] += (fx - mgP[0]) * pull;
+        mgP[1] += (fy - mgP[1]) * pull;
         // 調色盤：主色、深色、鄰近色、淡色、深的互補色
         System.arraycopy(hslGl(0f, 0.85f, 0.52f + 0.06f * pulse), 0, mgC, 0, 3);
-        System.arraycopy(hslGl(25f, 0.7f, 0.13f), 0, mgC, 3, 3);
-        System.arraycopy(hslGl(-45f, 0.8f, 0.46f), 0, mgC, 6, 3);
-        System.arraycopy(hslGl(15f, 0.55f, 0.74f), 0, mgC, 9, 3);
-        System.arraycopy(hslGl(200f, 0.45f, 0.16f), 0, mgC, 12, 3);
+        System.arraycopy(hslGl(25f * spread, 0.7f, 0.13f), 0, mgC, 3, 3);
+        System.arraycopy(hslGl(-45f * spread, 0.8f, 0.46f), 0, mgC, 6, 3);
+        System.arraycopy(hslGl(15f * spread, 0.55f, 0.74f), 0, mgC, 9, 3);
+        System.arraycopy(hslGl(200f * spread, 0.45f, 0.16f), 0, mgC, 12, 3);
     }
 }

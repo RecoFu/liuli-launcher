@@ -31,9 +31,8 @@ void main() {
     uv.y += uT.w / fi * cos(uT.y + fi * uv.x);
   }
   vec2 cs = uv * 0.85;
-  float m = (0.3927 + 0.5 * sin(cs.x) * cos(cs.y)) * 3.0;
   // m is smooth, so it interpolates well; the colour bands are looked up per pixel (ramp.frag)
-  vUv = vec2((m + 0.5) / 3.5, 0.5);
+  vUv = cs * 0.15915494;   // one period of sin/cos = one repeat of the band texture
   vN = aPos * uView.xy;
   gl_Position = vec4(aPos.x * 2.0 - 1.0, (1.0 - aPos.y * 2.0) * uView.z, 0.0, 1.0);
 }

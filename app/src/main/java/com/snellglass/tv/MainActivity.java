@@ -1,88 +1,202 @@
 package com.snellglass.tv;
 
 import android.app.Activity;
-import android.content.SharedPreferences;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 
+import java.util.List;
+
 /**
- * 遙控器：上下切換項目、左右改變數值、OK 按壓玻璃（或觸發「全部重設」）、
- * 返回鍵隱藏面板（面板隱藏時再按一次離開）、選單鍵切換面板。
+ * 只負責和系統打交道：建立 GL 圖層、把按鍵轉給介面（Launcher，在 GL 執行緒）、開 App、載入 App 清單與天氣。
+ * 測試用：adb shell am start -n com.snellglass.tv/.MainActivity --es do settings|drawer|home [--ei bg 樣式編號]
  */
 public class MainActivity extends Activity {
-    private static final float PANEL_FRAC = 0.29f, MARGIN_FRAC = 0.022f;
-
     private FrameLayout root;
     private GLSurfaceView glView;
     private GlassRenderer renderer;
-    private SettingsPanelView panel;
-    private Settings settings;
-    private SharedPreferences prefs;
-    private boolean panelShown = true;
-    private boolean backConsumed;
+    private Launcher ui;
+    private Conf conf;
+    private Weather weather;
     private int appliedQuality = -1;
+    private boolean loading;
+
+    private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            reloadApps();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
-        prefs = getSharedPreferences("glass", MODE_PRIVATE);
-        settings = new Settings();
-        settings.load(prefs);
+        conf = new Conf();
+        conf.load(getSharedPreferences("launcher", MODE_PRIVATE));
 
         root = new FrameLayout(this);
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(2);
         glView.setPreserveEGLContextOnPause(true);
-        renderer = new GlassRenderer(this, fps -> runOnUiThread(() -> panel.setFps(fps)));
-        // GL 圖層放在視窗上面並整個蓋住：系統合成器就只剩一個圖層要合成。
-        // 這台電視的圖層全部由 GPU 合成，視窗那一層多一次全螢幕混色，實測光斑背景 54 → 60fps。設定面板因此改畫在 GL 裡。
+        renderer = new GlassRenderer(this, conf);
+        ui = new Launcher(this, renderer, conf);
+        renderer.ui = ui;
+        // GL 圖層放在視窗上面並整個蓋住：系統合成器就只剩一個圖層要合成（這台電視的圖層全部由 GPU 合成）
         glView.setZOrderOnTop(true);
         glView.setRenderer(renderer);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         root.addView(glView, new FrameLayout.LayoutParams(-1, -1));
-
-        panel = new SettingsPanelView(this, settings);
-        panel.sink = renderer::setPanel;
-        root.addView(panel);
         setContentView(root);
-
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l == or - ol && b - t == ob - ot) return;
-            int w = r - l, h = b - t;
-            int m = Math.round(w * MARGIN_FRAC);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.round(w * PANEL_FRAC), h - 2 * m, Gravity.END | Gravity.TOP);
-            lp.setMargins(m, m, m, m);
-            renderer.setPanelRect((w - m - lp.width) / (float) w, m / (float) h, lp.width / (float) w, lp.height / (float) h);
-            root.post(() -> {
-                panel.setLayoutParams(lp);
-                applyQuality(true);
-            });
+            if (r - l != or - ol || b - t != ob - ot) root.post(() -> applyQualityNow(true));
         });
 
-        push();
-        renderer.rightInset = PANEL_FRAC + MARGIN_FRAC * 2f;
+        weather = new Weather(now -> glView.queueEvent(() -> ui.setWeather(now)));
+        weather.setCity(conf.city);
+
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_PACKAGE_ADDED);
+        f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        f.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        f.addDataScheme("package");
+        registerReceiver(pkgReceiver, f);
+        reloadApps();
+        debug(getIntent());
     }
 
-    /** 把目前數值的快照交給 GL 執行緒。 */
-    private void push() {
-        final float[] snap = settings.v.clone();
-        glView.queueEvent(() -> renderer.setValues(snap));
-        applyQuality(false);
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        debug(intent);
     }
 
-    private void applyQuality(boolean force) {
-        int q = Math.round(settings.v[Settings.QUALITY]);
+    /** adb 測試用的入口：不用靠模擬按鍵就能切到想看的畫面。 */
+    private void debug(Intent in) {
+        if (in == null) return;
+        final String what = in.getStringExtra("do");
+        final int bg = in.getIntExtra("bg", -1);
+        final String keys = in.getStringExtra("keys");
+        if (what == null && bg < 0 && keys == null) return;
+        glView.queueEvent(() -> {
+            if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
+            if ("home".equals(what)) {
+                ui.closePanel();
+                ui.key(KeyEvent.KEYCODE_BACK, true, 0);
+            } else if ("settings".equals(what)) {
+                ui.closePanel();
+                ui.open(ui.pages.root());
+            } else if ("drawer".equals(what)) {
+                ui.closePanel();
+                ui.key(KeyEvent.KEYCODE_BACK, true, 0);
+                ui.key(KeyEvent.KEYCODE_DPAD_DOWN, true, 0);
+                ui.key(KeyEvent.KEYCODE_DPAD_DOWN, true, 0);
+            }
+            if (keys != null) {   // u d l r o（確定）b（返回）
+                for (char ch : keys.toCharArray()) {
+                    int code = ch == 'u' ? KeyEvent.KEYCODE_DPAD_UP : ch == 'd' ? KeyEvent.KEYCODE_DPAD_DOWN : ch == 'l' ? KeyEvent.KEYCODE_DPAD_LEFT
+                            : ch == 'r' ? KeyEvent.KEYCODE_DPAD_RIGHT : ch == 'o' ? KeyEvent.KEYCODE_DPAD_CENTER : ch == 'b' ? KeyEvent.KEYCODE_BACK : 0;
+                    if (code == 0) continue;
+                    ui.key(code, true, 0);
+                    ui.key(code, false, 0);
+                }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- 給介面呼叫（從 GL 執行緒）
+
+    void reloadApps() {
+        runOnUiThread(() -> {
+            if (loading) return;
+            int w = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            final float u = w / Launcher.DW;
+            loading = true;
+            new Thread(() -> {
+                List<Apps.App> list;
+                try {
+                    list = Apps.load(this, Math.round(150f * u), Math.round(84f * u), 18f * u);
+                } finally {
+                    loading = false;
+                }
+                glView.queueEvent(() -> ui.setApps(list));
+            }, "apps").start();
+        });
+    }
+
+    void launch(final String pkg, final String cls) {
+        runOnUiThread(() -> {
+            try {
+                Intent in = new Intent(Intent.ACTION_MAIN);
+                in.setComponent(new ComponentName(pkg, cls));
+                in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                startActivity(in);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    void openSettings(final String action) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    void appInfo(final String pkg) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    void uninstall(final String pkg) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    void setCity(String key) {
+        weather.setCity(key);
+    }
+
+    String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    void applyQuality(final int q) {
+        runOnUiThread(() -> {
+            pendingQuality = q;
+            applyQualityNow(false);
+        });
+    }
+
+    private int pendingQuality = -1;
+
+    private void applyQualityNow(boolean force) {
+        int q = pendingQuality >= 0 ? pendingQuality : conf.quality;
         int w = root.getWidth(), h = root.getHeight();
         if (w == 0 || h == 0 || (!force && q == appliedQuality)) return;
         appliedQuality = q;
@@ -94,65 +208,26 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showPanel(boolean show) {
-        if (panelShown == show) return;
-        panelShown = show;
-        renderer.rightInset = show ? PANEL_FRAC + MARGIN_FRAC * 2f : 0f;
-        renderer.panelShown = show;
-    }
+    // ---------------------------------------------------------------- 按鍵與生命週期
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        int code = e.getKeyCode();
-        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        final int code = e.getKeyCode();
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) {
-                    if (!panelShown) showPanel(true);
-                    else panel.move(code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
-                }
-                return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (down) {
-                    if (!panelShown) {
-                        showPanel(true);
-                    } else if (settings.adjust(panel.current(), code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1, e.getRepeatCount())) {
-                        panel.refresh();
-                        push();
-                    }
-                }
-                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                if (down && e.getRepeatCount() == 0) {
-                    if (panelShown && panel.current().action) {
-                        settings.reset();
-                        panel.refresh();
-                        push();
-                    } else {
-                        renderer.okHeld = true;
-                    }
-                } else if (!down) {
-                    renderer.okHeld = false;
-                }
-                return true;
             case KeyEvent.KEYCODE_MENU:
-                if (down && e.getRepeatCount() == 0) showPanel(!panelShown);
+            case KeyEvent.KEYCODE_BACK: {
+                final boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+                final int repeat = e.getRepeatCount();
+                glView.queueEvent(() -> ui.key(code, down, repeat));
                 return true;
-            case KeyEvent.KEYCODE_BACK:
-                if (down && panelShown) {
-                    if (e.getRepeatCount() == 0) showPanel(false);
-                    backConsumed = true;
-                    return true;
-                }
-                if (backConsumed) {   // 同一次按壓的後續事件不可再觸發離開
-                    if (!down) backConsumed = false;
-                    return true;
-                }
-                break;
+            }
         }
         return super.dispatchKeyEvent(e);
     }
@@ -161,13 +236,20 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         glView.onResume();
+        weather.start();
     }
 
     @Override
     protected void onPause() {
-        settings.save(prefs);
-        renderer.okHeld = false;
+        glView.queueEvent(() -> conf.save());
+        weather.stop();
         glView.onPause();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(pkgReceiver);
+        super.onDestroy();
     }
 }

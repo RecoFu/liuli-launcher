@@ -15,7 +15,7 @@ final class BgVector {
     BgVector(Backdrop b) {
         this.b = b;
         seedBokeh();
-        seedMesh();
+        seedMesh(12);
         seedContour();
     }
 
@@ -88,9 +88,10 @@ final class BgVector {
 
     // ---------------------------------------------------------------- 光斑
 
-    private static final int NB = 83, HSZ = 14;   // 一個大光暈：x, y, 半徑, 兩個色標位置, 三組顏色
+    // 原本的 83 個之外多備 50 個小光斑，「光斑數量」調到 1 以上才畫
+    private static final int NB0 = 83, NBX = 50, NB = NB0 + NBX, HSZ = 14;   // 一個大光暈：x, y, 半徑, 兩個色標位置, 三組顏色
     private final float[] bX = new float[NB], bY = new float[NB], bN = new float[NB], bR = new float[NB],
-            bH = new float[NB], bA = new float[NB], bPar = new float[NB];
+            bH = new float[NB], bA = new float[NB], bPar = new float[NB], bRank = new float[NB];
     private final float[] halo = new float[8 * HSZ];
 
     /**
@@ -104,39 +105,48 @@ final class BgVector {
             float n = (float) Math.pow(rnd.nextFloat(), 2.1);
             float r = (1.3f + 46f * n * n + 6f * n) * (0.75f + 0.5f * rnd.nextFloat());
             s[i] = new float[]{rnd.nextFloat() * LW * 1.5f - LW * 0.25f, rnd.nextFloat() * LH * 1.1f - LH * 0.05f, n, r,
-                    (rnd.nextFloat() - 0.5f) * 70f, 0.5f + 0.5f * rnd.nextFloat()};
+                    (rnd.nextFloat() - 0.5f) * 70f, 0.5f + 0.5f * rnd.nextFloat(), hash01(i, 77) * 0.999f};
         }
-        for (int i = 78; i < NB; i++) {
+        for (int i = 78; i < NB0; i++) {
             float n = 0.9f + 0.1f * rnd.nextFloat();
             s[i] = new float[]{rnd.nextFloat() * LW * 1.6f - LW * 0.3f, rnd.nextFloat() * LH, n, 85f + 75f * rnd.nextFloat(),
-                    (rnd.nextFloat() - 0.5f) * 50f, 0.7f + 0.3f * rnd.nextFloat()};
+                    (rnd.nextFloat() - 0.5f) * 50f, 0.7f + 0.3f * rnd.nextFloat(), 0f};
+        }
+        // 多備的小光斑用另一組亂數：原本那些的位置不變。最後一欄是「數量調到多少才出現」
+        Random rx = new Random(71);
+        for (int i = NB0; i < NB; i++) {
+            float n = (float) Math.pow(rx.nextFloat(), 2.1);
+            float r = (1.3f + 46f * n * n + 6f * n) * (0.75f + 0.5f * rx.nextFloat());
+            s[i] = new float[]{rx.nextFloat() * LW * 1.5f - LW * 0.25f, rx.nextFloat() * LH * 1.1f - LH * 0.05f, n, r,
+                    (rx.nextFloat() - 0.5f) * 70f, 0.5f + 0.5f * rx.nextFloat(), 1f + 0.6f * (i - NB0) / NBX};
         }
         java.util.Arrays.sort(s, (p, q) -> Float.compare(p[2], q[2]));   // 由遠到近畫
         for (int i = 0; i < NB; i++) {
-            bX[i] = s[i][0]; bY[i] = s[i][1]; bN[i] = s[i][2]; bR[i] = s[i][3]; bH[i] = s[i][4]; bA[i] = s[i][5];
+            bX[i] = s[i][0]; bY[i] = s[i][1]; bN[i] = s[i][2]; bR[i] = s[i][3]; bH[i] = s[i][4]; bA[i] = s[i][5]; bRank[i] = s[i][6];
             bPar[i] = 0.03f + 0.5f * (float) Math.pow(bN[i], 1.4);
         }
     }
 
     private void bokeh() {
         final float W = b.W, H = b.H, k = b.k, fx = b.fx, fy = b.fy, pulse = b.pulse;
+        final float count = b.par(0), size = b.par(1), bright = b.par(2), spread = b.par(3);
         // 極大、極淡的光暈（半徑三百像素以上、沒有光圈邊）直接算進底色那一層：疊上去畫的話每個都是大半個螢幕的混色
         int nh = 0;
         for (int i = 0; i < NB; i++) {
             if (bR[i] < 84f) continue;
             float n = bN[i], par = bPar[i], r = bR[i] * (1f + pulse * (0.08f + 0.2f * n));
-            float a = bA[i] * (0.62f / (1f + r * 0.055f)), soft = 0.55f + 0.4f * n;
+            float a = bA[i] * (0.62f / (1f + r * 0.055f)) * bright, soft = 0.55f + 0.4f * n, hh = bH[i] * spread;
             int o = nh * HSZ;
             halo[o] = (bX[i] - (fx - 0.5f) * LW * par) * k;
             halo[o + 1] = (bY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
             halo[o + 2] = r * k;
             halo[o + 3] = 1f - soft * 0.45f;
             halo[o + 4] = 1f - soft * 0.18f;
-            float[] c = b.hslV(bH[i], 0.9f, 0.62f);
+            float[] c = b.hslV(hh, 0.9f, 0.62f);
             halo[o + 5] = c[0] * a * 0.8f; halo[o + 6] = c[1] * a * 0.8f; halo[o + 7] = c[2] * a * 0.8f;
-            c = b.hslV(bH[i], 0.9f, 0.60f);
+            c = b.hslV(hh, 0.9f, 0.60f);
             halo[o + 8] = c[0] * a * 0.75f; halo[o + 9] = c[1] * a * 0.75f; halo[o + 10] = c[2] * a * 0.75f;
-            c = b.hslV(bH[i], 0.9f, 0.66f);
+            c = b.hslV(hh, 0.9f, 0.66f);
             halo[o + 11] = c[0] * a * 0.8f; halo[o + 12] = c[1] * a * 0.8f; halo[o + 13] = c[2] * a * 0.8f;
             nh++;
         }
@@ -175,16 +185,16 @@ final class BgVector {
 
         b.mode(Backdrop.BLEND);
         for (int i = 0; i < NB; i++) {
-            if (bR[i] >= 84f) continue;
-            float n = bN[i], par = bPar[i];
+            if (bR[i] >= 84f || bRank[i] >= count) continue;
+            float n = bN[i], par = bPar[i], hh = bH[i] * spread;
             float cx = (bX[i] - (fx - 0.5f) * LW * par) * k, cy = (bY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
-            float r = bR[i] * (1f + pulse * (0.08f + 0.2f * n));
-            float a = bA[i] * (0.62f / (1f + r * 0.055f));   // 單位面積亮度隨大小下降
+            float r = bR[i] * size * (1f + pulse * (0.08f + 0.2f * n));
+            float a = bA[i] * (0.62f / (1f + r * 0.055f)) * bright;   // 單位面積亮度隨大小下降
             float rp = r * k;
-            int seg = Math.max(10, Math.min(64, Math.round((float) Math.sqrt(bR[i] * 1.3f * k) * 4f) & ~1));
+            int seg = Math.max(10, Math.min(64, Math.round((float) Math.sqrt(bR[i] * size * 1.3f * k) * 4f) & ~1));
             if (r < 2.2f) {
                 // 最遠的小光點：實心，外緣留一個像素反鋸齒
-                float[] c = b.hslV(bH[i], 0.85f, 0.72f);
+                float[] c = b.hslV(hh, 0.85f, 0.72f);
                 b.ringColor(0, c, a, true);
                 b.ringColor(1, c, a, true);
                 b.ringColor(2, c, a, true);
@@ -195,9 +205,9 @@ final class BgVector {
                 // 邊緣柔和度：遠的幾乎是實心、近的很軟；光圈邊（散景特有的一圈稍亮）只在中近景
                 float soft = 0.55f + 0.4f * n;
                 float rim = n > 0.15f ? 0.35f * (1f - n * 0.6f) : 0f;
-                b.ringColor(0, b.hslV(bH[i], 0.9f, 0.62f), a * 0.8f, true);
-                b.ringColor(1, b.hslV(bH[i], 0.9f, 0.60f), a * (0.75f + rim * 0.4f), true);
-                b.ringColor(2, b.hslV(bH[i], 0.9f, 0.66f), a * (0.8f + rim), true);
+                b.ringColor(0, b.hslV(hh, 0.9f, 0.62f), a * 0.8f, true);
+                b.ringColor(1, b.hslV(hh, 0.9f, 0.60f), a * (0.75f + rim * 0.4f), true);
+                b.ringColor(2, b.hslV(hh, 0.9f, 0.66f), a * (0.8f + rim), true);
                 b.ringColor(3, b.rgb, 0f, true);
                 b.disc(cx, cy, rp, seg, 1f - soft * 0.45f, 1f - soft * 0.18f);
             }
@@ -212,19 +222,20 @@ final class BgVector {
         b.base(c(c0, -8f, 0.7f, 0.06f), c(c1, 14f, 0.8f, 0.15f), LW * 0.25f, LH, 0f, 0f, 0.35f, 32, 18);
         b.mode(Backdrop.BLEND_DITHER);
         final int n = 160;
+        final float high = b.par(0), dens = b.par(1), dip = b.par(2), spread = b.par(3);
         float cx = b.fx * W, sig = W * 0.16f;
         for (int i = 0; i < 3; i++) {
-            float y0 = H * (0.56f + i * 0.13f), a = H * (0.07f - i * 0.012f) * (1f + b.pulse * 0.5f);
-            float fq = TAU * (0.7f + i * 0.25f);
+            float y0 = H * (0.56f + i * 0.13f), a = H * (0.07f - i * 0.012f) * (1f + b.pulse * 0.5f) * high;
+            float fq = TAU * (0.7f + i * 0.25f) * dens;
             float ph = b.fx * 4f * (i + 1) + (float) ((b.at * 0.22 * (1 + i * 0.45)) % Backdrop.TAU);
-            b.colA(-14f + i * 10f, 0.9f, 0.3f + i * 0.06f, 0.62f, false);
-            b.colB(18f + i * 8f, 0.85f, 0.4f + i * 0.04f, 0.5f, false);
+            b.colA((-14f + i * 10f) * spread, 0.9f, 0.3f + i * 0.06f, 0.62f, false);
+            b.colB((18f + i * 8f) * spread, 0.85f, 0.4f + i * 0.04f, 0.5f, false);
             int first = b.vn;
             for (int j = 0; j <= n; j++) {
                 float t = j / (float) n, x = t * W;
                 float e = exp(-(x - cx) * (x - cx) / (2f * sig * sig));
-                float y = y0 + a * sin(t * fq + ph) - a * 1.1f * e;
-                float slope = a * cos(t * fq + ph) * fq / W + a * 1.1f * e * (x - cx) / (sig * sig);
+                float y = y0 + a * sin(t * fq + ph) - a * dip * e;
+                float slope = a * cos(t * fq + ph) * fq / W + a * dip * e * (x - cx) / (sig * sig);
                 float f = 0.5f * (float) Math.sqrt(1f + slope * slope);   // 垂直方向量的半個像素邊條
                 b.vab(x, y - f, t, 0f);
                 b.vab(x, y + f, t, 1f);
@@ -240,12 +251,19 @@ final class BgVector {
 
     // ---------------------------------------------------------------- 幾何三角
 
-    private static final int MC = 15, MR = 11;   // 12×8 格，四周各多鋪一格
-    private final float[] mx = new float[MC * MR], my = new float[MC * MR], mz = new float[MC * MR],
-            sx = new float[MC * MR], sy = new float[MC * MR], zz = new float[MC * MR];
+    private static final int MCM = 19, MRM = 14;   // 陣列照最密的 16×11 格配（四周各多鋪一格）；預設 12×8 格
+    private final float[] mx = new float[MCM * MRM], my = new float[MCM * MRM], mz = new float[MCM * MRM],
+            sx = new float[MCM * MRM], sy = new float[MCM * MRM], zz = new float[MCM * MRM];
+    private int MC, MR, meshCols;
+    private float triCon = 1f;
 
-    private void seedMesh() {
-        float cw = LW / 12f, ch = LH / 8f;
+    /** 橫向 [cols] 格、直向是它的三分之二。「三角密度」改了才重排（幾百個點，很快）。 */
+    private void seedMesh(int cols) {
+        int rows = Math.round(cols * 2f / 3f);
+        meshCols = cols;
+        MC = cols + 3;
+        MR = rows + 3;
+        float cw = LW / cols, ch = LH / rows;
         Random rnd = new Random(11);
         for (int j = 0; j < MR; j++) {
             for (int i = 0; i < MC; i++) {
@@ -260,11 +278,15 @@ final class BgVector {
     /** 低多邊形曲面：焦點把附近的頂點頂起來、往外推開，每個面依法線打光。 */
     private void triangles() {
         final float k = b.k, pulse = b.pulse;
+        int cols = Math.max(8, Math.min(16, Math.round(b.par(0))));
+        if (cols != meshCols) seedMesh(cols);
+        final float lift = b.par(1), wob = b.par(2);
+        triCon = b.par(3);
         float lx = b.fx * LW, ly = b.fy * LH, sig = LW * 0.22f;
         for (int p = 0; p < MC * MR; p++) {
             float dx = mx[p] - lx, dy = (my[p] - ly) * 1.2f;
             float e = exp(-(dx * dx + dy * dy) / (sig * sig));
-            zz[p] = mz[p] + 4f * sin(b.at * 0.45 + p * 2.4) + (40f + 22f * pulse) * e;
+            zz[p] = mz[p] + 4f * wob * sin(b.at * 0.45 + p * 2.4) + (lift + 22f * pulse) * e;
             float push = 0.42f * e * (1f + 0.6f * pulse);
             sx[p] = mx[p] + dx * push + sin(my[p] * 0.045f + b.fx * 9f) * 5f * pulse;
             sy[p] = my[p] + (my[p] - ly) * push * 0.8f - zz[p] * 0.5f + cos(mx[p] * 0.04f + b.fx * 7f) * 4f * pulse;
@@ -300,7 +322,7 @@ final class BgVector {
         float cx = (sx[a] + sx[bb] + sx[cc]) / 3f, cy = (sy[a] + sy[bb] + sy[cc]) / 3f;
         float d = (float) Math.hypot(cx - lx, (cy - ly) * 1.2f) / LW;
         float near = exp(-d * d * 8f);
-        float l = 0.04f + 0.2f * shade * shade * shade * (0.4f + 0.6f * near) + 0.04f * near;
+        float l = 0.04f + 0.2f * triCon * shade * shade * shade * (0.4f + 0.6f * near) + 0.04f * near;
         float ax = sx[a] * k, ay = sy[a] * k, bx = sx[bb] * k, by = sy[bb] * k, qx = sx[cc] * k, qy = sy[cc] * k;
         if (pass == 0) {
             if (!b.room(3, 3)) return;
@@ -331,13 +353,14 @@ final class BgVector {
         for (float y = 6f; y < LH; y += 20f) {
             for (float x = 6f + ((int) (y / 20f) % 2) * 10f - (b.fx - 0.5f) * 10f; x < LW; x += 20f) b.dot(x * k, y * k, 1.1f * k);
         }
-        final float sp = 12f;
+        // 圓點的大小跟著間距等比例縮放（再乘「圓點大小」）
+        final float sp = Math.max(6f, b.par(0)), rs = b.par(1) * sp / 12f, wv = b.par(2), sf = 5f / (b.par(3) * b.par(3));
         for (float y = sp / 2f; y < LH + sp; y += sp * 0.866f) {
             for (float x = ((int) (y / (sp * 0.866f)) % 2) * sp / 2f; x < LW + sp; x += sp) {
                 float d = (float) Math.hypot(x - lx, (y - ly) * 1.15f) / LW;
-                float spot = exp(-d * d * 5f);
+                float spot = exp(-d * d * sf);
                 float wave = 0.5f + 0.5f * sin(x * 0.045f + y * 0.03f - ph);
-                float r = 0.35f + 4.4f * (0.6f * spot + 0.4f * wave * (0.35f + 0.65f * spot)) * (1f + b.pulse * 0.15f);
+                float r = Math.min(sp * 0.48f, (0.35f + 4.4f * (0.6f * spot + wv * wave * (0.35f + 0.65f * spot)) * (1f + b.pulse * 0.15f)) * rs);   // 再大也不碰到隔壁
                 b.colA(d * 30f - 6f, 0.8f, 0.55f + 0.12f * spot, 0.14f + 0.5f * spot, false);
                 b.dot(x * k, y * k, r * k);
             }
@@ -348,22 +371,25 @@ final class BgVector {
 
     private static final int TRAIL_SEG = 40;
 
-    /** 十四條橫越畫面的光軌（三次貝茲曲線），被焦點吸過去；每條畫兩次：一條寬而淡的光暈、一條細而亮的芯。 */
+    /** 十四條（可調）橫越畫面的光軌（三次貝茲曲線），被焦點吸過去；每條畫兩次：一條寬而淡的光暈、一條細而亮的芯。 */
     private void trails() {
         final float W = b.W, H = b.H, k = b.k;
         c(c0, 0f, 0.6f, 0.035f);
         b.base(c0, c0, 1f, 0f, LW * 0.5f, 0.12f, 0.4f, 64, 36);
         b.mode(Backdrop.BLEND);
         float lx = b.fx * W, ly = b.fy * H, ox = b.fx - 0.5f, oy = b.fy - 0.5f, ext = 40f * k;
-        for (int i = 0; i < 14; i++) {
+        final int count = Math.max(1, Math.min(24, Math.round(b.par(0))));
+        final float wide = b.par(1), halo = b.par(2), attract = b.par(3), spread = b.par(4);
+        final float gap = count == 14 ? 0.066f : 0.924f / count;   // 左端照數量平均分佈在畫面高度裡
+        for (int i = 0; i < count; i++) {
             float drift = H * 0.012f * sin(b.at * (0.17 + 0.03 * (i % 5)) + i * 1.3);
-            float yl = H * (0.06f + i * 0.066f) + ox * H * 0.38f * sin(i * 1.1f + 0.5f) + oy * H * 0.2f + drift;
+            float yl = H * (0.06f + i * gap) + ox * H * 0.38f * sin(i * 1.1f + 0.5f) + oy * H * 0.2f + drift;
             float yr = H * (0.02f + ((i * 7) % 14) * 0.068f) - ox * H * 0.38f * cos(i * 0.9f) + oy * H * 0.12f - drift;
             float wob = b.pulse * 8f * k * sin(i * 2.7f);
-            float pull = 0.28f + 0.18f * sin(i * 1.7f);
+            float pull = (0.28f + 0.18f * sin(i * 1.7f)) * attract;
             float c1x = W * 0.3f + (lx - W * 0.3f) * pull * 0.6f, c1y = yl + (ly - yl) * pull + wob;
             float c2x = W * 0.7f + (lx - W * 0.7f) * pull * 0.6f, c2y = yr + (ly - yr) * pull - wob;
-            float hOff = sin(i * 1.9f) * 26f, thick = (0.7f + ((i * 5) % 7) * 0.28f) * k;
+            float hOff = sin(i * 1.9f) * 26f * spread, thick = (0.7f + ((i * 5) % 7) * 0.28f) * k * wide;
             float peak = 0.55f + 0.35f * b.pulse;
             b.colA(hOff, 0.95f, 0.7f, 1f, true);
             b.colB(hOff + 15f, 0.9f, 0.6f, 1f, true);
@@ -375,14 +401,14 @@ final class BgVector {
                 ms[j] = peak * Math.max(0f, 1f - Math.abs(2f * g - 1f));   // 兩端淡出
                 ts[j] = Math.max(0f, 2f * g - 1f);
             }
-            strip(TRAIL_SEG + 1, thick * 0.6f, thick * 2.4f, 0.16f);
+            if (halo > 0f) strip(TRAIL_SEG + 1, thick * 0.6f, thick * 2.4f, halo);
             strip(TRAIL_SEG + 1, Math.max(0f, thick * 0.5f - 0.5f), thick * 0.5f + 0.5f, 1f);
         }
     }
 
     // ---------------------------------------------------------------- 等高線
 
-    private static final int CNX = 80, CNY = 45, NLEV = 16;
+    private static final int CNX = 80, CNY = 45, NLEV = 24;   // 最多幾條等高線（預設間距 0.12 時是 16 條）
     private static final float[][] BUMPS = {{0.12f, 0.2f, 0.7f, 0.22f}, {0.85f, 0.25f, 0.55f, 0.2f}, {0.7f, 0.85f, 0.6f, 0.25f},
             {0.25f, 0.9f, 0.45f, 0.2f}, {0.5f, 0.45f, -0.35f, 0.3f}};
     private final float[] bump = new float[CNX * CNY], field = new float[CNX * CNY], levCol = new float[NLEV * 4];
@@ -407,15 +433,17 @@ final class BgVector {
         b.base(c(c0, -8f, 0.7f, 0.06f), c(c1, 14f, 0.8f, 0.15f), LW * 0.25f, LH, LW * 0.5f, 0.16f, 0.4f, 64, 36);
         b.mode(Backdrop.BLEND);
         float cw = W / (CNX - 1), ch = H / (CNY - 1);
-        float lx = b.fx * W, ly = b.fy * H, sf = W * (0.17f + 0.02f * b.pulse);
+        final float gap = Math.max(0.05f, b.par(0)), wide = b.par(1), peak = b.par(2);
+        final int nlev = Math.max(1, Math.min(NLEV, (int) (1.95f / gap)));
+        float lx = b.fx * W, ly = b.fy * H, sf = W * (b.par(3) + 0.02f * b.pulse);
         for (int j = 0; j < CNY; j++) {
             for (int i = 0; i < CNX; i++) {
                 float dx = i * cw - lx, dy = (j * ch - ly) * 1.15f;
-                field[j * CNX + i] = 1.25f * exp(-(dx * dx + dy * dy) / (sf * sf)) + bump[j * CNX + i];
+                field[j * CNX + i] = peak * exp(-(dx * dx + dy * dy) / (sf * sf)) + bump[j * CNX + i];
             }
         }
-        for (int li = 0; li < NLEV; li++) {
-            float lev = 0.08f + 0.12f * li;
+        for (int li = 0; li < nlev; li++) {
+            float lev = 0.08f + gap * li;
             c(c0, lev * 26f, 0.85f, 0.38f + lev * 0.16f);
             float a = 0.22f + Math.min(0.5f, lev * 0.25f);
             levCol[li * 4] = c0[0] * a; levCol[li * 4 + 1] = c0[1] * a; levCol[li * 4 + 2] = c0[2] * a; levCol[li * 4 + 3] = a;
@@ -426,10 +454,10 @@ final class BgVector {
                 float fa = field[j * CNX + i], fb = field[j * CNX + i + 1];
                 float fc = field[(j + 1) * CNX + i + 1], fd = field[(j + 1) * CNX + i];
                 float lo = Math.min(Math.min(fa, fb), Math.min(fc, fd)), hi = Math.max(Math.max(fa, fb), Math.max(fc, fd));
-                int l0 = Math.max(0, (int) Math.ceil((lo - 0.08f) / 0.12f)), l1 = Math.min(NLEV - 1, (int) Math.floor((hi - 0.08f) / 0.12f));
+                int l0 = Math.max(0, (int) Math.ceil((lo - 0.08f) / gap)), l1 = Math.min(nlev - 1, (int) Math.floor((hi - 0.08f) / gap));
                 float x0 = i * cw, y0 = j * ch;
                 for (int li = l0; li <= l1; li++) {
-                    float lev = 0.08f + 0.12f * li;
+                    float lev = 0.08f + gap * li;
                     int n = 0;
                     if ((fa - lev) * (fb - lev) < 0f) { px[n++] = x0 + cw * (lev - fa) / (fb - fa); px[n++] = y0; }
                     if ((fb - lev) * (fc - lev) < 0f) { px[n++] = x0 + cw; px[n++] = y0 + ch * (lev - fb) / (fc - fb); }
@@ -438,7 +466,7 @@ final class BgVector {
                     if (n < 4) continue;
                     System.arraycopy(levCol, li * 4, b.ca, 0, 4);
                     System.arraycopy(levCol, li * 4, b.cb, 0, 4);
-                    float w = (li % 4 == 0 ? 1.3f : 0.7f) * k;
+                    float w = (li % 4 == 0 ? 1.3f : 0.7f) * k * wide;
                     b.seg(px[0], px[1], px[2], px[3], w, 1f, 1f);
                     if (n == 8) b.seg(px[4], px[5], px[6], px[7], w, 1f, 1f);
                 }
@@ -455,17 +483,19 @@ final class BgVector {
         b.base(c(c0, -10f, 0.6f, 0.025f), c(c1, 10f, 0.7f, 0.06f), 0f, LH, LW * 0.45f, 0.08f, 0.3f, 64, 36);
         b.mode(Backdrop.BLEND_DITHER);
         float lx = b.fx * W;
-        for (int i = 0; i < 56; i++) {
+        final int count = Math.max(1, Math.min(90, Math.round(b.par(0))));
+        final float wide = b.par(1), bright = b.par(2), spread = b.par(3), sway = b.par(4);
+        for (int i = 0; i < count; i++) {
             float h1 = hash01(i, 1), h2 = hash01(i, 2), h3 = hash01(i, 3), h4 = hash01(i, 4);
             float base = h1 * W * 1.3f - W * 0.15f;
-            float w = (0.5f + 10f * (float) Math.pow(h2, 3.2)) * k;   // 大多數是細線，少數是寬的光帶
+            float w = (0.5f + 10f * (float) Math.pow(h2, 3.2)) * k * wide;   // 大多數是細線，少數是寬的光帶
             float q = (base - lx) / (W * 0.3f), pull = 0.22f * exp(-q * q);
-            float x = base + (lx - base) * pull + 7f * k * sin(t * (0.12 + 0.22 * h3) + i * 1.9) - (b.fx - 0.5f) * W * 0.08f * (1f - h2);
+            float x = base + (lx - base) * pull + 7f * k * sway * sin(t * (0.12 + 0.22 * h3) + i * 1.9) - (b.fx - 0.5f) * W * 0.08f * (1f - h2);
             float breathe = 0.5f + 0.5f * sin(t * (0.25 + 0.55 * h4) + i * 2.1);
             q = (x - lx) / (W * 0.28f);
-            float a = (0.12f + 0.55f * breathe * breathe) * (0.45f + 0.7f * exp(-q * q)) * (0.6f + 0.4f * (1f - h2));
+            float a = (0.12f + 0.55f * breathe * breathe) * (0.45f + 0.7f * exp(-q * q)) * (0.6f + 0.4f * (1f - h2)) * bright;
             float yc = H * (0.5f + 0.22f * sin(t * (0.1 + 0.15 * h3) + i));
-            float span = H * (0.55f + 0.45f * h4), hOff = (h3 - 0.5f) * 80f;
+            float span = H * (0.55f + 0.45f * h4), hOff = (h3 - 0.5f) * 80f * spread;
             b.colA(hOff, 0.93f, 0.59f, 1f, true);
             beam(x, yc, w, span, a);
             if (w > 4f * k) {
@@ -499,7 +529,8 @@ final class BgVector {
     // ---------------------------------------------------------------- 純色、純黑
 
     private void solid() {
-        b.base(c(c0, -6f, 0.55f, 0.09f), c(c1, 10f, 0.6f, 0.16f), LW * 0.4f, LH, LW * 0.6f, 0.14f, 0.28f, 64, 36);
+        final float bright = b.par(0), spread = b.par(3);
+        b.base(c(c0, -6f * spread, 0.55f, 0.09f * bright), c(c1, 10f * spread, 0.6f, 0.16f * bright), LW * 0.4f, LH, LW * 0.6f, b.par(1), b.par(2), 64, 36);
     }
 
     /** 幾乎全黑，只有畫面下緣外面一團跟著焦點左右移動的光。 */
