@@ -21,10 +21,10 @@ import java.util.Random;
 final class Backdrop {
     static final int WALL = 0, MESH = 1, BOKEH = 2, SPIRAL = 3, WAVES = 4, TRIANGLES = 5, DOTS = 6, TRAILS = 7,
             CONTOUR = 8, BEAMS = 9, SOLID = 10, BLACK = 11, GALAXY = 12, DEEPSEA = 13,
-            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20;
+            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20, WATERCOLOR = 21, ETHER = 22;
     static final String[] NAMES = {"海報牆", "網格漸層", "光斑", "螺旋", "流線浪潮", "幾何三角", "波點圓圈", "光軌",
             "等高線", "光束", "純色", "純黑", "星空銀河", "深海",
-            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬"};
+            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬", "水彩暈染", "液態以太"};
 
     static final float LW = 480f, LH = 270f;
     static final double TAU = Math.PI * 2;
@@ -58,7 +58,7 @@ final class Backdrop {
     float k = 1f;
 
     // ---- 每格重建的批次。分成幾段，每段一種畫法
-    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6;   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
+    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6, MULTIPLY = 7;   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
     final float[] va = new float[MAXV * VSZ];
     final short[] ia = new short[MAXI];
     private FloatBuffer vb;
@@ -90,6 +90,9 @@ final class Backdrop {
     private final BgParticles particles = new BgParticles(this);
     private final BgGradient gradient = new BgGradient(this);
     private final BgLines lines = new BgLines(this);
+    private final BgFluid fluid = new BgFluid(this);
+    /** 這一格玻璃剛撞到邊界。 */
+    boolean bounced;
     /** 這一格經過的實際秒數（不乘「背景流動」的速度）。 */
     float dt;
     private FloatBuffer wgVb;
@@ -197,7 +200,7 @@ final class Backdrop {
 
     /** 給「自動」色調用的粗略亮度。 */
     float luma() {
-        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX ? 0.5f : style == SAUCE ? 0.36f : style == TRUCHET ? 0.26f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
+        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX || style == WATERCOLOR ? 0.5f : style == SAUCE ? 0.36f : style == TRUCHET ? 0.26f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
     }
 
     /**
@@ -207,6 +210,7 @@ final class Backdrop {
     void update(int style, float dt, float speed, float baseHue, float focusX, float focusY, boolean bounced) {
         this.style = style;
         this.dt = dt;
+        this.bounced = bounced;
         at += dt * speed;
         if (bounced) {
             pulse = 1f;
@@ -247,7 +251,8 @@ final class Backdrop {
             rn = 0;
             vigA = 0f;
             clear = false;
-            if (style >= TRUCHET) lines.build(style);
+            if (style >= WATERCOLOR) fluid.build(style);
+            else if (style >= TRUCHET) lines.build(style);
             else if (style >= AURORA) gradient.build(style);
             else if (style >= GALAXY) particles.build(style);
             else vector.build(style);
@@ -307,16 +312,17 @@ final class Backdrop {
         for (int i = 0; i < rn; i++) {
             int start = rStart[i], end = i + 1 < rn ? rStart[i + 1] : in, mode = rMode[i];
             if (end <= start) continue;
-            GlassRenderer.Prog p = mode == BLEND ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : ditherProg;
+            GlassRenderer.Prog p = mode == BLEND || mode == MULTIPLY ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : ditherProg;
             if (mode == OPAQUE || mode == TEXADD || mode == GRAIN) GLES20.glDisable(GLES20.GL_BLEND);
             else GLES20.glEnable(GLES20.GL_BLEND);
             // 濾色：結果＝1 -（1 - 底）×（1 - 這一層），幾層光疊起來不會過曝
-            GLES20.glBlendFunc(GLES20.GL_ONE, mode == SCREEN ? GLES20.GL_ONE_MINUS_SRC_COLOR : GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            if (mode == MULTIPLY) GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ZERO);   // 相乘：顏料是濾光片
+            else GLES20.glBlendFunc(GLES20.GL_ONE, mode == SCREEN ? GLES20.GL_ONE_MINUS_SRC_COLOR : GLES20.GL_ONE_MINUS_SRC_ALPHA);
             use(p, ySign, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f, 1f);
             if (mode == SPRITE) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dotTex);
                 GLES20.glUniform1i(p.u("uTex"), 0);
-            } else if (mode != BLEND) {
+            } else if (mode != BLEND && mode != MULTIPLY) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex);
                 GLES20.glUniform1i(p.u("uNoise"), 0);
                 if (mode == TEXADD) {
