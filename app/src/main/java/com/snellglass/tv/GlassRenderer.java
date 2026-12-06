@@ -128,6 +128,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
         epoch++;
+        gpu = GLES20.glGetString(GLES20.GL_RENDERER);
         String quadVert = asset("quad.vert");
         String meshVert = asset("mesh.vert"), meshFrag = asset("mesh.frag");
         String[] meshAttrs = {"aPos", "aUvR", "aUvG", "aUvB", "aUvS", "aOv", "aFc"};
@@ -582,6 +583,12 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
     void sprite(Tex t, float x, float y, float w, float h, float a) {
         sprite(t, x, y, w, h, 1f, 1f, 1f, a);
+    }
+
+    private String gpu;
+
+    String gpuName() {
+        return gpu == null ? "—" : gpu;
     }
 
     /** 純色矩形。 */

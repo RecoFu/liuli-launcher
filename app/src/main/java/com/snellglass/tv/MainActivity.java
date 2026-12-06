@@ -179,6 +179,89 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 電視的訊號源（HDMI、AV、電視…）：每個是 {id, 名稱, 種類}。只取最上層的埠，不含掛在埠下的 CEC 裝置。 */
+    List<String[]> sources() {
+        java.util.ArrayList<String[]> out = new java.util.ArrayList<>();
+        try {
+            android.media.tv.TvInputManager m = (android.media.tv.TvInputManager) getSystemService(Context.TV_INPUT_SERVICE);
+            if (m == null) return out;
+            for (android.media.tv.TvInputInfo in : m.getTvInputList()) {
+                if (in.getParentId() != null) continue;
+                if (android.os.Build.VERSION.SDK_INT >= 24 && in.isHidden(this)) continue;
+                CharSequence label = android.os.Build.VERSION.SDK_INT >= 24 ? in.loadCustomLabel(this) : null;
+                if (label == null) label = in.loadLabel(this);
+                int t = in.getType();
+                String tag = t == android.media.tv.TvInputInfo.TYPE_HDMI ? "HDMI" : t == android.media.tv.TvInputInfo.TYPE_COMPOSITE ? "AV"
+                        : t == android.media.tv.TvInputInfo.TYPE_COMPONENT ? "色差" : t == android.media.tv.TvInputInfo.TYPE_VGA ? "VGA"
+                        : t == android.media.tv.TvInputInfo.TYPE_DVI ? "DVI" : t == android.media.tv.TvInputInfo.TYPE_DISPLAY_PORT ? "DP"
+                        : t == android.media.tv.TvInputInfo.TYPE_TUNER ? "電視" : "輸入";
+                out.add(new String[]{in.getId(), String.valueOf(label), tag, in.isPassthroughInput() ? "1" : "0", in.getServiceInfo().packageName,
+                        t == android.media.tv.TvInputInfo.TYPE_TUNER ? "0" : t == android.media.tv.TvInputInfo.TYPE_HDMI ? "1" : "2"});
+            }
+            java.util.Collections.sort(out, (a, b) -> a[5].equals(b[5]) ? a[1].compareTo(b[1]) : a[5].compareTo(b[5]));
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    void openSource(final String[] s) {
+        runOnUiThread(() -> {
+            Uri uri = "1".equals(s[3]) ? android.media.tv.TvContract.buildChannelUriForPassthroughInput(s[0])
+                    : android.media.tv.TvContract.buildChannelsUriForInput(s[0]);
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (Exception ignored) {
+            }
+            // 沒有 App 處理這個網址：改開提供這個訊號源的 App
+            try {
+                Intent in = getPackageManager().getLeanbackLaunchIntentForPackage(s[4]);
+                if (in == null) in = getPackageManager().getLaunchIntentForPackage(s[4]);
+                if (in != null) startActivity(in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    /** 可用／全部記憶體（MB）。 */
+    long[] memory() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        return new long[]{mi.availMem >> 20, mi.totalMem >> 20};
+    }
+
+    /** 火箭：結束背景程式，回傳多出來的記憶體（MB）。 */
+    long clean() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        long before = memory()[0];
+        try {
+            // 不動自己，也不動系統目前的主畫面 App
+            android.content.pm.ResolveInfo home = getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+            String homePkg = home != null && home.activityInfo != null ? home.activityInfo.packageName : "";
+            for (android.content.pm.ApplicationInfo ai : getPackageManager().getInstalledApplications(0)) {
+                if (ai.packageName.equals(getPackageName()) || ai.packageName.equals(homePkg)) continue;
+                am.killBackgroundProcesses(ai.packageName);
+            }
+            Thread.sleep(400);
+        } catch (Throwable ignored) {
+        }
+        return Math.max(0, memory()[0] - before);
+    }
+
+    String ip() {
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof java.net.Inet4Address) return a.getHostAddress() + "（" + (ni.getName().startsWith("eth") ? "有線" : "Wi-Fi") + "）";
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "沒有連線";
+    }
+
     void setCity(String key) {
         weather.setCity(key);
     }

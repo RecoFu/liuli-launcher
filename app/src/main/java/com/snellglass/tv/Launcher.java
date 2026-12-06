@@ -166,7 +166,7 @@ final class Launcher {
         int sel, top;
         Fill fill;
         Runnable onBack, onMove;
-        boolean previewDrawer;
+        boolean previewDrawer, live;      // live：每秒重新整理一次（系統資訊）
 
         Page(String title, String sub, Fill fill) {
             this.title = title;
@@ -233,6 +233,7 @@ final class Launcher {
     private boolean minimal, bounced;
     private float minT, idleT, driftT, bpx, bpy, bvx, bvy, revealT = -1f;
     private int swallow;
+    private float liveT;
     private GlassRenderer.Tex[] cornerTex;
     private int bakedR = -1;
     private long minute = -1;
@@ -721,6 +722,13 @@ final class Launcher {
         minT += ((minimal ? 1f : 0f) - minT) * (1f - (float) Math.exp(-dt / (minimal ? 0.18f : 0.1f)));
         if (minT < 0.001f) minT = 0f;
         driftT += dt;
+        if (panel && stack.get(stack.size() - 1).live) {
+            liveT += dt;
+            if (liveT > 1f) {
+                liveT = 0f;
+                refresh();
+            }
+        }
         if (revealT >= 0f && revealT < 5f) revealT += dt;
         boolean preview = panel && stack.get(stack.size() - 1).previewDrawer;
         drawerS.to = drawerOpen || preview ? 1f : 0f;

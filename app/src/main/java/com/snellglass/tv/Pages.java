@@ -17,6 +17,8 @@ final class Pages {
             p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("農民曆", null, () -> ui.open(almanac())).val = () -> ui.alm.date;
+            p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
+            p.nav("系統資訊", "記憶體、畫面、網路", () -> ui.open(system()));
             p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
             p.nav("網路", null, () -> ui.act.openSettings(Settings.ACTION_WIFI_SETTINGS));
@@ -135,6 +137,76 @@ final class Pages {
                 };
             }
         });
+    }
+
+    private Launcher.Page sources() {
+        return new Launcher.Page("訊號源", null, p -> {
+            java.util.List<String[]> l = ui.act.sources();
+            if (l.isEmpty()) p.add("這台裝置沒有訊號源", "電視盒通常沒有 HDMI 輸入");
+            for (final String[] s : l) {
+                Launcher.Row r = p.add(s[1], null);
+                r.val = () -> s[2];
+                r.ok = () -> {
+                    ui.closePanel();
+                    ui.act.openSource(s);
+                };
+            }
+        });
+    }
+
+    private String freed;
+
+    /** 系統資訊（技術宅）：每秒更新；可以清理背景程式。 */
+    private Launcher.Page system() {
+        freed = null;
+        Launcher.Page page = new Launcher.Page("系統資訊", android.os.Build.MODEL + "　Android " + android.os.Build.VERSION.RELEASE, p -> {
+            final long[] m = ui.act.memory();
+            Launcher.Row mem = p.add("記憶體", "可用 " + m[0] + " MB ／ 全部 " + m[1] + " MB");
+            mem.frac = () -> 1f - m[0] / (float) Math.max(1, m[1]);
+            mem.val = () -> Math.round(100f - 100f * m[0] / Math.max(1, m[1])) + "%";
+            p.add("清理記憶體", freed != null ? freed : "結束背景程式").ok = () -> {
+                long f = ui.act.clean();
+                freed = "多出 " + f + " MB";
+                ui.refresh();
+            };
+            p.add("畫面", ui.W + " × " + ui.H + "　背景：" + Backdrop.NAMES[conf.bg]).val = () -> ui.r.fps + " fps";
+            p.add("繪圖晶片", ui.r.gpuName());
+            String t = temp();
+            if (t != null) p.add("溫度", null).val = () -> t;
+            p.add("網路", ui.act.ip());
+            long up = android.os.SystemClock.elapsedRealtime() / 60000L;
+            p.add("開機時間", null).val = () -> (up >= 1440 ? up / 1440 + " 天 " : "") + (up % 1440) / 60 + " 小時 " + up % 60 + " 分";
+            long[] st = storage();
+            Launcher.Row sr = p.add("儲存空間", "可用 " + fmtGb(st[0]) + " ／ 全部 " + fmtGb(st[1]));
+            sr.frac = () -> 1f - st[0] / (float) Math.max(1, st[1]);
+        });
+        page.live = true;
+        return page;
+    }
+
+    private static String fmtGb(long mb) {
+        return String.format(java.util.Locale.US, "%.1f GB", mb / 1024f);
+    }
+
+    private static long[] storage() {
+        try {
+            android.os.StatFs s = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+            return new long[]{s.getAvailableBytes() >> 20, s.getTotalBytes() >> 20};
+        } catch (Throwable e) {
+            return new long[]{0, 1};
+        }
+    }
+
+    private static String temp() {
+        for (int i = 0; i < 4; i++) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/sys/class/thermal/thermal_zone" + i + "/temp"))) {
+                float v = Float.parseFloat(r.readLine().trim());
+                if (v > 1000f) v /= 1000f;
+                if (v > 5f && v < 130f) return Math.round(v) + " °C";
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     /** 農民曆：今天的農曆、節氣、宜忌。 */
