@@ -17,9 +17,17 @@ final class Conf {
 
     static final int G_TONE = 0, G_TINT = 1, G_TINT_AMT = 2, G_PROFILE = 3, G_IOR = 4, G_DEPTH = 5, G_BEZEL = 6,
             G_DISP = 7, G_FROST = 8, G_BLUR = 9, G_WASH = 10, G_WASH_FLAT = 11, G_SAT = 12, G_SHINE = 13,
-            G_RIM = 14, G_SEAM = 15, G_LIGHT = 16, G_RADIUS = 17, G_COUNT = 18;
+            G_RIM = 14, G_SEAM = 15, G_LIGHT = 16, G_RADIUS = 17, G_TINT_HUE = 18, G_TINT_SAT = 19, G_COUNT = 20;
 
     static final int[] TINT_COLORS = {0x00000000, 0xFF0A84FF, 0xFFFF3B30, 0xFF34C759, 0xFFAF52DE};
+    static final int TINT_CUSTOM = 5;
+
+    /** 這一組玻璃的染色（ARGB；透明＝不染）。「自訂」用色盤選的色相與鮮豔度。 */
+    static int tint(float[] p) {
+        int i = Math.max(0, Math.min(TINT_CUSTOM, Math.round(p[G_TINT])));
+        if (i < TINT_CUSTOM) return TINT_COLORS[i];
+        return android.graphics.Color.HSVToColor(new float[]{p[G_TINT_HUE], Math.max(0f, Math.min(1f, p[G_TINT_SAT])), 1f});
+    }
 
     /** 一個可調項目：有 [options] 的是選項，其餘是滑桿。 */
     static final class Def {
@@ -70,7 +78,9 @@ final class Conf {
 
     static {
         GLASS[G_TONE] = new Def("色調", null, "亮", "暗", "自動");
-        GLASS[G_TINT] = new Def("染色", null, "無", "藍", "紅", "綠", "紫");
+        GLASS[G_TINT] = new Def("染色", null, "無", "藍", "紅", "綠", "紫", "自訂");
+        GLASS[G_TINT_HUE] = new Def("染色色相", null, 0f, 360f, 1f, 0);
+        GLASS[G_TINT_SAT] = new Def("染色鮮豔度", null, 0f, 1f, 0.01f, 2);
         GLASS[G_TINT_AMT] = new Def("染色強度", null, 0.1f, 1f, 0.05f, 2);
         GLASS[G_PROFILE] = new Def("邊緣輪廓", null, "Squircle", "Circle", "Chamfer");
         GLASS[G_IOR] = new Def("折射率", "1 是空氣，玻璃約 1.5", 1f, 2.5f, 0.05f, 2);
@@ -93,6 +103,8 @@ final class Conf {
     static float[] glassDefaults(int group) {
         float[] d = new float[G_COUNT];
         d[G_TINT_AMT] = 0.5f;
+        d[G_TINT_HUE] = 210f;
+        d[G_TINT_SAT] = 0.8f;
         d[G_PROFILE] = 1f;
         d[G_IOR] = 1.55f;
         d[G_DEPTH] = 48f;
@@ -112,6 +124,7 @@ final class Conf {
 
     static boolean glassVisible(int group, float[] v, int id) {
         if (id == G_TINT_AMT) return v[G_TINT] > 0.5f;
+        if (id == G_TINT_HUE || id == G_TINT_SAT) return false;      // 用色盤選，不是滑桿
         if (id == G_BLUR) return v[G_FROST] > 0.001f;
         if (id == G_RADIUS) return group != BUTTON;   // 按鈕的圓角跟著按鈕的形狀
         return true;

@@ -165,9 +165,28 @@ final class Pages {
             p.nav("背景樣式", null, () -> ui.open(bgStyle())).val = () -> (conf.bgRandom ? "隨機・" : "") + Backdrop.NAMES[conf.bg];
             if (BgParams.PARS[conf.bg].length > 0) p.nav("背景參數", Backdrop.NAMES[conf.bg] + " 的細部調整", () -> ui.open(bgParams(conf.bg)));
             toggle(p, "自動色彩", "背景顏色跟著焦點上的 App", () -> conf.follow, () -> conf.follow = !conf.follow);
-            slider(p, "背景色相", conf.follow ? "非 App 的項目用這個顏色" : null, new Conf.Def(null, null, 0f, 354f, 6f, 0), () -> conf.hue, v -> conf.hue = v);
-            if (!conf.follow) slider(p, "背景飽和度", null, new Conf.Def(null, null, 0.05f, 0.62f, 0.03f, 2), () -> conf.sat, v -> conf.sat = v);
+            p.nav("背景顏色", conf.follow ? "選了就固定用這個顏色（自動色彩會關掉）" : "色盤：色相與鮮豔度", () -> {
+                final boolean was = conf.follow;
+                final float h0 = conf.hue, s0 = conf.sat;
+                conf.follow = false;         // 選顏色＝要固定顏色（預覽也才看得到）
+                final Launcher.Page pk = picker("背景顏色", 0.05f, 0.62f, true, () -> conf.hue, () -> conf.sat, (h, sv) -> {
+                    conf.hue = h;
+                    conf.sat = sv;
+                });
+                final Runnable undo = pk.onBack;
+                pk.onBack = () -> {
+                    undo.run();
+                    if (conf.hue == h0 && conf.sat == s0) conf.follow = was;      // 取消（或沒有改）：自動色彩維持原樣
+                };
+                ui.open(pk);
+            }).val = () -> "色相 " + Math.round(conf.hue) + "°";
             slider(p, "背景流動", "0 = 靜止", new Conf.Def(null, null, 0f, 4f, 0.25f, 2), () -> conf.flow, v -> conf.flow = v);
+            p.nav("背景質感", "背景模糊、細緻噪點", () -> ui.open(texture())).val = () -> {
+                String t = (conf.bgBlur > 0 ? "模糊 " + conf.bgBlur : "") + (conf.bgBlur > 0 && conf.grain > 0 ? "・" : "") + (conf.grain > 0 ? "噪點 " + Conf.GRAINS[conf.grain] : "");
+                return t.isEmpty() ? "關" : t;
+            };
+            p.nav("邊框", "畫面黑框、圓角、往內漸變", () -> ui.open(frame())).val = () ->
+                    conf.frameT == 0 && conf.frameR == 0 && conf.frameF == 0 ? "關" : "粗 " + conf.frameT + "・圓 " + conf.frameR + "・漸 " + conf.frameF;
             p.nav("時光", "會隨時間變化的背景用的時刻", () -> ui.open(timeOfDay())).val = () -> conf.timeFixed < 0 ? "實時" : clock(conf.timeFixed);
             p.nav("玻璃樣式", "抽屜、按鈕、側邊設定各自一組", () -> ui.open(glassGroups()));
             Conf.Def q = new Conf.Def(null, null, "100%", "75%", "50%");
@@ -179,24 +198,7 @@ final class Pages {
             };
         });
     }
-            p.nav("背景質感", "背景模糊、細緻噪點", () -> ui.open(texture())).val = () -> {
-                String t = (conf.bgBlur > 0 ? "模糊 " + conf.bgBlur : "") + (conf.bgBlur > 0 && conf.grain > 0 ? "・" : "") + (conf.grain > 0 ? "噪點 " + Conf.GRAINS[conf.grain] : "");
-                return t.isEmpty() ? "關" : t;
-            };
-            p.nav("邊框", "畫面黑框、圓角、往內漸變", () -> ui.open(frame())).val = () ->
-                    conf.frameT == 0 && conf.frameR == 0 && conf.frameF == 0 ? "關" : "粗 " + conf.frameT + "・圓 " + conf.frameR + "・漸 " + conf.frameF;
 
-    private Launcher.Page bgStyle() {
-        final int before = conf.bg;
-        final boolean[] kept = {false};
-        Launcher.Page page = new Launcher.Page("背景樣式", "上下移動直接預覽　確定：選用　返回：取消", p -> {
-            p.bright = true;
-            Launcher.Row rnd = p.nav("隨機", "每次重新啟動時換一個", () -> ui.open(randomPool()));
-            rnd.val = () -> conf.bgRandom ? "使用中・" + conf.pool.size() + " 個" : conf.pool.size() + " 個";
-            for (int i = 0; i < Backdrop.COUNT; i++) {
-                final int s = i;
-                Launcher.Row r = p.add(Backdrop.NAMES[i], null);
-                r.on = () -> !conf.bgRandom && (kept[0] ? conf.bg : before) == s;
     /** 背景質感：背景模糊（越強背景的圖越小，反而越省）、細緻噪點（原生解析度的幾個色階，打散色帶）。 */
     private Launcher.Page texture() {
         return new Launcher.Page("背景質感", "左右鍵調整，即時預覽", p -> {
@@ -319,6 +321,17 @@ final class Pages {
         return page;
     }
 
+    private Launcher.Page bgStyle() {
+        final int before = conf.bg;
+        final boolean[] kept = {false};
+        Launcher.Page page = new Launcher.Page("背景樣式", "上下移動直接預覽　確定：選用　返回：取消", p -> {
+            p.bright = true;
+            Launcher.Row rnd = p.nav("隨機", "每次重新啟動時換一個", () -> ui.open(randomPool()));
+            rnd.val = () -> conf.bgRandom ? "使用中・" + conf.pool.size() + " 個" : conf.pool.size() + " 個";
+            for (int i = 0; i < Backdrop.COUNT; i++) {
+                final int s = i;
+                Launcher.Row r = p.add(Backdrop.NAMES[i], null);
+                r.on = () -> !conf.bgRandom && (kept[0] ? conf.bg : before) == s;
                 r.ok = () -> {
                     conf.bg = s;
                     conf.bgRandom = false;
@@ -518,6 +531,12 @@ final class Pages {
                 final int k = i;
                 Conf.Def d = Conf.GLASS[i];
                 slider(p, d.label, d.hint, d, () -> v[k], x -> v[k] = x);
+                if (i == Conf.G_TINT && Math.round(v[Conf.G_TINT]) == Conf.TINT_CUSTOM) {
+                    p.nav("染色顏色", "色盤：色相與鮮豔度", () -> ui.open(picker("染色顏色", 0f, 1f, false, () -> v[Conf.G_TINT_HUE], () -> v[Conf.G_TINT_SAT], (h, sv) -> {
+                        v[Conf.G_TINT_HUE] = h;
+                        v[Conf.G_TINT_SAT] = sv;
+                    }))).val = () -> "色相 " + Math.round(v[Conf.G_TINT_HUE]) + "°";
+                }
             }
             for (int o = 0; o < Conf.GROUPS; o++) {
                 if (o == grp) continue;
