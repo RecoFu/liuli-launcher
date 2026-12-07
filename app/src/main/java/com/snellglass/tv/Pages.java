@@ -15,6 +15,9 @@ final class Pages {
     Launcher.Page root() {
         return new Launcher.Page("設定", null, p -> {
             p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
+            Launcher.Row gk = p.add("主畫面模式", "技術宅：多火箭與系統儀表");
+            gk.val = () -> conf.geek ? "技術宅模式" : "正常人模式";
+            gk.adj = (dir, rep) -> conf.geek = !conf.geek;
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
             p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";

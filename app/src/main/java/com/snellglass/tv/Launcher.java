@@ -225,8 +225,40 @@ final class Launcher {
 
     // 焦點
     private int zone = DOCK, topSel, dockSel, gridSel, gridRow;
-    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item();
-    private final Item[] topItems = {clockI, weatherI, netI, gearI};
+    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item(), rocketI = new Item();
+    private final Item[] topItems = {clockI, weatherI, netI, gearI, rocketI};
+
+    /** 上排可以對焦的有幾個：火箭只有技術宅模式才有。 */
+    private int nTop() {
+        return conf.geek ? 5 : 4;
+    }
+
+    // 技術宅模式
+    private Geek geek;
+    private GlassRenderer.Tex geekTex, rocketTex, resTex;
+    private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
+    private int geekSeq = -1;
+    private float geekHold, resT;
+    private boolean geekWas, cleaning;
+    private volatile Bitmap resBmp;
+
+    /** 火箭：結束背景程式，中央顯示 3 秒結果（記憶體環形圖）。 */
+    private void rocket() {
+        if (cleaning) return;
+        cleaning = true;
+        new Thread(() -> {
+            long[] m0 = act.memory();
+            act.clean();
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException ignored) {
+            }
+            long[] m1 = act.memory();
+            resBmp = Geek.result(faces, u, m0[0], Math.max(m0[0], m1[0]), m1[1]);
+            cleaning = false;
+        }, "rocket").start();
+    }
+
     private boolean okDown, longFired;
 
     // 主畫面
@@ -274,6 +306,7 @@ final class Launcher {
         glasses.add(weatherG);
         glasses.add(netG);
         glasses.add(gearG);
+        glasses.add(rocketG);
         glasses.add(drawerG);
         glasses.add(panelG);
         glasses.add(fullG);
@@ -621,7 +654,7 @@ final class Launcher {
                 }
             }
         }
-        for (int i = 0; i < 4 && !hit; i++) {
+        for (int i = 0; i < nTop() && !hit; i++) {
             Item it = topItems[i];
             if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
                 hit = true;
@@ -685,7 +718,7 @@ final class Launcher {
         }
         int bz = -1, bi = 0;
         float best = 1e9f;
-        int nTop = 4, nSrc = sources.size(), nDock = dock.size();
+        int nTop = nTop(), nSrc = sources.size(), nDock = dock.size();
         for (int k = 0; k < nTop + nSrc + nDock; k++) {
             int z = k < nTop ? TOP : k < nTop + nSrc ? SRC : DOCK, idx = k < nTop ? k : k < nTop + nSrc ? k - nTop : k - nTop - nSrc;
             Item c = z == TOP ? topItems[idx] : z == SRC ? srcItems.get(idx) : dockItems.get(idx);
@@ -797,6 +830,7 @@ final class Launcher {
             else if (topSel == 1) openFull(wxScreen);
             else if (topSel == 2) act.openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS);
             else if (topSel == 3) open(pages.root());
+            else if (topSel == 4) rocket();
         }
     }
 
@@ -1025,7 +1059,8 @@ final class Launcher {
         gridScroll.step(dt);
         contentA = Math.min(1f, contentA + dt / 0.17f);
 
-        for (int i = 0; i < 4; i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
+        if (!conf.geek && zone == TOP && topSel == 4) topSel = 3;
+        for (int i = 0; i < 5; i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
         for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
         boolean drawerVisible = drawerS.x > 0.01f;
         if (drawerVisible) for (int i = 0; i < grid.size(); i++) gridItems.get(i).step(dt, !panel && zone == DRAWER && gridSel == i);
@@ -1067,6 +1102,9 @@ final class Launcher {
         netI.x = gearI.x = 888f;
         netI.y = 34f;
         gearI.y = 84f;
+        rocketI.x = 888f;
+        rocketI.y = 134f;
+        rocketI.w = rocketI.h = conf.geek ? 44f : 0f;
         // 常用列：焦點那一張要整張在畫面裡
         if (zone == DOCK && dockSel < dock.size()) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
@@ -1134,6 +1172,78 @@ final class Launcher {
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
+        place(rocketG, rocketI, 22f, home * rocketI.fa);
+        if (!conf.geek || rocketI.fa < 0.02f) rocketG.visible = false;
+        rocketG.haze = 0.14f * rocketI.fa;
+        // 技術宅儀表：取樣和畫圖在它自己的執行緒，這裡只在有新的一張時上傳
+        boolean busy = drawerOpen || panel || full != null;
+        if (busy != geekWas) {
+            geekWas = busy;
+            geekHold = 1f;                 // 開關抽屜、面板的那一秒不更新
+        }
+        geekHold = Math.max(0f, geekHold - dt);
+        if (conf.geek && !minimal) {
+            if (geek == null) geek = new Geek(act, faces);
+            geek.u = u;
+            geek.fps = r.fps;
+            geek.frameMs = r.frameMs;
+            geek.bgDiv = r.bgDiv;
+            geek.gpuName = r.gpuName() == null ? "" : r.gpuName();
+            geek.hold = busy || geekHold > 0f;
+            geek.touch();
+            if (geekTex != null && geekTex.epoch != r.epoch) {
+                geekTex = null;
+                geekSeq = -1;
+            }
+            if (geek.seq != geekSeq && !geek.hold) {
+                synchronized (geek.lock) {
+                    if (geek.front != null) {
+                        if (geekTex == null) geekTex = r.tex(geek.front);
+                        else r.upload(geekTex, geek.front);
+                        geekSeq = geek.seq;
+                    }
+                }
+            }
+            if (rocketTex == null || rocketTex.epoch != r.epoch) {
+                int rn = Math.round(44f * u);
+                Bitmap rb = Bitmap.createBitmap(rn, rn, Bitmap.Config.ARGB_8888);
+                Canvas rc = new Canvas(rb);
+                Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                rp.setColor(0xFFFFFFFF);
+                rc.rotate(45f, rn * 0.5f, rn * 0.5f);
+                float rm = rn * 0.5f, k = u;
+                android.graphics.Path ph = new android.graphics.Path();       // 機身：上尖下平
+                ph.moveTo(rm, rm - 11f * k);
+                ph.cubicTo(rm + 6f * k, rm - 5f * k, rm + 5f * k, rm + 2f * k, rm + 4f * k, rm + 6f * k);
+                ph.lineTo(rm - 4f * k, rm + 6f * k);
+                ph.cubicTo(rm - 5f * k, rm + 2f * k, rm - 6f * k, rm - 5f * k, rm, rm - 11f * k);
+                rc.drawPath(ph, rp);
+                ph.reset();                                                     // 兩片尾翼
+                ph.moveTo(rm - 4.5f * k, rm + 1f * k);
+                ph.lineTo(rm - 8.5f * k, rm + 8f * k);
+                ph.lineTo(rm - 4f * k, rm + 6f * k);
+                ph.moveTo(rm + 4.5f * k, rm + 1f * k);
+                ph.lineTo(rm + 8.5f * k, rm + 8f * k);
+                ph.lineTo(rm + 4f * k, rm + 6f * k);
+                rc.drawPath(ph, rp);
+                rp.setStrokeWidth(2.2f * k);                                    // 尾焰
+                rp.setStrokeCap(Paint.Cap.ROUND);
+                rc.drawLine(rm, rm + 8.5f * k, rm, rm + 11.5f * k, rp);
+                rp.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
+                rc.drawCircle(rm, rm - 3f * k, 2.2f * k, rp);                     // 窗
+                rocketTex = r.tex(rb);
+                rb.recycle();
+            }
+        }
+        Bitmap rbm = resBmp;
+        if (rbm != null) {
+            resBmp = null;
+            r.free(resTex);
+            resTex = r.tex(rbm);
+            rbm.recycle();
+            resT = 3f;
+        }
+        resT = Math.max(0f, resT - dt);
         // 跟訊號源膠囊同一個道理：沒選中的圓鈕不用真玻璃，畫一張烘好的霧面圓片
         if (netI.fa < 0.02f) netG.visible = false;
         if (gearI.fa < 0.02f) gearG.visible = false;
@@ -1280,6 +1390,11 @@ final class Launcher {
             fpsTxt.set(r.fps + " fps");
             text(fpsTxt, PX + (1f - panelS.x) * (PW + 30f) + PW - 24f - fpsTxt.w, PY + 30f, 0.45f * contentA);
         }
+        if (resT > 0f && resTex != null && resTex.epoch == r.epoch) {      // 清理結果：正中央、蓋在所有介面上面，3 秒
+            float a = Math.min(1f, Math.min((3f - resT) / 0.24f, resT / 0.26f)), sc = 0.94f + 0.06f * smooth(Math.min(1f, (3f - resT) / 0.24f));
+            float w = resTex.w * sc, h = resTex.h * sc;
+            r.sprite(resTex, (W - w) * 0.5f, (H - h) * 0.5f, w, h, a);
+        }
         drawFrame();
     }
 
@@ -1373,6 +1488,11 @@ final class Launcher {
         round(netG, netI, al);
         icon(wifiTex, netI, al);
         round(gearG, gearI, al);
+        if (conf.geek) {
+            round(rocketG, rocketI, al);
+            icon(rocketTex, rocketI, al);
+            spr(geekTex, Geek.X, Geek.Y, Geek.W, Geek.H, al);
+        }
         icon(gearTex, gearI, al);
         // 常用列：焦點那一張最後畫，蓋在鄰居上面
         for (int pass = 0; pass < 2; pass++) {
@@ -1394,7 +1514,7 @@ final class Launcher {
         hint.set(dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
         if (zone == DOCK || dock.isEmpty()) {
             prep(hint);
-            text(hint, DW * 0.5f - hint.w * 0.5f, 498f, al * 0.6f);
+            text(hint, DW * 0.5f - hint.w * 0.5f, conf.geek ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列
         }
     }
 

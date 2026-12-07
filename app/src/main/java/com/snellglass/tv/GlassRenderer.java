@@ -105,7 +105,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     /** 背景貼到螢幕時的亮度（面板後面的壓暗、簡潔模式的微光都併在這一趟，不另外蓋一層半透明的黑）。 */
     float bgGain = 1f;
     private float wallGain = 1f;
-    private int bgPhase, bgDiv = 1, bigFrames;
+    int bgDiv = 1;
+    private int bgPhase, bigFrames;
     private boolean slowBig;
     private int sceneStyle = -1, sceneEpoch = -1;
     private final Target[] qb = new Target[Conf.GROUPS];
@@ -119,6 +120,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     int W, H;
     float dpr = 1f;
     int fps;
+    float frameMs;
 
     private long lastNs, fpsNs, cpuNs, drawNs, clockMs;
     private int frames;
@@ -215,6 +217,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         if (now - fpsNs > 1_000_000_000L) {
             if (fpsNs != 0) {
                 fps = Math.round(frames * 1e9f / (now - fpsNs));
+                frameMs = (cpuNs + drawNs) / Math.max(1, frames) / 1e6f;
                 if (Log.isLoggable(TAG, Log.DEBUG)) {
                     Log.d(TAG, "fps=" + fps + " cpuMs=" + (cpuNs / Math.max(1, frames) / 1e6f) + " drawMs="
                             + (drawNs / Math.max(1, frames) / 1e6f) + " bg=" + bgStyle);

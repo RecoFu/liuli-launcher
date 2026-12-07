@@ -1,0 +1,461 @@
+package com.snellglass.tv;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.NetworkInfo;
+import android.net.RouteInfo;
+import android.net.TrafficStats;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.StatFs;
+import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
+
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.Locale;
+
+/**
+ * 技術宅模式的儀表列：CPU、GPU、記憶體、網路、系統五張卡，每秒更新一次。
+ *
+ * 取樣（讀檔、量延遲）和畫圖都在自己的執行緒，畫成一張長條貼圖；繪圖執行緒只在有新的一張時上傳、平常就是貼一張圖。
+ * 卡片的底是烘在同一張圖裡的霧面，不是真玻璃——149 上每一片真玻璃每格要多 3ms，五張卡會把主畫面拖到 40 格以下。
+ * 出狀況時只把數字變成暖金色，不加文字。
+ */
+final class Geek {
+    static final float X = 48f, Y = 434f, W = 864f, H = 62f, GAP = 8f;
+    private static final float[] WEIGHT = {1.2f, 1f, 1f, 1.3f, 1.25f};
+    private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF, FAINT = 0x99FFFFFF, GOLD = 0xFFFFD99A;
+    private static final int N = 60;
+
+    private final MainActivity act;
+    private final Typeface[] faces;
+    // 繪圖執行緒寫、取樣執行緒讀
+    volatile long touched;
+    volatile boolean hold;
+    volatile int fps, bgDiv = 1;
+    volatile float frameMs, u = 2f;
+    volatile String gpuName = "";
+    // 取樣執行緒寫、繪圖執行緒讀（換圖要拿 lock）
+    final Object lock = new Object();
+    Bitmap front;
+    volatile int seq;
+    private Bitmap back;
+    private Thread sampler, pinger;
+
+    private final float[] hCpu = new float[N], hFps = new float[N], hPing = new float[N];
+    private int hn;
+    private long pIdle = -1, pTotal;
+    private final long[][] pCore = new long[8][2];
+    private final float[] core = new float[8];
+    private int cores;
+    private float cpu, ghz, gpu = -1f;
+    private boolean cpuByFreq;
+    private long rx = -1, tx, netAt;
+    private float down, up;
+    private volatile float ping = -1f, gate = -1f, jitter;
+    private volatile long offlineSince;
+    private final float[] lastPing = new float[10];
+    private int pingN;
+
+    Geek(MainActivity act, Typeface[] faces) {
+        this.act = act;
+        this.faces = faces;
+    }
+
+    /** 繪圖執行緒每格叫：有人在看才取樣。 */
+    void touch() {
+        touched = SystemClock.uptimeMillis();
+        if (sampler != null) return;
+        sampler = new Thread(this::loop, "geek");
+        sampler.setPriority(Thread.NORM_PRIORITY - 2);
+        sampler.start();
+        pinger = new Thread(this::pingLoop, "geek-ping");
+        pinger.setPriority(Thread.MIN_PRIORITY);
+        pinger.start();
+    }
+
+    private boolean watched() {
+        return SystemClock.uptimeMillis() - touched < 1500;
+    }
+
+    private void loop() {
+        while (true) {
+            try {
+                Thread.sleep(1000);
+                // 沒人看（不在前景、不在主畫面）就不取樣；開關抽屜、面板的那一秒也不更新
+                if (!watched() || hold) continue;
+                sample();
+                paint();
+            } catch (InterruptedException e) {
+                return;
+            } catch (Throwable e) {
+                android.util.Log.w("SnellGlass", "geek", e);
+            }
+        }
+    }
+
+    private void pingLoop() {
+        while (true) {
+            try {
+                Thread.sleep(2000);
+                if (!watched()) continue;
+                float p = connectMs("1.1.1.1", 443, 1500);
+                if (p >= 0f) {
+                    lastPing[pingN++ % 10] = p;
+                    int n = Math.min(pingN, 10);
+                    float j = 0f;
+                    for (int i = 1; i < n; i++) j += Math.abs(lastPing[i] - lastPing[i - 1]);
+                    jitter = n > 1 ? j / (n - 1) : 0f;
+                    offlineSince = 0;
+                } else if (offlineSince == 0) offlineSince = SystemClock.elapsedRealtime();
+                ping = p;
+                String gw = gateway();
+                gate = gw == null ? -1f : connectMs(gw, 53, 600);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** TCP 連線花的時間（毫秒）；對方拒絕連線也算有回應。連不上回 −1。 */
+    private static float connectMs(String host, int port, int timeout) {
+        long t0 = System.nanoTime();
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress(host, port), timeout);
+            return (System.nanoTime() - t0) / 1e6f;
+        } catch (java.net.ConnectException e) {
+            return (System.nanoTime() - t0) / 1e6f;
+        } catch (Throwable e) {
+            return -1f;
+        } finally {
+            try {
+                s.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private String gateway() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) act.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
+            if (lp == null) return null;
+            for (RouteInfo r : lp.getRoutes()) if (r.isDefaultRoute() && r.getGateway() instanceof java.net.Inet4Address) return r.getGateway().getHostAddress();
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String line(String path) {
+        try (BufferedReader r = new BufferedReader(new FileReader(path))) {
+            return r.readLine();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static long num(String path) {
+        try {
+            String s = line(path);
+            return s == null ? -1 : Long.parseLong(s.trim().split("[ %@]")[0]);
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    private void sample() {
+        // CPU：/proc/stat 的差值；讀不到（Android 8 以後一般 App 不給讀）就用各核心目前頻率÷最高頻率
+        cores = Math.min(8, Runtime.getRuntime().availableProcessors());
+        boolean ok = false;
+        try (BufferedReader r = new BufferedReader(new FileReader("/proc/stat"))) {
+            String s;
+            while ((s = r.readLine()) != null && s.startsWith("cpu")) {
+                String[] p = s.trim().split("\\s+");
+                long idle = Long.parseLong(p[4]) + Long.parseLong(p[5]), total = 0;
+                for (int i = 1; i < p.length && i <= 8; i++) total += Long.parseLong(p[i]);
+                if (p[0].equals("cpu")) {
+                    if (pIdle >= 0 && total > pTotal) cpu = 100f * (1f - (float) (idle - pIdle) / (total - pTotal));
+                    pIdle = idle;
+                    pTotal = total;
+                    ok = true;
+                } else {
+                    int k = Integer.parseInt(p[0].substring(3));
+                    if (k < 8) {
+                        if (pCore[k][1] > 0 && total > pCore[k][1]) core[k] = 100f * (1f - (float) (idle - pCore[k][0]) / (total - pCore[k][1]));
+                        pCore[k][0] = idle;
+                        pCore[k][1] = total;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        cpuByFreq = !ok;
+        if (!ok) {
+            float sum = 0f;
+            int n = 0;
+            for (int k = 0; k < cores; k++) {
+                long cur = num("/sys/devices/system/cpu/cpu" + k + "/cpufreq/scaling_cur_freq"), max = num("/sys/devices/system/cpu/cpu" + k + "/cpufreq/cpuinfo_max_freq");
+                core[k] = cur > 0 && max > 0 ? 100f * cur / max : 0f;
+                if (cur > 0 && max > 0) {
+                    sum += core[k];
+                    n++;
+                }
+            }
+            cpu = n > 0 ? sum / n : 0f;
+        }
+        long f0 = num("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
+        ghz = f0 > 0 ? f0 / 1e6f : 0f;
+        // GPU：有使用率的檔就讀，沒有就顯示格數
+        gpu = -1f;
+        for (String p : new String[]{"/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "/sys/class/misc/mali0/device/utilization", "/sys/devices/platform/mali/utilization",
+                "/sys/kernel/gpu/gpu_busy"}) {
+            long v = num(p);
+            if (v >= 0) {
+                gpu = v > 100 ? v / 2.56f : v;
+                break;
+            }
+        }
+        // 網路流量
+        long now = SystemClock.elapsedRealtime(), r = TrafficStats.getTotalRxBytes(), t = TrafficStats.getTotalTxBytes();
+        if (rx >= 0 && now > netAt) {
+            down = (r - rx) * 8f / 1e6f / ((now - netAt) / 1000f);
+            up = (t - tx) * 8f / 1e6f / ((now - netAt) / 1000f);
+        }
+        rx = r;
+        tx = t;
+        netAt = now;
+        hCpu[hn % N] = cpu;
+        hFps[hn % N] = fps;
+        hPing[hn % N] = Math.max(0f, ping);
+        hn++;
+    }
+
+    // ------------------------------------------------------------------ 畫
+
+    private final Paint P = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint TP = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final RectF R = new RectF();
+    private final Path path = new Path();
+    private Canvas c;
+    private float s;
+
+    private float t(String str, float x, float top, float size, int face, int color, Paint.Align al, float maxW) {
+        if (str == null || str.isEmpty()) return 0f;
+        TP.setTypeface(faces[face]);
+        TP.setTextSize(size * s);
+        TP.setColor(color);
+        TP.setTextAlign(al);
+        if (maxW > 0f) str = TextUtils.ellipsize(str, TP, maxW * s, TextUtils.TruncateAt.END).toString();
+        c.drawText(str, x * s, top * s - TP.getFontMetrics().ascent, TP);
+        return TP.measureText(str) / s;
+    }
+
+    /** 卡片的抬頭、大數字＋單位；回傳大數字的右緣。 */
+    private float head(float x, float w, String title, String sub, String big, String unit, boolean warn) {
+        float tw = t(title, x + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+        t(sub, x + w - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, w - 30f - tw);
+        float bw = t(big, x + 10f, 19f, 20f, 2, warn ? GOLD : WHITE, Paint.Align.LEFT, 0f);
+        t(unit, x + 12f + bw, 31f, 10f, 0, FAINT, Paint.Align.LEFT, 0f);
+        return x + 12f + bw;
+    }
+
+    private void spark(float x, float w, float[] h, float lo, float hi) {
+        int n = Math.min(hn, N);
+        if (n < 2) return;
+        path.reset();
+        for (int i = 0; i < n; i++) {
+            float v = h[(hn - n + i) % N], k = Math.max(0f, Math.min(1f, (v - lo) / (hi - lo)));
+            float px = (x + 6f + (w - 12f) * i / (N - 1)) * s, py = (H - 4f - 22f * k) * s;
+            if (i == 0) path.moveTo(px, py);
+            else path.lineTo(px, py);
+        }
+        P.setStyle(Paint.Style.STROKE);
+        P.setStrokeWidth(1.1f * s);
+        P.setColor(0x55FFFFFF);
+        c.drawPath(path, P);
+        P.setStyle(Paint.Style.FILL);
+    }
+
+    private static String gb(float v) {
+        return String.format(Locale.US, "%.2f", v);
+    }
+
+    private void paint() {
+        s = u;
+        int bw = Math.round(W * s), bh = Math.round(H * s);
+        Bitmap b = back;
+        if (b == null || b.getWidth() != bw || b.getHeight() != bh) b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        else b.eraseColor(0);
+        c = new Canvas(b);
+        float unit = (W - GAP * 4f) / 5.75f, x = 0f;
+        float[] cx = new float[5], cw = new float[5];
+        for (int i = 0; i < 5; i++) {
+            cx[i] = x;
+            cw[i] = unit * WEIGHT[i];
+            x += cw[i] + GAP;
+            // 霧面的底：一層暗、一層亮，亮背景暗背景上字都看得清楚
+            R.set(cx[i] * s, 0f, (cx[i] + cw[i]) * s, H * s);
+            P.setColor(0x3A0C1016);
+            c.drawRoundRect(R, 16f * s, 16f * s, P);
+            P.setColor(0x24FFFFFF);
+            c.drawRoundRect(R, 16f * s, 16f * s, P);
+        }
+        // 1. CPU
+        spark(cx[0], cw[0], hCpu, 0f, 100f);
+        head(cx[0], cw[0], "CPU", Build.HARDWARE + "・" + cores + " 核", String.valueOf(Math.round(cpu)), "%", cpu > 85f);
+        t((cpuByFreq ? "頻率負載・" : "") + (ghz > 0f ? String.format(Locale.US, "%.2f GHz", ghz) : ""), cx[0] + 10f, 46f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
+        for (int k = 0; k < cores; k++) {
+            float bx = cx[0] + cw[0] - 12f - (cores - k) * 7f, hgt = 26f * Math.max(0.06f, Math.min(1f, core[k] / 100f));
+            P.setColor(0x33FFFFFF);
+            R.set(bx * s, 26f * s, (bx + 4f) * s, 52f * s);
+            c.drawRoundRect(R, 2f * s, 2f * s, P);
+            P.setColor(core[k] > 85f ? GOLD : 0xE6FFFFFF);
+            R.set(bx * s, (52f - hgt) * s, (bx + 4f) * s, 52f * s);
+            c.drawRoundRect(R, 2f * s, 2f * s, P);
+        }
+        // 2. GPU
+        spark(cx[1], cw[1], hFps, 20f, 62f);
+        int f = fps;
+        boolean janky = f >= 10 && frameMs > 25f;
+        if (gpu >= 0f) head(cx[1], cw[1], "GPU", gpuName, String.valueOf(Math.round(gpu)), "%", gpu > 90f || janky);
+        else head(cx[1], cw[1], "GPU", gpuName, String.valueOf(f), "fps", janky);
+        t(f + " fps・每格 " + String.format(Locale.US, "%.1f", frameMs) + " ms" + (bgDiv > 1 ? "・背景 " + f / bgDiv + " fps" : ""), cx[1] + 10f, 46f, 9f, 0, FAINT,
+                Paint.Align.LEFT, cw[1] - 20f);
+        // 3. 記憶體
+        long[] m = act.memory();
+        float tot = m[1] / 1024f, avail = m[0] / 1024f, used = tot - avail;
+        boolean low = tot > 0f && avail / tot < 0.15f;
+        head(cx[2], cw[2], "記憶體", "共 " + String.format(Locale.US, "%.1f", tot) + " GB", gb(used), "GB", low);
+        t("可用 " + gb(avail) + " GB", cx[2] + 10f, 46f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
+        P.setStyle(Paint.Style.STROKE);
+        P.setStrokeWidth(3.2f * s);
+        P.setColor(0x33FFFFFF);
+        float rcx = cx[2] + cw[2] - 26f, rcy = 38f;
+        R.set((rcx - 13f) * s, (rcy - 13f) * s, (rcx + 13f) * s, (rcy + 13f) * s);
+        c.drawOval(R, P);
+        P.setColor(low ? GOLD : 0xE6FFFFFF);
+        P.setStrokeCap(Paint.Cap.ROUND);
+        c.drawArc(R, -90f, tot > 0f ? 360f * used / tot : 0f, false, P);
+        P.setStrokeCap(Paint.Cap.BUTT);
+        P.setStyle(Paint.Style.FILL);
+        // 4. 網路
+        String title = "未連線", sub = "";
+        try {
+            ConnectivityManager cm = (ConnectivityManager) act.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            NetworkInfo ni = cm.getActiveNetworkInfo();
+            if (ni != null && ni.isConnected()) {
+                if (ni.getType() == ConnectivityManager.TYPE_ETHERNET) {
+                    title = "有線網路";
+                    sub = "乙太網路";
+                } else {
+                    title = "Wi-Fi";
+                    WifiInfo wi = ((WifiManager) act.getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE)).getConnectionInfo();
+                    if (wi != null && wi.getRssi() > -120) sub = (wi.getFrequency() > 4900 ? "5G" : "2.4G") + "・" + wi.getRssi() + " dBm・" + wi.getLinkSpeed() + " Mbps";
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        spark(cx[3], cw[3], hPing, 0f, 120f);
+        float pg = ping;
+        if (pg >= 0f) {
+            head(cx[3], cw[3], title, sub, String.valueOf(Math.round(pg)), "ms", pg > 80f);
+            t((gate >= 0f ? "閘道 " + Math.round(gate) + " ms・" : "") + "抖動 " + String.format(Locale.US, "%.1f", jitter) + " ms", cx[3] + 10f, 46f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
+        } else {
+            head(cx[3], cw[3], title, sub, "—", "ms", false);
+            long off = offlineSince == 0 ? 0 : (SystemClock.elapsedRealtime() - offlineSince) / 1000;
+            t(pingN == 0 && off == 0 ? "量測中" : "斷線 " + (off >= 60 ? off / 60 + " 分" : off + " 秒"), cx[3] + 10f, 46f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
+        }
+        t("↓ " + String.format(Locale.US, "%.1f", down) + " Mbps", cx[3] + cw[3] - 10f, 22f, 9.5f, 0, SOFT, Paint.Align.RIGHT, 0f);
+        t("↑ " + String.format(Locale.US, "%.1f", up) + " Mbps", cx[3] + cw[3] - 10f, 35f, 9.5f, 0, SOFT, Paint.Align.RIGHT, 0f);
+        // 5. 系統
+        t("系統", cx[4] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+        t(Build.MODEL, cx[4] + cw[4] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[4] - 54f);
+        long up = SystemClock.elapsedRealtime() / 60000;
+        t("Android " + Build.VERSION.RELEASE + "・開機 " + (up >= 1440 ? up / 1440 + " 天 " : "") + (up % 1440) / 60 + " 時 " + up % 60 + " 分", cx[4] + 10f, 21f, 10.5f, 0, WHITE,
+                Paint.Align.LEFT, cw[4] - 20f);
+        String ip = act.ip();
+        int cut = ip.indexOf('（');
+        float usedGb = 0f, totGb = 0f;
+        try {
+            StatFs st = new StatFs("/data");
+            totGb = st.getTotalBytes() / 1e9f;
+            usedGb = totGb - st.getAvailableBytes() / 1e9f;
+        } catch (Throwable ignored) {
+        }
+        t("IP " + (cut > 0 ? ip.substring(0, cut) : ip), cx[4] + 10f, 36f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
+        t("儲存 " + String.format(Locale.US, "%.1f / %.1f GB", usedGb, totGb), cx[4] + cw[4] - 10f, 36f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+        P.setColor(0x33FFFFFF);
+        R.set((cx[4] + 10f) * s, 52f * s, (cx[4] + cw[4] - 10f) * s, 55f * s);
+        c.drawRoundRect(R, 1.5f * s, 1.5f * s, P);
+        P.setColor(totGb > 0f && usedGb / totGb > 0.9f ? GOLD : 0xE6FFFFFF);
+        R.right = (cx[4] + 10f + (cw[4] - 20f) * (totGb > 0f ? usedGb / totGb : 0f)) * s;
+        c.drawRoundRect(R, 1.5f * s, 1.5f * s, P);
+        synchronized (lock) {
+            back = front;
+            front = b;
+            seq++;
+        }
+    }
+
+    // ------------------------------------------------------------------ 火箭清理的結果
+
+    /** 中央的結果卡：環形圖（清理前後的使用量）、釋放了多少、可用記憶體前後。250×214dp。 */
+    static Bitmap result(Typeface[] faces, float u, long beforeMb, long afterMb, long totalMb) {
+        int w = Math.round(250f * u), h = Math.round(214f * u);
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        RectF r = new RectF(0f, 0f, w, h);
+        p.setColor(0xB3141820);
+        c.drawRoundRect(r, 34f * u, 34f * u, p);
+        p.setColor(0x24FFFFFF);
+        c.drawRoundRect(r, 34f * u, 34f * u, p);
+        float cx = w * 0.5f, cy = 18f * u + 66f * u, rad = 61.5f * u;
+        r.set(cx - rad, cy - rad, cx + rad, cy + rad);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(9f * u);
+        p.setColor(0x26FFFFFF);
+        c.drawOval(r, p);
+        float usedB = totalMb > 0 ? 360f * (totalMb - beforeMb) / totalMb : 0f, usedA = totalMb > 0 ? 360f * (totalMb - afterMb) / totalMb : 0f;
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(0x47FFFFFF);
+        c.drawArc(r, -90f, usedB, false, p);            // 釋放掉的那一段留一圈淡的
+        p.setColor(0xF2FFFFFF);
+        c.drawArc(r, -90f, Math.min(usedA, usedB), false, p);
+        p.setStyle(Paint.Style.FILL);
+        TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        t.setTextAlign(Paint.Align.CENTER);
+        t.setColor(WHITE);
+        t.setTypeface(faces[2]);
+        t.setTextSize(34f * u);
+        String mb = String.valueOf(Math.max(0, afterMb - beforeMb));
+        float mw = t.measureText(mb);
+        c.drawText(mb, cx - 12f * u, cy + 8f * u, t);
+        t.setTypeface(faces[0]);
+        t.setTextSize(13f * u);
+        t.setColor(SOFT);
+        t.setTextAlign(Paint.Align.LEFT);
+        c.drawText("MB", cx - 12f * u + mw * 0.5f + 3f * u, cy + 8f * u, t);
+        t.setTextAlign(Paint.Align.CENTER);
+        t.setTextSize(12f * u);
+        t.setColor(FAINT);
+        c.drawText("已釋放", cx, cy + 28f * u, t);
+        t.setTextSize(13f * u);
+        t.setColor(SOFT);
+        c.drawText("可用記憶體  " + gb(beforeMb / 1024f) + " → " + gb(afterMb / 1024f) + " GB", cx, h - 22f * u, t);
+        return b;
+    }
+}
