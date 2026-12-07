@@ -170,8 +170,6 @@ final class Pages {
             slider(p, "背景流動", "0 = 靜止", new Conf.Def(null, null, 0f, 4f, 0.25f, 2), () -> conf.flow, v -> conf.flow = v);
             p.nav("時光", "會隨時間變化的背景用的時刻", () -> ui.open(timeOfDay())).val = () -> conf.timeFixed < 0 ? "實時" : clock(conf.timeFixed);
             p.nav("玻璃樣式", "抽屜、按鈕、側邊設定各自一組", () -> ui.open(glassGroups()));
-            slider(p, "畫面黑框", "四邊留黑（0 = 關）", new Conf.Def(null, null, 0f, 40f, 1f, 0), () -> conf.frameT, v -> conf.frameT = Math.round(v));
-            slider(p, "畫面圓角", "畫面四個角修圓（0 = 關）", new Conf.Def(null, null, 0f, 60f, 2f, 0), () -> conf.frameR, v -> conf.frameR = Math.round(v));
             Conf.Def q = new Conf.Def(null, null, "100%", "75%", "50%");
             Launcher.Row r = p.add("渲染解析度", "電視跑不順時調低");
             r.val = () -> q.text(conf.quality);

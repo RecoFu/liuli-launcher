@@ -277,8 +277,6 @@ final class Launcher {
     private int swallow;
     private float liveT, introT, dimK = 1f, panelDim = 1f, brightK;
     private GlassRenderer.Tex discTex;
-    private GlassRenderer.Tex[] cornerTex;
-    private int bakedR = -1;
     private long minute = -1;
     final Quake quake = new Quake();
     private boolean quakeUp;
@@ -1414,7 +1412,6 @@ final class Launcher {
         panelDim = 1f - 0.35f * (1f - brightK) * Math.max(0f, Math.min(1f, panelS.x));
         r.bgGain = panelDim * (1f - SCRIM[conf.dim] * minT);
         if (r.epoch != bakedEpoch) bake();
-        if (conf.frameR != bakedR || (cornerTex != null && cornerTex[0] != null && cornerTex[0].epoch != r.epoch)) bakeFrame();
         if (panelDirty && shown != null) {
             panelDirty = false;
             rasterPanel();
@@ -1447,6 +1444,9 @@ final class Launcher {
     void draw() {
         float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f) * (1f - smooth(fullS.x));
         dimK = panelDim;
+        // 黑框蓋在背景與會捲動的常用列上面，時鐘、天氣這些固定的介面和抽屜、面板在它上面
+        if (home > 0.01f) drawDock(home);
+        drawFrame();
         if (home > 0.01f) drawHome(home);
         if (minT > 0f) drawMinimal();
         if (drawerS.x > 0.01f) drawDrawer();
@@ -1466,7 +1466,6 @@ final class Launcher {
             float w = resTex.w * sc, h = resTex.h * sc;
             r.sprite(resTex, (W - w) * 0.5f, (H - h) * 0.5f, w, h, a);
         }
-        drawFrame();
     }
 
     /** 簡潔模式：左下時間與日期、右下天氣，各自用一兩分鐘的週期慢慢飄（防烙印）；整個畫面可以壓暗。 */
@@ -1489,40 +1488,93 @@ final class Launcher {
         text(city, rx - city.w, rb - 24f, v * 0.62f);
     }
 
-    /** 畫面黑框：四邊黑條＋內側四個圓角。 */
+    // 畫面黑框的網格（設定或畫面大小變了才重算）
+    private java.nio.FloatBuffer frameV;
+    private java.nio.ShortBuffer frameI;
+    private int frameN, frameKey = -1;
+    private static final int FR_SEG = 10, FR_RINGS = 8;
+
+    /**
+     * 畫面黑框：內側是圓角矩形（往內縮 [frameT]、圓角 [frameR]），外面全黑；往內 [frameF] 的範圍從全黑漸變到透明。
+     * 整個形狀在 CPU 算成一圈圈的頂點（每個頂點帶自己的覆蓋率），顯示晶片只內插：
+     * 最外一圈釘在畫面四個角、接著是黑框的內緣、再往內幾圈把 smoothstep 的漸變切成幾段。沒有漸變時留 1 個像素的柔邊當抗鋸齒。
+     */
     private void drawFrame() {
-        float t = conf.frameT * u, rr = conf.frameR * u;
-        if (t <= 0f && rr <= 0f) return;
-        if (t > 0f) {
-            r.fill(0, 0, W, t, 0f, 0f, 0f, 1f);
-            r.fill(0, H - t, W, t, 0f, 0f, 0f, 1f);
-            r.fill(0, t, t, H - 2f * t, 0f, 0f, 0f, 1f);
-            r.fill(W - t, t, t, H - 2f * t, 0f, 0f, 0f, 1f);
+        if (conf.frameT <= 0 && conf.frameR <= 0 && conf.frameF <= 0) return;
+        int key = ((conf.frameT * 331 + conf.frameR) * 331 + conf.frameF) * 31 + W + H * 7;
+        if (key != frameKey || frameV == null) {
+            frameKey = key;
+            buildFrame();
         }
-        if (rr > 0f && cornerTex != null) {
-            r.sprite(cornerTex[0], t, t, rr, rr, 1f);
-            r.sprite(cornerTex[1], W - t - rr, t, rr, rr, 1f);
-            r.sprite(cornerTex[2], t, H - t - rr, rr, rr, 1f);
-            r.sprite(cornerTex[3], W - t - rr, H - t - rr, rr, rr, 1f);
-        }
+        r.shade(frameV, frameI, frameN);
     }
 
-    private void bakeFrame() {
-        bakedR = conf.frameR;
-        if (cornerTex != null) for (GlassRenderer.Tex t : cornerTex) r.free(t);
-        cornerTex = null;
-        int n = Math.round(conf.frameR * u);
-        if (n <= 0) return;
-        cornerTex = new GlassRenderer.Tex[4];
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR));
-        for (int i = 0; i < 4; i++) {
-            Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
-            b.eraseColor(0xFF000000);
-            // 圓心在這個角落方塊朝畫面中央的那一角
-            new Canvas(b).drawCircle((i & 1) == 0 ? n : 0, i < 2 ? n : 0, n, p);
-            cornerTex[i] = r.tex(b);
-            b.recycle();
+    private void buildFrame() {
+        final float t = conf.frameT * u, f = conf.frameF * u, cx = W * 0.5f, cy = H * 0.5f;
+        final float hw = Math.max(1f, cx - t), hh = Math.max(1f, cy - t), rr = Math.min(conf.frameR * u, Math.min(hw, hh));
+        final boolean soft = f >= 1.5f;
+        final int rings = soft ? FR_RINGS : 1, per = 4 * (FR_SEG + 1), nv = (rings + 2) * per;
+        if (frameV == null) {
+            frameV = java.nio.ByteBuffer.allocateDirect((FR_RINGS + 2) * per * 3 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            frameI = java.nio.ByteBuffer.allocateDirect((FR_RINGS + 1) * per * 6 * 2).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer();
+        }
+        float[] v = new float[nv * 3];
+        int o = 0;
+        for (int ring = -1; ring <= rings; ring++) {
+            // 第 ring 圈：離黑框內緣往內 d 的等距線（圓角跟著縮小，縮到 0 之後就是直角）
+            float k = Math.max(0, ring) / (float) rings;
+            float d = soft ? f * k : k - 0.5f;
+            d = Math.min(d, Math.min(hw, hh) - 0.5f);
+            float a = 1f - k;
+            if (soft) a = a * a * (3f - 2f * a);
+            float rad = Math.max(0f, rr - d), ex = hw - d - rad, ey = hh - d - rad;
+            for (int q = 0; q < 4; q++) {                 // 左上、右上、右下、左下，順時針
+                float sx = q == 0 || q == 3 ? -1f : 1f, sy = q < 2 ? -1f : 1f;
+                for (int i = 0; i <= FR_SEG; i++) {
+                    if (ring < 0) {                       // 最外一圈：畫面的角
+                        v[o++] = sx < 0f ? 0f : W;
+                        v[o++] = sy < 0f ? 0f : H;
+                        v[o++] = 1f;
+                        continue;
+                    }
+                    double an = Math.PI + (q + i / (double) FR_SEG) * Math.PI * 0.5;
+                    v[o++] = cx + sx * ex + rad * (float) Math.cos(an);
+                    v[o++] = cy + sy * ey + rad * (float) Math.sin(an);
+                    v[o++] = a;
+                }
+            }
+        }
+        short[] idx = new short[(rings + 1) * per * 6];
+        int n = 0;
+        for (int ring = 0; ring <= rings; ring++) {
+            int a0 = ring * per, b0 = a0 + per;
+            for (int i = 0; i < per; i++) {
+                int i1 = (i + 1) % per;
+                idx[n++] = (short) (a0 + i);
+                idx[n++] = (short) (a0 + i1);
+                idx[n++] = (short) (b0 + i);
+                idx[n++] = (short) (a0 + i1);
+                idx[n++] = (short) (b0 + i1);
+                idx[n++] = (short) (b0 + i);
+            }
+        }
+        frameV.position(0);
+        frameV.put(v).position(0);
+        frameI.position(0);
+        frameI.put(idx, 0, n).position(0);
+        frameN = n;
+    }
+
+    /** 常用列的圖卡（會左右捲動，畫在黑框底下）：焦點那一張最後畫，蓋在鄰居上面。 */
+    private void drawDock(float al) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < dock.size(); i++) {
+                boolean foc = zone == DOCK && i == dockSel;
+                if (foc != (pass == 1)) continue;
+                Item it = dockItems.get(i);
+                if (it.x > DW || it.x + it.w < 0f) continue;
+                tile(dock.get(i), it, al * reveal(i));
+            }
         }
     }
 
@@ -1592,16 +1644,6 @@ final class Launcher {
             spr(geekTex, Geek.X, Geek.Y, Geek.W, Geek.H, al);
         }
         icon(gearTex, gearI, al);
-        // 常用列：焦點那一張最後畫，蓋在鄰居上面
-        for (int pass = 0; pass < 2; pass++) {
-            for (int i = 0; i < dock.size(); i++) {
-                boolean foc = zone == DOCK && i == dockSel;
-                if (foc != (pass == 1)) continue;
-                Item it = dockItems.get(i);
-                if (it.x > DW || it.x + it.w < 0f) continue;
-                tile(dock.get(i), it, al * reveal(i));
-            }
-        }
         if (zone == DOCK && dockSel < dock.size()) {
             prep(appName);
             Item it = dockItems.get(dockSel);
