@@ -115,7 +115,11 @@ public class MainActivity extends Activity {
                 ui.openFull(ui.wxScreen);
             } else if ("calendar".equals(what)) {
                 ui.openFull(ui.calScreen);
+            } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)) {
+                ui.closePanel();
+                ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {
+                ui.noClean = true;                 // 除錯入口不真的清背景程式
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);
                 ui.key(KeyEvent.KEYCODE_BACK, false, 0);
@@ -188,6 +192,42 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    /** 預設主畫面的選擇頁；很多電視沒有這一頁，改開系統設定。 */
+    void homeSettings() {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception e) {
+                openSettings(android.provider.Settings.ACTION_SETTINGS);
+            }
+        });
+    }
+
+    /** 這個視窗的螢幕亮度：0～1；-1＝交還給系統。 */
+    void brightness(final float v) {
+        runOnUiThread(() -> {
+            try {
+                android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = v;
+                getWindow().setAttributes(lp);
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /** 讀 assets 裡的一個文字檔（授權全文）。 */
+    String assetText(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     void appInfo(final String pkg) {

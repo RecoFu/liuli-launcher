@@ -174,6 +174,7 @@ final class Launcher {
         Runnable onBack, onMove;
         Painter painter;
         Adj dir;                          // 沒有列的頁：方向鍵交給它
+        float head;                       // 標題下面留給 painter 的高度（dp）：清單往下移、能顯示的列數跟著變少
         boolean previewDrawer, live, bright;   // bright：這一頁在挑背景，後面不壓暗（預覽要跟平常一樣）      // live：每秒重新整理一次（系統資訊）
 
         Page(String title, String sub, Fill fill) {
@@ -609,8 +610,8 @@ final class Launcher {
         if (!stack.isEmpty()) {
             Page p = stack.get(stack.size() - 1);
             if (x >= PX && x <= PX + PW && y >= PY && y <= PY + PH) {
-                int row = (int) Math.floor((y - PY - LIST_TOP) / ROW_H) + p.top;
-                if (y >= PY + LIST_TOP && row >= 0 && row < p.rows.size() && row < p.top + VIS) {
+                int row = (int) Math.floor((y - PY - listTop(p)) / ROW_H) + p.top;
+                if (y >= PY + listTop(p) && row >= 0 && row < p.rows.size() && row < p.top + vis(p)) {
                     hit = true;
                     if (row != p.sel) {
                         p.sel = row;
@@ -693,6 +694,15 @@ final class Launcher {
         if (zone == SRC) return srcSel < sources.size() ? srcItems.get(srcSel) : null;
         if (zone == DOCK) return dockSel < dock.size() ? dockItems.get(dockSel) : null;
         return gridSel < grid.size() ? gridItems.get(gridSel) : null;
+    }
+
+    /** 這一頁清單的上緣（dp，面板內）與一次看得到幾列。 */
+    static float listTop(Page p) {
+        return LIST_TOP + p.head;
+    }
+
+    static int vis(Page p) {
+        return p.head <= 0f ? VIS : Math.max(1, (int) ((PH - 50f - listTop(p)) / ROW_H));
     }
 
     private void wall(int dx, int dy) {
@@ -907,11 +917,12 @@ final class Launcher {
     private void showTop(boolean pageChanged) {
         Page p = stack.get(stack.size() - 1);
         if (p.sel < p.top) p.top = p.sel;
-        if (p.sel > p.top + VIS - 1) p.top = p.sel - VIS + 1;
-        p.top = Math.max(0, Math.min(Math.max(0, p.rows.size() - VIS), p.top));
+        int vis = vis(p);
+        if (p.sel > p.top + vis - 1) p.top = p.sel - vis + 1;
+        p.top = Math.max(0, Math.min(Math.max(0, p.rows.size() - vis), p.top));
         shown = p;
         panelDirty = true;
-        hlY.to = LIST_TOP + (p.sel - p.top) * ROW_H;
+        hlY.to = listTop(p) + (p.sel - p.top) * ROW_H;
         if (pageChanged) {
             hlY.snap(hlY.to);
             contentA = 0f;
@@ -963,7 +974,9 @@ final class Launcher {
             ct(c, p.title, 24f, 22f, 22f, 1, 0xFFFFFFFF, Paint.Align.LEFT, PW - 48f);
             if (p.sub != null) ct(c, p.sub, 24f, 54f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, PW - 48f);
             if (p.painter != null) p.painter.paint(c, this);
-            int end = Math.min(p.rows.size(), p.top + VIS);
+            final float lt = listTop(p);
+            final int vis = vis(p);
+            int end = Math.min(p.rows.size(), p.top + vis);
             for (int i = p.top; i < end; i++) {
                 Row row = p.rows.get(i);
                 float y = LIST_TOP + (i - p.top) * ROW_H, right = PW - 24f, valW = 0f;

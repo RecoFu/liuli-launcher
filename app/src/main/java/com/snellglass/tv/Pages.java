@@ -32,9 +32,130 @@ final class Pages {
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
             p.nav("網路", null, () -> ui.act.openSettings(Settings.ACTION_WIFI_SETTINGS));
             p.nav("系統設定", null, () -> ui.act.openSettings(Settings.ACTION_SETTINGS));
-            p.add("重新整理 App 清單", null).ok = () -> ui.act.reloadApps();
-            p.add("關於", "新引擎（GL 單一圖層）移植中").val = () -> ui.act.version();
+            p.nav("進階", "預設主畫面、重新整理 App 清單", () -> ui.open(advanced()));
+            p.nav("關於琉璃", null, () -> ui.open(about())).val = () -> ui.act.version();
         });
+    }
+
+    /** 除錯入口：直接開某一頁。 */
+    Launcher.Page byName(String name) {
+        return "about".equals(name) ? about() : "advanced".equals(name) ? advanced() : "licenses".equals(name) ? licenses()
+                : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : root();
+    }
+
+    /** 進階：不常用、偏技術的項目。 */
+    private Launcher.Page advanced() {
+        return new Launcher.Page("進階", null, p -> {
+            p.add("預設主畫面", "開啟系統的主畫面應用程式設定").ok = () -> {
+                ui.closePanel();
+                ui.act.homeSettings();
+            };
+            p.add("重新整理 App 清單", "安裝或移除 App 後清單沒更新時用").ok = () -> ui.act.reloadApps();
+        });
+    }
+
+    static final String PROJECT_URL = "https://github.com/candy999/liuli-launcher";
+    private boolean[][] qr;
+
+    /** 關於琉璃：版本、專案網址的 QR code（用手機掃描打開專案頁面）、授權。 */
+    private Launcher.Page about() {
+        Launcher.Page page = new Launcher.Page("關於琉璃", "琉璃 Launcher：給 Google TV／Android TV 的主畫面。", p -> {
+            p.add("版本", "新引擎：背景、玻璃與介面畫在同一個 OpenGL ES 2.0 圖層").val = () -> ui.act.version();
+            p.add("專案網址", "github.com/candy999/liuli-launcher");
+            p.add("授權", "MIT・開源");
+            p.nav("第三方授權與資料來源", "Paper Shaders、Subframe、lunar、天氣與行情來源", () -> ui.open(licenses()));
+        });
+        page.head = 132f;
+        page.painter = (c, l) -> {
+            if (qr == null) qr = Qr.encode(PROJECT_URL);
+            if (qr == null) return;
+            // QR code：白底圓角方塊，每個模組對齊到整數像素（邊緣銳利才好掃）
+            final float u = l.u, x0 = 24f * u, y0 = 84f * u, side = 120f * u, pad = 8f * u;
+            android.graphics.Paint q = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            q.setColor(0xFFFFFFFF);
+            c.drawRoundRect(new android.graphics.RectF(x0, y0, x0 + side, y0 + side), 12f * u, 12f * u, q);
+            int n = qr.length, cell = (int) Math.floor((side - 2f * pad) / n);
+            float ox = Math.round(x0 + (side - cell * n) * 0.5f), oy = Math.round(y0 + (side - cell * n) * 0.5f);
+            q.setAntiAlias(false);
+            q.setColor(0xFF111318);
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) if (qr[y][x]) c.drawRect(ox + x * cell, oy + y * cell, ox + (x + 1) * cell, oy + (y + 1) * cell, q);
+            l.ct(c, "用手機掃描", 160f, 110f, 15f, 0, 0xFFFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
+            l.ct(c, "打開專案頁面", 160f, 132f, 15f, 0, 0xFFFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
+            l.ct(c, "原始碼、說明、問題回報", 160f, 162f, 11.5f, 0, 0x8CFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
+        };
+        return page;
+    }
+
+    /** 第三方授權與資料來源。授權全文在 assets/licenses，按確定可以整篇讀。 */
+    private Launcher.Page licenses() {
+        return new Launcher.Page("第三方授權", "琉璃本身是 MIT 授權；以下是參照的開源專案與資料來源。", p -> {
+            p.nav("Paper Shaders", "Apache License 2.0・github.com/paper-design/shaders", () -> ui.open(reader("Paper Shaders 授權", "licenses/paper-shaders-LICENSE.txt")));
+            p.add("Powered by Paper Shaders", "https://shaders.paper.design");
+            p.nav("Paper 參照的部分", "網格漸層、色塊雜訊、扭曲色帶、神經網紋、點陣軌道、細胞鑲嵌、融球", () -> ui.open(note("Paper 參照的部分",
+                    "「網格漸層」「色塊雜訊」「扭曲色帶」「神經網紋」「點陣軌道」「細胞鑲嵌」「融球」這幾個背景的外觀參照 Paper Shaders。\n\n"
+                            + "做法是琉璃自己的：形狀、顏色與動畫在 CPU 用全精度算成頂點，顯示晶片只做內插與貼圖（OpenGL ES 2.0）；顏色跟著主畫面的主色。\n\n"
+                            + "Paper Shaders 以 Apache License 2.0 授權，全文附在 App 裡（上一頁的「Paper Shaders」）。")));
+            p.nav("Subframe", "MIT License・aurora-curtain、truchet-ribbon", () -> ui.open(reader("Subframe 授權", "licenses/subframe-LICENSE.txt")));
+            p.nav("Subframe 參照的部分", "極光簾、特魯謝緞帶", () -> ui.open(note("Subframe 參照的部分",
+                    "「極光簾」背景的樣子參照 Subframe 的 aurora-curtain；「特魯謝緞帶」緞帶的外緣、亮面與細線參照 truchet-ribbon。\n\n"
+                            + "兩個都改成在 CPU 算頂點、顏色跟著主色。Subframe 以 MIT License 授權（Copyright (c) 2026 Subframe）。")));
+            p.nav("lunar", "MIT License・github.com/6tail/lunar-java", () -> ui.open(reader("lunar 授權", "licenses/lunar-LICENSE.txt")));
+            p.nav("資料來源", "天氣、警特報、地震、行情", () -> ui.open(note("資料來源",
+                    "天氣、空氣品質：Open-Meteo（open-meteo.com，CC BY 4.0）。\n\n"
+                            + "警特報：國家災害防救科技中心（NCDR）民生示警公開資料平台，內容來自中央氣象署等發布單位。\n\n"
+                            + "地震：實測震度來自 ExpTech Studio 的 TREM 臺灣即時地震監測，屬非官方資訊；地震報告來自中央氣象署。"
+                            + "琉璃只顯示觀測與報告，不推算預計震度、不做抵達倒數；一切以中央氣象署發布為準。\n\n"
+                            + "臺股：臺灣證券交易所（加權指數、除權息、休市日）、臺灣期貨交易所（臺指期）。\n\n"
+                            + "加密貨幣：CoinGecko。\n\n"
+                            + "美股與匯率：Yahoo Finance。\n\n"
+                            + "行情可能延遲或中斷，僅供參考，不構成投資建議。")));
+        });
+    }
+
+    /** 整篇文字的頁（授權全文）：上下鍵捲動、左右鍵翻頁。 */
+    private Launcher.Page reader(String title, String asset) {
+        // 授權檔每 80 個字就斷行，面板比較窄：同一段的行接回去，交給排版自己折行
+        String t = ui.act.assetText(asset).replace("\r", "").replaceAll("(?<!\\n)\\n(?!\\n)[ \\t]*", " ").replaceAll("(?m)^[ \\t]+", "").replaceAll("[ \\t]{2,}", " ");
+        return note(title, t);
+    }
+
+    private Launcher.Page note(String title, final String text) {
+        final int[] scroll = {0};
+        final Object[] cache = {null, 0f};          // 排好版的文字、排版時的 u
+        final Launcher.Page page = new Launcher.Page(title, "上下鍵捲動　左右鍵翻頁　返回：關閉", p -> {
+        });
+        final float top = 82f, bottom = Launcher.PH - 18f;
+        page.painter = (c, l) -> {
+            final float u = l.u;
+            if (cache[0] == null || (Float) cache[1] != u) {
+                android.text.TextPaint tp = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                tp.setTypeface(l.faces[0]);
+                tp.setTextSize(12f * u);
+                tp.setColor(0xE6FFFFFF);
+                cache[0] = new android.text.StaticLayout(text, tp, Math.round((Launcher.PW - 48f) * u), android.text.Layout.Alignment.ALIGN_NORMAL, 1.25f, 0f, false);
+                cache[1] = u;
+            }
+            android.text.StaticLayout sl = (android.text.StaticLayout) cache[0];
+            int view = Math.round((bottom - top) * u), max = Math.max(0, sl.getHeight() - view);
+            scroll[0] = Math.max(0, Math.min(max, scroll[0]));
+            c.save();
+            c.clipRect(0f, top * u, Launcher.PW * u, bottom * u);
+            c.translate(24f * u, top * u - scroll[0]);
+            sl.draw(c);
+            c.restore();
+            if (max > 0) {          // 右邊一條細細的位置指示
+                android.graphics.Paint q = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                float h = view * (float) view / sl.getHeight(), y = top * u + (view - h) * scroll[0] / (float) max, x = (Launcher.PW - 12f) * u;
+                q.setColor(0x59FFFFFF);
+                c.drawRoundRect(new android.graphics.RectF(x, y, x + 2f * u, y + h), u, u, q);
+            }
+        };
+        page.dir = (d, rep) -> {
+            // 上下（±12）一次三行，左右（±1）一次一頁；按確定（0）也往下翻一頁
+            float step = Math.abs(d) >= 12 ? Math.signum(d) * 48f : d == 0 ? 330f : d * 330f;
+            scroll[0] = Math.max(0, scroll[0] + Math.round(step * ui.u));
+        };
+        return page;
     }
 
     private Launcher.Page appearance() {
