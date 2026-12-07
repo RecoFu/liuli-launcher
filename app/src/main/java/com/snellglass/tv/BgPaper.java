@@ -192,7 +192,7 @@ final class BgPaper {
                 jFy = b.fy - 0.5f;
                 jZoom = 2.7f / Math.max(0.3f, b.par(2));
                 jLens = b.par(4);
-                jBoost = 1f + 0.12f * b.pulse;
+                jBoost = 1f + 0.06f * b.pulse;
                 jW = LVW[lvl];
                 jH = LVH[lvl];
                 fNs = 0L;
@@ -268,7 +268,7 @@ final class BgPaper {
         final float cell = H / rows, lx = b.fx * W, ly = b.fy * H;
         final float ox = W * 0.5f - (b.fx - 0.5f) * cell * 0.5f, oy = H * 0.5f - (b.fy - 0.5f) * cell * 0.3f;
         final double t = b.at * 0.6;
-        final float R = 0.25f * orb * cell * (1f + 0.5f * b.pulse);
+        final float R = 0.25f * orb * cell * (1f + 0.2f * b.pulse);
         int i0 = (int) Math.floor(-ox / cell) - 1, i1 = (int) Math.ceil((W - ox) / cell), j0 = (int) Math.floor(-oy / cell) - 1, j1 = (int) Math.ceil((H - oy) / cell);
         for (int j = j0; j <= j1; j++) {
             for (int i = i0; i <= i1; i++) {
@@ -322,7 +322,7 @@ final class BgPaper {
     private void voronoi() {
         final float W = b.W, H = b.H;
         final float rows = Math.max(3f, Math.min(9f, b.par(0))), dist = Math.max(0f, Math.min(0.5f, b.par(1))), glow = b.par(3), spread = b.par(4);
-        final float cell = H / rows, gap = (b.par(2) * 0.5f * (1f + 2.5f * b.pulse)) * cell + 0.5f;
+        final float cell = H / rows, gap = (b.par(2) * 0.5f * (1f + 0.25f * b.pulse)) * cell + 0.5f;
         final float lx = b.fx * W, ly = b.fy * H;
         final double t = b.at * 0.45;
         b.clear(gl(c0, -6f * spread, 0.6f, 0.05f));
@@ -487,7 +487,7 @@ final class BgPaper {
         final int count = Math.max(1, Math.min(MB - 1, Math.round(b.par(0))));
         final float size = b.par(1), follow = b.par(2), spread = b.par(3);
         final double t = b.at * 0.12 + 500.0;
-        final float grow = 1f + 0.18f * b.pulse;
+        final float grow = 1f + 0.06f * b.pulse;
         b.clear(gl(c0, -8f * spread, 0.7f, 0.07f));
         bn = 0;
         for (int i = 0; i < count; i++) {

@@ -45,6 +45,8 @@ final class Backdrop {
     // ---- 狀態：色相、飽和度、焦點位置（0～1）、脈動、持續動畫的時鐘（秒，雙精度：開再久也不會一頓一頓）
     double at;
     float hue = 228f, sat = 0.5f, fx = 0.5f, fy = 0.5f, pulse, ripple;
+    /** 脈動的原始值（一觸發就是 1，之後線性退掉）；[pulse] 是它緩起之後的樣子，樣式用那個。 */
+    float pulseRaw;
     private float hueShift, hueShiftGoal;
     int style = WALL;
 
@@ -346,10 +348,11 @@ final class Backdrop {
         this.bounced = bounced;
         at += dt * speed;
         if (bounced) {
-            pulse = 1f;
+            pulseRaw = 1f;
             hueShiftGoal += 47f;
         }
-        pulse = Math.max(0f, pulse - dt / 0.9f);
+        pulseRaw = Math.max(0f, pulseRaw - dt / 0.9f);
+        pulse += (pulseRaw - pulse) * (1f - (float) Math.exp(-dt / 0.09f));
         ripple += pulse * dt * 2f;
         if (ripple > 7853.98f) ripple -= 7853.98f;   // 螺旋相位（ripple × 0.8）的一千圈
         hueShift += (hueShiftGoal - hueShift) * (1f - (float) Math.exp(-dt / 1.1f));
@@ -566,13 +569,68 @@ final class Backdrop {
 
     /** 向量樣式的取色：以主色為中心，飽和度跟著主色，背景永遠是暗、同色系。回傳共用的 [rgb]，要馬上用掉。 */
     float[] hslV(float dh, float s, float l) {
-        hsl(hue + dh, s * sat * 1.6f, l, rgb);
+        if (pn == 0) {
+            hsl(hue + dh, s * sat * 1.6f, l, rgb);
+            return rgb;
+        }
+        hsl(pH[0] + hueShift + dh, s * pS[0] * 1.6f, l, rgb);
+        for (int k = 1; k < pn; k++) {
+            hsl(pH[k] + hueShift + dh, s * pS[k] * 1.6f, l, ptmp);
+            float w = pM[k] * pM[k] * (3f - 2f * pM[k]);
+            for (int c = 0; c < 3; c++) rgb[c] += (ptmp[c] - rgb[c]) * w;
+        }
         return rgb;
+    }
+
+    // 主色的過場：焦點換到另一個 App 時，不是讓色相沿著色環轉過去（洋紅到綠會掃過紅橙黃，像閃一下彩虹），
+    // 而是新舊兩組顏色直接混色。過場還沒完又換目標就再疊一層，最多四層。
+    private final float[] pH = new float[4], pS = new float[4], pM = new float[4], ptmp = new float[3];
+    private int pn;
+
+    /** 每格呼叫：主色的目標（色相、飽和度）與這一格的秒數。 */
+    void palette(float h, float s, float dt) {
+        if (pn == 0) {
+            pH[0] = h; pS[0] = s; pM[0] = 1f;
+            pn = 1;
+        } else {
+            float dh = Math.abs(((h - pH[pn - 1]) % 360f + 540f) % 360f - 180f);
+            if (dh > 0.5f || Math.abs(s - pS[pn - 1]) > 0.004f) {
+                if (pn > 1 && pM[pn - 1] < 0.04f) {
+                    // 上一個目標才剛開始：直接換掉（連按方向鍵快速經過好幾個 App 時不會疊一堆）
+                    pH[pn - 1] = h; pS[pn - 1] = s;
+                } else {
+                    if (pn == 4) {
+                        for (int k = 1; k < 4; k++) { pH[k - 1] = pH[k]; pS[k - 1] = pS[k]; pM[k - 1] = pM[k]; }
+                        pn = 3;
+                    }
+                    pH[pn] = h; pS[pn] = s; pM[pn] = 0f;
+                    pn++;
+                }
+            }
+        }
+        int done = 0;
+        for (int k = 1; k < pn; k++) {
+            pM[k] = Math.min(1f, pM[k] + dt / 0.9f);
+            if (pM[k] >= 1f) done = k;
+        }
+        if (done > 0) {
+            for (int k = done; k < pn; k++) { pH[k - done] = pH[k]; pS[k - done] = pS[k]; pM[k - done] = pM[k]; }
+            pn -= done;
+        }
     }
 
     /** 漸層樣式的取色：飽和度只部分跟著主色（灰階的主色也還有顏色）。 */
     float[] hslGl(float dh, float s, float l) {
-        hsl(hue + dh, s * (0.45f + 0.9f * sat), l, rgb);
+        if (pn == 0) {
+            hsl(hue + dh, s * (0.45f + 0.9f * sat), l, rgb);
+            return rgb;
+        }
+        hsl(pH[0] + hueShift + dh, s * (0.45f + 0.9f * pS[0]), l, rgb);
+        for (int k = 1; k < pn; k++) {
+            hsl(pH[k] + hueShift + dh, s * (0.45f + 0.9f * pS[k]), l, ptmp);
+            float w = pM[k] * pM[k] * (3f - 2f * pM[k]);
+            for (int c = 0; c < 3; c++) rgb[c] += (ptmp[c] - rgb[c]) * w;
+        }
         return rgb;
     }
 

@@ -210,7 +210,8 @@ final class Launcher {
 
     // 給背景的連動：焦點位置（0～1）、顏色、脈動
     float bgHue = 228f, bgSat = 0.5f, bgX = 0.5f, bgY = 0.5f;
-    private float tHue = 228f, tSat = 0.5f, tX = 0.5f, tY = 0.5f;
+    float tHue = 228f, tSat = 0.5f;
+    private float tX = 0.5f, tY = 0.5f, bgVx, bgVy;
     private boolean pulse;
 
     final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -1160,8 +1161,15 @@ final class Launcher {
             else { tHue = conf.hue; tSat = 0.18f; }
         }
         float kp = 1f - (float) Math.exp(-dt / 0.42f), kc = 1f - (float) Math.exp(-dt / 0.5f);
-        bgX += (tX - bgX) * kp;
-        bgY += (tY - bgY) * kp;
+        // 位置用臨界阻尼的彈簧（緩起緩停）：一階的追法一開始就是最快的速度，焦點一動背景會猛然抽一下
+        for (float left = Math.min(dt, 0.1f); left > 0f; ) {
+            float h = Math.min(left, 1f / 120f);
+            left -= h;
+            bgVx += (30.25f * (tX - bgX) - 11f * bgVx) * h;
+            bgVy += (30.25f * (tY - bgY) - 11f * bgVy) * h;
+            bgX += bgVx * h;
+            bgY += bgVy * h;
+        }
         float dh = ((tHue - bgHue) % 360f + 540f) % 360f - 180f;
         bgHue = (bgHue + dh * kc + 360f) % 360f;
         bgSat += (tSat - bgSat) * kc;
@@ -1254,11 +1262,11 @@ final class Launcher {
             Bitmap rb = Bitmap.createBitmap(rn, rn, Bitmap.Config.ARGB_8888);
             Canvas rc = new Canvas(rb);
             Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
-            rp.setColor(0x2EFFFFFF);
+            rp.setColor(MASK_FILL);
             rc.drawCircle(rn * 0.5f, rn * 0.5f, rn * 0.5f - u * 0.6f, rp);
             rp.setStyle(Paint.Style.STROKE);
             rp.setStrokeWidth(u * 0.8f);
-            rp.setColor(0x30FFFFFF);
+            rp.setColor(MASK_RIM);
             rc.drawCircle(rn * 0.5f, rn * 0.5f, rn * 0.5f - u * 0.6f, rp);
             roundTex = r.tex(rb);
             rb.recycle();
@@ -1323,11 +1331,11 @@ final class Launcher {
                     Canvas pc = new Canvas(pb);
                     Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG);
                     android.graphics.RectF rr = new android.graphics.RectF(u * 0.6f, u * 0.6f, pb.getWidth() - u * 0.6f, pb.getHeight() - u * 0.6f);
-                    pp.setColor(0x2EFFFFFF);
+                    pp.setColor(MASK_FILL);
                     pc.drawRoundRect(rr, ph * 0.5f, ph * 0.5f, pp);
                     pp.setStyle(Paint.Style.STROKE);
                     pp.setStrokeWidth(u * 0.8f);
-                    pp.setColor(0x30FFFFFF);
+                    pp.setColor(MASK_RIM);
                     pc.drawRoundRect(rr, ph * 0.5f, ph * 0.5f, pp);
                     pillTex[i] = r.tex(pb);
                     pb.recycle();
@@ -1473,7 +1481,7 @@ final class Launcher {
             text(srcLabel, DOCK_X, 232f + 12f, al * 0.5f);
             for (int i = 0; i < sources.size(); i++) {
                 Item it = srcItems.get(i);
-                if (it.fa < 0.98f) spr(pillTex[i], it.x, it.y, it.w, it.h, al * (1f - it.fa));
+                if (it.fa < 0.98f) frost(pillTex[i], it.x, it.y, it.w, it.h, al * (1f - it.fa));
                 if (it.fa >= 0.02f) {
                     r.glass(srcG[i]);
                     shade(it, 0f);
@@ -1491,6 +1499,25 @@ final class Launcher {
         if (conf.geek) {
             round(rocketG, rocketI, al);
             icon(rocketTex, rocketI, al);
+            if (geekMask == null || geekMask.epoch != r.epoch) {
+                Bitmap gb = Bitmap.createBitmap(Math.round(Geek.W * u), Math.round(Geek.H * u), Bitmap.Config.ARGB_8888);
+                Canvas gc = new Canvas(gb);
+                Paint gp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                android.graphics.RectF gr = new android.graphics.RectF();
+                for (int i = 0; i < 5; i++) {
+                    gr.set(Geek.cardX(i) * u + u * 0.6f, u * 0.6f, (Geek.cardX(i) + Geek.cardW(i)) * u - u * 0.6f, Geek.H * u - u * 0.6f);
+                    gp.setStyle(Paint.Style.FILL);
+                    gp.setColor(MASK_FILL);
+                    gc.drawRoundRect(gr, 16f * u, 16f * u, gp);
+                    gp.setStyle(Paint.Style.STROKE);
+                    gp.setStrokeWidth(u * 0.8f);
+                    gp.setColor(MASK_RIM);
+                    gc.drawRoundRect(gr, 16f * u, 16f * u, gp);
+                }
+                geekMask = r.tex(gb);
+                gb.recycle();
+            }
+            frost(geekMask, Geek.X, Geek.Y, Geek.W, Geek.H, al);
             spr(geekTex, Geek.X, Geek.Y, Geek.W, Geek.H, al);
         }
         icon(gearTex, gearI, al);
@@ -1524,7 +1551,7 @@ final class Launcher {
     /** 圓鈕的底：沒選中是烘好的霧面圓片，選中才換成真玻璃（中間交叉淡入）。 */
     private void round(GlassRenderer.Glass g, Item it, float al) {
         float s = it.w * it.s.x;
-        if (it.fa < 0.98f) spr(roundTex, it.cx() - s * 0.5f, it.cy() - s * 0.5f, s, s, al * (1f - it.fa));
+        if (it.fa < 0.98f) frost(roundTex, it.cx() - s * 0.5f, it.cy() - s * 0.5f, s, s, al * (1f - it.fa));
         if (it.fa >= 0.02f) {
             r.glass(g);
             shade(it, al);
@@ -1605,6 +1632,15 @@ final class Launcher {
             spr(hlTex, PX + px + 10f, PY + hlY.x, PW - 20f, ROW_H, al * 0.15f);
         }
         if (panelTex != null) spr(panelTex, PX + px, PY, PW, PH, al * (0.35f + 0.65f * contentA));
+    }
+
+    // 霧面貼片的遮罩顏色：不透明，紅色＝白霧的量（內部 18%、邊線 31%）
+    private static final int MASK_FILL = 0xFF2E2E2E, MASK_RIM = 0xFF505050;
+    private GlassRenderer.Tex geekMask;
+
+    /** 霧面貼片（dp）：沒選中的膠囊、圓鈕、技術宅卡片共用的材質，跟「按鈕」那組玻璃的霧面設定。 */
+    private void frost(GlassRenderer.Tex mask, float x, float y, float w, float h, float a) {
+        r.frost(mask, Conf.BUTTON, x * u, y * u, w * u, h * u, 0.86f * dimK, a);
     }
 
     private void spr(GlassRenderer.Tex t, float x, float y, float w, float h, float a) {

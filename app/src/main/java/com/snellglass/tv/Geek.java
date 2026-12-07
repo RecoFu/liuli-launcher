@@ -35,6 +35,17 @@ import java.util.Locale;
 final class Geek {
     static final float X = 48f, Y = 434f, W = 864f, H = 62f, GAP = 8f;
     private static final float[] WEIGHT = {1.2f, 1f, 1f, 1.3f, 1.25f};
+
+    /** 第 [i] 張卡片在儀表列裡的左緣與寬度（dp）。 */
+    static float cardX(int i) {
+        float unit = (W - GAP * 4f) / 5.75f, x = 0f;
+        for (int k = 0; k < i; k++) x += unit * WEIGHT[k] + GAP;
+        return x;
+    }
+
+    static float cardW(int i) {
+        return (W - GAP * 4f) / 5.75f * WEIGHT[i];
+    }
     private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF, FAINT = 0x99FFFFFF, GOLD = 0xFFFFD99A;
     private static final int N = 60;
 
@@ -306,12 +317,8 @@ final class Geek {
             cx[i] = x;
             cw[i] = unit * WEIGHT[i];
             x += cw[i] + GAP;
-            // 霧面的底：一層暗、一層亮，亮背景暗背景上字都看得清楚
+            // 卡片的底由主畫面用霧面貼片畫（和沒選中的訊號源膠囊同一種材質），這裡只畫內容
             R.set(cx[i] * s, 0f, (cx[i] + cw[i]) * s, H * s);
-            P.setColor(0x3A0C1016);
-            c.drawRoundRect(R, 16f * s, 16f * s, P);
-            P.setColor(0x24FFFFFF);
-            c.drawRoundRect(R, 16f * s, 16f * s, P);
         }
         // 1. CPU
         spark(cx[0], cw[0], hCpu, 0f, 100f);

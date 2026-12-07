@@ -87,7 +87,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     final Conf conf;
     Launcher ui;
 
-    private Prog texProg, meshProg, meshFrostProg, innerProg, innerFrostProg, innerMixProg, innerFastProg, blurProg, sprProg;
+    private Prog texProg, meshProg, meshFrostProg, innerProg, innerFrostProg, innerMixProg, innerFastProg, blurProg, sprProg, frostProg;
     private static final float[] IDENT = {1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f};
     private final float[] colorOff = new float[3];
     /** 介面每格填：一塊完全不透明的矩形（像素，x y w h；w ≤ 0 表示沒有），背景不必貼到那裡。 */
@@ -172,6 +172,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             }
         }
         sprProg = program(quadVert, asset("spr.frag"), "aPos");
+        frostProg = program(asset("frostp.vert"), asset("frostp.frag"), "aPos");
 
         quad = floats(8);
         quad.put(new float[]{0, 0, 1, 0, 0, 1, 1, 1}).position(0);
@@ -298,7 +299,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             if (!skipBg) {
                 backdrop.pv = conf.bgPar;
                 backdrop.sat = ui.bgSat;
-                if (ui.takePulse()) backdrop.pulse = 1f;
+                if (ui.takePulse()) backdrop.pulseRaw = 1f;
+                backdrop.palette(ui.tHue, ui.tSat, bgDt);
                 backdrop.hostFps = fps;
                 backdrop.update(bgStyle, bgDt, ws, ui.bgHue, ui.bgX, ui.bgY, ui.takeBounce());
                 bgDt = 0f;
@@ -333,6 +335,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             sync(g, wallBg);
             if (conf.glass[g.group][Conf.G_FROST] > 0.001f) frosted[g.group] = true;
         }
+        for (int i = 0; i < faN; i++) if (conf.glass[faGrp[i]][Conf.G_FROST] > 0.001f) frosted[faGrp[i]] = true;
         long cpuDone = System.nanoTime();
         cpuNs += cpuDone - now;
 
@@ -393,40 +396,16 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 // 折射最遠偏移兩個邊寬，而邊寬不會超過圓角半徑；模糊核再往外 2σ
                 float maxR = Math.max(Math.max(g.r[0], g.r[1]), Math.max(g.r[2], g.r[3]));
                 float reach = Math.min(g.mesh.bezel, Math.max(maxR, 1f)) * 2f + sigma * 2.5f + 8f;
-                int sx = clampI((int) Math.floor((g.bx0 - reach) / 4f), 0, q0.w);
-                int sy = clampI((int) Math.floor((g.by0 - reach) / 4f), 0, q0.h);
-                int ex = clampI((int) Math.ceil((g.bx1 + reach) / 4f), 0, q0.w);
-                int ey = clampI((int) Math.ceil((g.by1 + reach) / 4f), 0, q0.h);
-                if (ex <= sx || ey <= sy) continue;
-                GLES20.glScissor(sx, sy, ex - sx, ey - sy);
-                bind(q0);
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
-                GLES20.glEnableVertexAttribArray(1);
-                drawWall(-1f);
-                GLES20.glDisableVertexAttribArray(1);
-                GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
-                GLES20.glUseProgram(blurProg.id);
-                GLES20.glUniform1i(blurProg.u("uTex"), 0);
-                GLES20.glUniform1f(blurProg.u("uYSign"), -1f);
-                GLES20.glUniform3fv(blurProg.u("uOffs"), 1, blurO, 0);
-                GLES20.glUniform4fv(blurProg.u("uW"), 1, blurW, 0);
-                bind(q1);
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q0.tex);
-                GLES20.glUniform2f(blurProg.u("uStep"), stepTexels / q0.w, 0f);
-                GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, IDENT, 0);
-                GLES20.glUniform3f(blurProg.u("uOff"), 0f, 0f, 0f);
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-                // 第二趟順便做飽和度與染色（1/4 解析度做，比在玻璃的每個像素做便宜 16 倍）
-                grade(grp);
-                GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, colorM, 0);
-                GLES20.glUniform3fv(blurProg.u("uOff"), 1, colorOff, 0);
-                bind(q0);
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q1.tex);
-                GLES20.glUniform2f(blurProg.u("uStep"), 0f, stepTexels / q0.h);
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+                blurRegion(grp, q0, srcTex, sigma, stepTexels, g.bx0, g.by0, g.bx1, g.by1, reach);
+            }
+            // 霧面貼片（沒選中的膠囊、圓鈕、技術宅卡片）蓋到的地方
+            for (int i = 0; i < faN; i++) {
+                if (faGrp[i] == grp) blurRegion(grp, q0, srcTex, sigma, stepTexels, fa[i * 4], fa[i * 4 + 1], fa[i * 4 + 2], fa[i * 4 + 3], sigma * 2.5f + 8f);
             }
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         }
+
+        faN = 0;
 
         // 背景
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
@@ -720,6 +699,87 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     }
 
     /** 貼圖畫在 (x, y, w, h)（像素），乘上顏色（非預乘的 r g b 與透明度）。 */
+    // 霧面貼片要用到的模糊範圍：畫的時候登記，下一格的模糊那一步處理（貼片都是停著不動的東西，晚一格看不出來）
+    private final float[] fa = new float[24 * 4];
+    private final int[] faGrp = new int[24];
+    private int faN;
+
+    private void frostArea(int group, float x0, float y0, float x1, float y1) {
+        final float near = 48f;
+        for (int i = 0; i < faN; i++) {
+            int o = i * 4;
+            if (faGrp[i] != group || x0 > fa[o + 2] + near || x1 < fa[o] - near || y0 > fa[o + 3] + near || y1 < fa[o + 1] - near) continue;
+            fa[o] = Math.min(fa[o], x0); fa[o + 1] = Math.min(fa[o + 1], y0);
+            fa[o + 2] = Math.max(fa[o + 2], x1); fa[o + 3] = Math.max(fa[o + 3], y1);
+            return;
+        }
+        if (faN >= faGrp.length) return;
+        int o = faN * 4;
+        fa[o] = x0; fa[o + 1] = y0; fa[o + 2] = x1; fa[o + 3] = y1;
+        faGrp[faN++] = group;
+    }
+
+    /**
+     * 霧面貼片：一個四邊形，透過遮罩看這一組玻璃的模糊背景（霧面程度、模糊半徑、飽和度與染色都跟那一組的設定）。
+     * 沒有折射網格，只有四個頂點；給沒選中的小東西用，看起來和真玻璃的霧面是同一種材質。
+     * 遮罩：alpha＝形狀的覆蓋率，紅色＝白霧的量（已乘覆蓋率）。座標是像素、由上往下。
+     */
+    void frost(Tex mask, int group, float x, float y, float w, float h, float gain, float a) {
+        if (mask == null || mask.epoch != epoch || a <= 0.003f || qb[group] == null) return;
+        frostArea(group, x, y, x + w, y + h);
+        if (bound != 3) {
+            for (int i = 1; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
+            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
+            GLES20.glUseProgram(frostProg.id);
+            GLES20.glUniform1i(frostProg.u("uTex"), 0);
+            GLES20.glUniform1i(frostProg.u("uBlur"), 1);
+            GLES20.glUniform4f(frostProg.u("uView"), 0, 0, W, H);
+            bound = 3;
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, qb[group].tex);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mask.id);
+        GLES20.glUniform4f(frostProg.u("uQuad"), x, y, w, h);
+        GLES20.glUniform3f(frostProg.u("uFx"), conf.glass[group][Conf.G_FROST], a, gain);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /** 把畫面上這個矩形（像素，外加 [reach]）的背景模糊進這一組的 1/4 模糊圖。呼叫前要開著 scissor。 */
+    private void blurRegion(int grp, Target q0, int srcTex, float sigma, float stepTexels, float x0, float y0, float x1, float y1, float reach) {
+        int sx = clampI((int) Math.floor((x0 - reach) / 4f), 0, q0.w);
+        int sy = clampI((int) Math.floor((y0 - reach) / 4f), 0, q0.h);
+        int ex = clampI((int) Math.ceil((x1 + reach) / 4f), 0, q0.w);
+        int ey = clampI((int) Math.ceil((y1 + reach) / 4f), 0, q0.h);
+        if (ex <= sx || ey <= sy) return;
+        GLES20.glScissor(sx, sy, ex - sx, ey - sy);
+        bind(q0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
+        GLES20.glEnableVertexAttribArray(1);
+        drawWall(-1f);
+        GLES20.glDisableVertexAttribArray(1);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
+        GLES20.glUseProgram(blurProg.id);
+        GLES20.glUniform1i(blurProg.u("uTex"), 0);
+        GLES20.glUniform1f(blurProg.u("uYSign"), -1f);
+        GLES20.glUniform3fv(blurProg.u("uOffs"), 1, blurO, 0);
+        GLES20.glUniform4fv(blurProg.u("uW"), 1, blurW, 0);
+        bind(q1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q0.tex);
+        GLES20.glUniform2f(blurProg.u("uStep"), stepTexels / q0.w, 0f);
+        GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, IDENT, 0);
+        GLES20.glUniform3f(blurProg.u("uOff"), 0f, 0f, 0f);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        // 第二趟順便做飽和度與染色（1/4 解析度做，比在玻璃的每個像素做便宜 16 倍）
+        grade(grp);
+        GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, colorM, 0);
+        GLES20.glUniform3fv(blurProg.u("uOff"), 1, colorOff, 0);
+        bind(q0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q1.tex);
+        GLES20.glUniform2f(blurProg.u("uStep"), 0f, stepTexels / q0.h);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
     void sprite(Tex t, float x, float y, float w, float h, float r, float g, float b, float a) {
         if (t == null || t.epoch != epoch || a <= 0.003f) return;
         if (bound != 1) {
