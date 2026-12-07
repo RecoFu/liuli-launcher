@@ -31,6 +31,8 @@ final class GlassMesh {
     int vcount, icount, builds;
     /** idx 前面 [iEdge] 個是邊緣（有折射）的三角形，後面到 icount 是平坦的內部：內部可以用便宜的畫法。 */
     int iEdge;
+    /** 兩段裡各自「襯底在前、等高線圈在後」：邊緣段的襯底是 [0, iEdgeU)，內部段的襯底是 [iEdge, iInnerU)。 */
+    int iEdgeU, iInnerU;
     private short[] inner = new short[0];
     final float[] lx, ly, sx, sy;
     final float[] stat;   // A.rgb, K, 霧面混合, 覆蓋率
@@ -495,6 +497,7 @@ final class GlassMesh {
             }
         }
         vcount = v;
+        final int icUnder = ic;
 
         // 6. 每個輪廓點沿法線往內走，一圈一圈放頂點
         for (int b = 0; b < bcount; b++) {
@@ -555,7 +558,9 @@ final class GlassMesh {
         if (inner.length < ic) inner = new short[idx.length];
         float flat = 1f - frost;
         int ne = 0, n = 0;
+        int neU = 0, nU = 0;
         for (int i = 0; i < ic; i += 3) {
+            if (i == icUnder) { neU = ne; nU = n; }
             int a = idx[i] & 0xFFFF, b = idx[i + 1] & 0xFFFF, c = idx[i + 2] & 0xFFFF;
             boolean in = sx[a] == 0f && sy[a] == 0f && sx[b] == 0f && sy[b] == 0f && sx[c] == 0f && sy[c] == 0f
                     && Math.abs(stat[a * STAT + 4] - flat) < 1e-4f && Math.abs(stat[b * STAT + 4] - flat) < 1e-4f && Math.abs(stat[c * STAT + 4] - flat) < 1e-4f;
@@ -566,7 +571,10 @@ final class GlassMesh {
             }
         }
         System.arraycopy(inner, 0, idx, ne, n);
+        if (icUnder >= ic) { neU = ne; nU = n; }
         iEdge = ne;
+        iEdgeU = neU;
+        iInnerU = ne + nU;
         icount = ic;
         return true;
     }

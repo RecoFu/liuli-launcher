@@ -238,6 +238,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
         ui.update(dt);
         frameNo++;
+        fadeN = 0;
 
         // 海報牆的流動與投影係數：旋轉 10°、輕微透視（右上遠、左下近），一個螢幕高對應 0.52 張貼圖
         float ws = conf.flow;
@@ -578,6 +579,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     // ---------------------------------------------------------------- 給介面用的畫法（只能在 ui.draw() 裡呼叫）
 
     /** 畫一片玻璃（先前已在 ui.glasses 裡且 visible）。 */
+    private int fadeN;      // 這一格已經畫了幾片淡入淡出中的玻璃
+
     void glass(Glass g) {
         if (g.dyn == null || g.alpha <= 0.002f) return;
         final float[] p = conf.glass[g.group];
@@ -597,25 +600,49 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, g.vbo[2]);
         // 邊緣：三色各取一次＋霧面；平坦的內部：只要一次取樣（全霧）或兩次
         GlassMesh mm = g.mesh;
-        if (mm.iEdge > 0) {
-            useGlass(frost ? meshFrostProg : meshProg, g, frost);
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.iEdge, GLES20.GL_UNSIGNED_SHORT, 0);
-        }
-        if (mm.icount > mm.iEdge) {
-            boolean fast = p[Conf.G_FROST] > 0.999f && g.alpha > 0.999f && g.haze < 0.001f;
-            useGlass(!frost ? innerProg : fast ? innerFastProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg, g, frost);
-            boolean opaque = g.alpha > 0.999f;     // 內部整片不透明：不必混色
-            if (!opaque) {
-                // 邊緣那一圈底下還墊著一層襯底格子（等高線走不到的地方靠它補洞），所以邊緣其實被畫了兩遍。
-                // 不透明時沒差；玻璃淡入淡出時邊緣疊了兩次透明度、內部只有一次，中間就浮出一塊顏色不同的矩形（破圖）。
-                // 內部改用「疊兩次」的等效透明度 1−(1−a)²，整片才一致。
-                float a2 = 1f - (1f - g.alpha) * (1f - g.alpha);
-                Prog ip = !frost ? innerProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg;
-                GLES20.glUniform2f(ip.u("uFx"), g.haze, a2);
+        if (g.alpha <= 0.999f) {
+            // 淡入淡出：邊緣那一圈底下還墊著襯底格子（等高線走不到的地方靠它補洞），直接半透明畫會疊兩次，
+            // 邊緣與內部的濃度不同就浮出一圈線。這裡借深度緩衝讓每個像素只畫一次：先畫等高線圈、再畫襯底，
+            // 同一片玻璃的深度都一樣（GL_LESS 之下先畫的贏），下一片玻璃深度更近所以照樣能疊在上面。
+            if (fadeN++ == 0) {
+                GLES20.glClearDepthf(1f);
+                GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT);
             }
-            if (opaque) GLES20.glDisable(GLES20.GL_BLEND);
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.icount - mm.iEdge, GLES20.GL_UNSIGNED_SHORT, mm.iEdge * 2);
-            if (opaque) GLES20.glEnable(GLES20.GL_BLEND);
+            float z = Math.max(0.05f, 0.9f - fadeN / 2048f);
+            GLES20.glDepthRangef(z, z);
+            GLES20.glDepthFunc(GLES20.GL_LESS);
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+            Prog ep = frost ? meshFrostProg : meshProg;
+            Prog ip = !frost ? innerProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg;
+            if (mm.iEdge > mm.iEdgeU) {
+                useGlass(ep, g, frost);
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.iEdge - mm.iEdgeU, GLES20.GL_UNSIGNED_SHORT, mm.iEdgeU * 2);
+            }
+            if (mm.icount > mm.iEdge) {
+                useGlass(ip, g, frost);
+                if (mm.icount > mm.iInnerU)
+                    GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.icount - mm.iInnerU, GLES20.GL_UNSIGNED_SHORT, mm.iInnerU * 2);
+                if (mm.iInnerU > mm.iEdge)
+                    GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.iInnerU - mm.iEdge, GLES20.GL_UNSIGNED_SHORT, mm.iEdge * 2);
+            }
+            if (mm.iEdgeU > 0) {
+                useGlass(ep, g, frost);
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.iEdgeU, GLES20.GL_UNSIGNED_SHORT, 0);
+            }
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+            GLES20.glDepthRangef(0f, 1f);
+        } else {
+            if (mm.iEdge > 0) {
+                useGlass(frost ? meshFrostProg : meshProg, g, frost);
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.iEdge, GLES20.GL_UNSIGNED_SHORT, 0);
+            }
+            if (mm.icount > mm.iEdge) {
+                boolean fast = p[Conf.G_FROST] > 0.999f && g.haze < 0.001f;
+                useGlass(!frost ? innerProg : fast ? innerFastProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg, g, frost);
+                GLES20.glDisable(GLES20.GL_BLEND);     // 內部整片不透明：不必混色
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.icount - mm.iEdge, GLES20.GL_UNSIGNED_SHORT, mm.iEdge * 2);
+                GLES20.glEnable(GLES20.GL_BLEND);
+            }
         }
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
