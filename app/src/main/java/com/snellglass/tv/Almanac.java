@@ -202,7 +202,7 @@ final class Almanac {
         if (!a.fests.isEmpty()) a.festival = join(a.fests, "・");
         if (a.festival != null) a.tag = a.festival;
         else if (a.baiBai()) a.tag = "今日" + (a.day == 1 ? "初一" : "十五") + "・拜拜";
-        else if (a.term != null) a.tag = "今日" + a.term;
+        else if (a.term != null) a.tag = a.term;
         else {
             // 明天：從農曆日再往後一天
             l.add(Calendar.DAY_OF_MONTH, 1);
