@@ -281,6 +281,8 @@ final class Launcher {
     private long minute = -1;
     final Quake quake = new Quake();
     private boolean quakeUp;
+    private String clockStr = "";
+    private final Txt qClock = new Txt(26f, 2);
     private final Spring dockScroll = new Spring(260f, 1f), gridScroll = new Spring(260f, 1f);
     private final GlassRenderer.Glass clockG = new GlassRenderer.Glass(Conf.BUTTON, 9000), weatherG = new GlassRenderer.Glass(Conf.BUTTON, 9000),
             netG = new GlassRenderer.Glass(Conf.BUTTON, 5000), gearG = new GlassRenderer.Glass(Conf.BUTTON, 5000),
@@ -336,7 +338,7 @@ final class Launcher {
             u = nu;
             bakedEpoch = -1;
             panelDirty = true;
-            for (Txt t : new Txt[]{time, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt, tagTxt, hintTxt, srcLabel}) t.dirty = true;
+            for (Txt t : new Txt[]{time, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt, tagTxt, qClock, hintTxt, srcLabel}) t.dirty = true;
             for (Apps.App a : apps) if (a.name != null) a.name.dirty = true;
             for (Txt t : srcName) t.dirty = true;
             for (Txt t : srcTag) t.dirty = true;
@@ -1026,6 +1028,7 @@ final class Launcher {
             lunarTxt.set(alm.date.isEmpty() ? "" : "宜 " + Almanac.head(alm.yiList, 3) + "　　忌 " + Almanac.head(alm.jiList, 3));
             online = act.online();
             if (full != null) full.all();
+            clockStr = t;
             time.set(t);
             date.set(d);
             sTime.set(t);
@@ -1041,6 +1044,7 @@ final class Launcher {
         boolean qShow = qe != null && android.os.SystemClock.elapsedRealtime() < qe.until && (conf.quake == 2 ? qe.max >= 1 : qe.local >= 1);
         if (qShow) {
             quakeUp = true;
+            qClock.set(clockStr);       // 時間縮小留在旁邊
             String cn = Weather.NAMES[quake.city];
             if (qe.kind == Quake.SHAKE) {
                 time.set("震度 " + Quake.LEVEL[qe.local]);
@@ -1055,6 +1059,7 @@ final class Launcher {
             }
         } else if (quakeUp) {
             quakeUp = false;
+            qClock.set("");
             minute = -1;          // 下一格把時間、日期寫回來
         }
         boolean panel = !stack.isEmpty();
@@ -1102,8 +1107,9 @@ final class Launcher {
         prep(city);
         prep(lunarTxt);
         prep(tagTxt);
+        prep(qClock);
         prep(hintTxt);
-        clockI.w = Math.max(time.w, Math.max(date.w + (tagTxt.w > 0f ? tagTxt.w + 16f : 0f), lunarTxt.w)) + 40f;
+        clockI.w = Math.max(time.w + (qClock.w > 0f ? qClock.w + 22f : 0f), Math.max(date.w + (tagTxt.w > 0f ? tagTxt.w + 16f : 0f), lunarTxt.w)) + 40f;
         clockI.h = lunarTxt.w > 0f ? 164f : 142f;
         clockI.x = 30f;
         clockI.y = 24f;
@@ -1446,6 +1452,11 @@ final class Launcher {
         float x = 80f + k * 24f * (float) Math.sin(w1), base = DH - 58f + up + k * 14f * (float) Math.sin(w2);
         text(time, x, base - 128f, v);
         text(date, x + 3f, base - 26f, v * 0.86f);
+        if (quakeUp) {      // 地震資訊：小時間、狀態與資料來源
+            text(qClock, x + time.w + 22f, base - 70f, v * 0.8f);
+            textC(tagTxt, x + 3f + date.w + 16f, base - 23f, v, 1f, 0.85f, 0.6f);
+            text(lunarTxt, x + 3f, base - 1f, v * 0.6f);
+        }
         float rx = DW - 80f + k * 24f * (float) Math.sin(w1 + 2.1f), rb = DH - 58f + up + k * 14f * (float) Math.sin(w2 + 3.57f);
         text(temp, rx - temp.w, rb - 112f, v);
         text(cond, rx - cond.w, rb - 48f, v * 0.9f);
@@ -1494,6 +1505,7 @@ final class Launcher {
         r.glass(clockG);
         float ox = clockI.cx() - clockI.w * 0.5f, oy = clockI.cy() - clockI.h * 0.5f;
         text(time, ox + 18f, oy + 2f, al);
+        text(qClock, ox + 18f + time.w + 22f, oy + 60f, al * 0.8f);
         text(date, ox + 21f, oy + 104f, al * 0.86f);
         textC(tagTxt, ox + 21f + date.w + 16f, oy + 107f, al, 1f, 0.85f, 0.6f);
         text(lunarTxt, ox + 21f, oy + 130f, al * 0.6f);
