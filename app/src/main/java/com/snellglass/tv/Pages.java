@@ -22,6 +22,9 @@ final class Pages {
                 do conf.mode = (conf.mode + (dir < 0 ? Conf.MODES.length - 1 : 1)) % Conf.MODES.length;
                 while (conf.mode == Geek.FINANCE);
             };
+            Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依天氣地點）／TREM 為非官方資訊，以中央氣象署發布為準");
+            qk.val = () -> Conf.QUAKES[conf.quake];
+            qk.adj = (dir, rep) -> conf.quake = (conf.quake + (dir < 0 ? 2 : 1)) % 3;
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
             p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";

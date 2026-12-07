@@ -279,6 +279,8 @@ final class Launcher {
     private GlassRenderer.Tex[] cornerTex;
     private int bakedR = -1;
     private long minute = -1;
+    final Quake quake = new Quake();
+    private boolean quakeUp;
     private final Spring dockScroll = new Spring(260f, 1f), gridScroll = new Spring(260f, 1f);
     private final GlassRenderer.Glass clockG = new GlassRenderer.Glass(Conf.BUTTON, 9000), weatherG = new GlassRenderer.Glass(Conf.BUTTON, 9000),
             netG = new GlassRenderer.Glass(Conf.BUTTON, 5000), gearG = new GlassRenderer.Glass(Conf.BUTTON, 5000),
@@ -1028,6 +1030,32 @@ final class Launcher {
             date.set(d);
             sTime.set(t);
             sDate.set(d);
+        }
+        // 地震：時鐘這一塊暫時換成實測震度／氣象署報告（只顯示觀測與報告，不推算、不倒數）
+        quake.on = conf.quake > 0;
+        if (quake.on) {
+            for (int i = 0; i < Weather.KEYS.length; i++) if (Weather.KEYS[i].equals(conf.city)) quake.city = i;
+            quake.touch();
+        }
+        Quake.Ev qe = quake.on ? quake.ev : null;
+        boolean qShow = qe != null && android.os.SystemClock.elapsedRealtime() < qe.until && (conf.quake == 2 ? qe.max >= 1 : qe.local >= 1);
+        if (qShow) {
+            quakeUp = true;
+            String cn = Weather.NAMES[quake.city];
+            if (qe.kind == Quake.SHAKE) {
+                time.set("震度 " + Quake.LEVEL[qe.local]);
+                date.set("震度速報・" + cn + "實測・全臺最大 " + Quake.LEVEL[qe.max]);
+                tagTxt.set(qe.fin ? "最終報" : "搖晃中");
+                lunarTxt.set(Quake.SRC_TREM);
+            } else {
+                time.set("規模 " + String.format(Locale.US, "%.1f", qe.mag));
+                date.set(qe.loc + "・深度 " + Math.round(qe.depth) + " 公里・" + new SimpleDateFormat("H:mm", Locale.TAIWAN).format(new Date(qe.time)));
+                tagTxt.set(cn + " " + Quake.LEVEL[qe.local] + "・最大 " + Quake.LEVEL[qe.max]);
+                lunarTxt.set(Quake.SRC_CWA);
+            }
+        } else if (quakeUp) {
+            quakeUp = false;
+            minute = -1;          // 下一格把時間、日期寫回來
         }
         boolean panel = !stack.isEmpty();
         // 簡潔模式：閒置夠久自動進入

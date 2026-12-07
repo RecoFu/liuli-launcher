@@ -97,10 +97,14 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode")) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake")) return;
         glView.queueEvent(() -> {
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
+            if (in.hasExtra("quake")) {   // 除錯：塞一筆假地震（1 震度速報、2 地震報告）
+                if (conf.quake == 0) conf.quake = 2;
+                ui.quake.test(in.getIntExtra("quake", 1));
+            }
             if ("home".equals(what)) {
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);
