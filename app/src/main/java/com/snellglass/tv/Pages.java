@@ -271,8 +271,22 @@ final class Pages {
                     conf.timeSim = conf.timeFixed = ((conf.timeFixed / 15 * 15 + dir * step) % 1440 + 1440) % 1440;
                 };
             }
+            // 一鍵快捷：直接固定在這個時刻
+            for (int i = 0; i < TIME_NAMES.length; i++) {
+                final int pm = TIME_MIN[i];
+                Launcher.Row r = p.add(TIME_NAMES[i], null);
+                r.val = () -> clock(pm);
+                r.on = () -> conf.timeFixed == pm;
+                r.ok = () -> {
+                    conf.timeSim = conf.timeFixed = pm;
+                    ui.refresh();
+                };
+            }
         });
     }
+
+    private static final String[] TIME_NAMES = {"深夜・星軌", "黎明藍調", "日出", "早晨", "正午", "午後", "夕陽", "暮色"};
+    private static final int[] TIME_MIN = {60, 5 * 60 + 40, 6 * 60 + 20, 8 * 60, 12 * 60, 15 * 60, 17 * 60, 17 * 60 + 40};
 
     private Launcher.Page sources() {
         return new Launcher.Page("訊號源", null, p -> {
@@ -397,10 +411,10 @@ final class Pages {
     }
 
     private Launcher.Page hiddenApps() {
-        return new Launcher.Page("顯示／隱藏 App", "隱藏的 App 不會出現在主畫面與抽屜", p -> {
+        return new Launcher.Page("顯示／隱藏 App", "原廠主畫面不列出手機版 App，這裡可以自己決定", p -> {
             for (final Apps.App a : ui.apps) {
                 Launcher.Row r = p.add(a.label, null);
-                r.val = () -> conf.hidden.contains(a.pkg) ? "隱藏" : "顯示";
+                r.val = () -> (a.tv ? "" : "手機版・") + (conf.hidden.contains(a.pkg) ? "隱藏" : "顯示");
                 r.adj = (dir, rep) -> {
                     if (!conf.hidden.remove(a.pkg)) conf.hidden.add(a.pkg);
                     conf.save();

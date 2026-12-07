@@ -696,14 +696,6 @@ final class Launcher {
         }
     }
 
-    private Item focusItem() {
-        if (!stack.isEmpty()) return null;
-        if (zone == TOP) return topItems[topSel];
-        if (zone == SRC) return srcSel < sources.size() ? srcItems.get(srcSel) : null;
-        if (zone == DOCK) return dockSel < dock.size() ? dockItems.get(dockSel) : null;
-        return gridSel < grid.size() ? gridItems.get(gridSel) : null;
-    }
-
     /** 這一頁清單的上緣（dp，面板內）與一次看得到幾列。 */
     static float listTop(Page p) {
         return LIST_TOP + p.head;
@@ -711,6 +703,14 @@ final class Launcher {
 
     static int vis(Page p) {
         return p.head <= 0f ? VIS : Math.max(1, (int) ((PH - 50f - listTop(p)) / ROW_H));
+    }
+
+    private Item focusItem() {
+        if (!stack.isEmpty()) return null;
+        if (zone == TOP) return topItems[topSel];
+        if (zone == SRC) return srcSel < sources.size() ? srcItems.get(srcSel) : null;
+        if (zone == DOCK) return dockSel < dock.size() ? dockItems.get(dockSel) : null;
+        return gridSel < grid.size() ? gridItems.get(gridSel) : null;
     }
 
     private void wall(int dx, int dy) {
@@ -987,7 +987,7 @@ final class Launcher {
             int end = Math.min(p.rows.size(), p.top + vis);
             for (int i = p.top; i < end; i++) {
                 Row row = p.rows.get(i);
-                float y = LIST_TOP + (i - p.top) * ROW_H, right = PW - 24f, valW = 0f;
+                float y = lt + (i - p.top) * ROW_H, right = PW - 24f, valW = 0f;
                 if (row.on != null && row.on.get()) {
                     paint.setColor(0xFFFFD99A);
                     c.drawCircle((right - 4f) * u, (y + ROW_H * 0.5f) * u, 3.5f * u, paint);
@@ -1013,8 +1013,8 @@ final class Launcher {
                     c.drawRoundRect(rf, u, u, paint);
                 }
             }
-            if (p.top > 0) ct(c, "▲", PW * 0.5f, LIST_TOP - 13f, 8f, 0, 0x80FFFFFF, Paint.Align.CENTER, 0f);
-            if (end < p.rows.size()) ct(c, "▼", PW * 0.5f, LIST_TOP + VIS * ROW_H + 2f, 8f, 0, 0x80FFFFFF, Paint.Align.CENTER, 0f);
+            if (p.top > 0) ct(c, "▲", PW * 0.5f, lt - 13f, 8f, 0, 0x80FFFFFF, Paint.Align.CENTER, 0f);
+            if (end < p.rows.size()) ct(c, "▼", PW * 0.5f, lt + vis * ROW_H + 2f, 8f, 0, 0x80FFFFFF, Paint.Align.CENTER, 0f);
         }
         if (panelTex == null) panelTex = r.tex(panelBmp);
         else r.upload(panelTex, panelBmp);
