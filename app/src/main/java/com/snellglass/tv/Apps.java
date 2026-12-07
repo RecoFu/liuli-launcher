@@ -26,6 +26,7 @@ final class Apps {
     static final class App {
         String pkg, cls, label;
         boolean tv, system;
+        boolean extra;               // 按了「顯示系統應用」才列出來的系統 App（不在一般清單裡）
         Bitmap tile;                 // 留著：GL 環境重建時要重新上傳
         GlassRenderer.Tex tex;
         Launcher.Txt name;
@@ -74,6 +75,55 @@ final class Apps {
         }
         final Collator col = Collator.getInstance(Locale.TAIWAN);
         Collections.sort(out, (x, y) -> x.tv != y.tv ? (x.tv ? -1 : 1) : col.compare(x.label, y.label));
+        return out;
+    }
+
+    /**
+     * 系統 App：系統內建、沒有出現在一般清單裡（沒有電視或手機的啟動入口）、但有可以從外面開啟的畫面的套件，
+     * 例如各種設定頁、原廠工具。[have]＝已經在清單裡的套件。每個套件取第一個開得起來的畫面。
+     */
+    static List<App> loadSystem(Context ctx, java.util.Set<String> have, int tw, int th, float radius) {
+        PackageManager pm = ctx.getPackageManager();
+        List<App> out = new ArrayList<>();
+        HashSet<String> seen = new HashSet<>(have);
+        seen.add(ctx.getPackageName());
+        List<ResolveInfo> list;
+        try {
+            list = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN), 0);
+        } catch (Exception e) {
+            return out;
+        }
+        for (ResolveInfo ri : list) {
+            if (ri.activityInfo == null || ri.activityInfo.applicationInfo == null) continue;
+            ApplicationInfo ai = ri.activityInfo.applicationInfo;
+            String pkg = ri.activityInfo.packageName;
+            if (seen.contains(pkg) || !ri.activityInfo.exported || !ri.activityInfo.enabled || !ai.enabled) continue;
+            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) == 0 || ri.activityInfo.permission != null) continue;      // 要權限才能開的畫面開不起來
+            seen.add(pkg);
+            App a = new App();
+            a.pkg = pkg;
+            a.cls = ri.activityInfo.name;
+            a.tv = true;
+            a.system = true;
+            a.extra = true;
+            CharSequence l = null;
+            try {
+                l = ai.loadLabel(pm);
+            } catch (Throwable ignored) {
+            }
+            a.label = l == null ? pkg : l.toString();
+            try {
+                Drawable banner = ri.activityInfo.loadBanner(pm);
+                if (banner == null) banner = ai.loadBanner(pm);
+                a.tile = tile(banner, banner == null ? ri.loadIcon(pm) : null, tw, th, radius);
+                color(a);
+            } catch (Throwable t) {
+                a.tile = tile(null, null, tw, th, radius);
+            }
+            out.add(a);
+        }
+        final Collator col = Collator.getInstance(Locale.TAIWAN);
+        Collections.sort(out, (x, y) -> col.compare(x.label, y.label));
         return out;
     }
 

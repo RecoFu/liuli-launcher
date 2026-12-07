@@ -141,6 +141,11 @@ public class MainActivity extends Activity {
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);
                 ui.key(KeyEvent.KEYCODE_BACK, false, 0);
                 ui.enterMinimal();
+            } else if ("sysapps".equals(what)) {        // 除錯：打開抽屜並展開系統應用，焦點停在最後一格（不經按鍵，免得誤開 App）
+                ui.closePanel();
+                ui.key(KeyEvent.KEYCODE_BACK, true, 0);
+                ui.key(KeyEvent.KEYCODE_DPAD_DOWN, true, 0);
+                ui.dbgSystem();
             } else if ("drawer".equals(what)) {
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);
@@ -187,6 +192,28 @@ public class MainActivity extends Activity {
                 });
             }, "apps").start();
         });
+    }
+
+    /** 載入系統 App（背景執行緒），好了交給介面。 */
+    void loadSystem(final java.util.Set<String> have) {
+        runOnUiThread(() -> {
+            int w = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            final float u = w / Launcher.DW;
+            new Thread(() -> {
+                List<Apps.App> list;
+                try {
+                    list = Apps.loadSystem(this, have, Math.round(150f * u), Math.round(84f * u), 18f * u);
+                } catch (Throwable e) {
+                    list = new java.util.ArrayList<>();
+                }
+                final List<Apps.App> got = list;
+                glView.queueEvent(() -> ui.setSystem(got));
+            }, "sysapps").start();
+        });
+    }
+
+    void toast(final String text) {
+        runOnUiThread(() -> android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show());
     }
 
     void launch(final String pkg, final String cls) {

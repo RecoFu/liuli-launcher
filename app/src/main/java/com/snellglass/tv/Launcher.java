@@ -263,6 +263,65 @@ final class Launcher {
 
     private boolean okDown, longFired;
 
+    // 兩張不是 App 的磚：常用列空的時候的「加入常用」、抽屜最後一格的「顯示系統應用」
+    private final Apps.App addApp = synth("+dock", "打開所有 App，長按 App 可加入常用"), sysToggle = synth("+sys", "顯示系統應用");
+    /** 按了「顯示系統應用」才載入的系統 App（null＝沒展開）；只在抽屜開著的這一次有效。 */
+    private ArrayList<Apps.App> sysApps;
+    private boolean sysLoading;
+    private GlassRenderer.Tex tileMask, plusTex, minusTex, dotsTex, addTex;
+
+    private static Apps.App synth(String pkg, String label) {
+        Apps.App a = new Apps.App();
+        a.pkg = pkg;
+        a.label = label;
+        a.tv = true;
+        a.name = new Txt(13f, 0, label);
+        return a;
+    }
+
+    private void toggleSystem() {
+        if (sysLoading) return;
+        if (sysApps != null) {
+            collapseSystem();
+            return;
+        }
+        sysLoading = true;
+        sysToggle.name.set("載入中…");
+        java.util.HashSet<String> have = new java.util.HashSet<>();
+        for (Apps.App a : apps) have.add(a.pkg);
+        act.loadSystem(have);
+    }
+
+    /** 系統 App 載好了（背景執行緒載的，這裡回到繪圖執行緒）。 */
+    void setSystem(List<Apps.App> list) {
+        sysLoading = false;
+        if (!drawerOpen) {
+            sysToggle.name.set("顯示系統應用");
+            return;
+        }
+        if (list.isEmpty()) act.toast("沒有其他系統應用");
+        sysApps = new ArrayList<>(list);
+        for (Apps.App a : sysApps) {
+            a.extra = true;
+            a.name = new Txt(13f, 0, a.label);
+            a.name.maxW = CELL_W + 14f;
+        }
+        sysToggle.name.set("隱藏系統應用");
+        rebuildLists();
+    }
+
+    private void collapseSystem() {
+        if (sysApps != null) {
+            for (Apps.App a : sysApps) {
+                r.free(a.tex);
+                if (a.name != null) r.free(a.name.tex);
+            }
+        }
+        sysApps = null;
+        sysToggle.name.set("顯示系統應用");
+        rebuildLists();
+    }
+
     // 主畫面
     private final Txt time = new Txt(84f, 3), date = new Txt(17f, 0), temp = new Txt(48f, 2, "—°"), cond = new Txt(16f, 0),
             city = new Txt(13f, 0), appName = new Txt(16f, 0), hint = new Txt(13f, 0, "︾　所有 App");
@@ -384,6 +443,8 @@ final class Launcher {
             if (a.name != null) r.free(a.name.tex);
         }
         apps = list;
+        sysApps = null;
+        sysToggle.name.set("顯示系統應用");
         byPkg.clear();
         for (Apps.App a : apps) {
             byPkg.put(a.pkg, a);
@@ -406,8 +467,14 @@ final class Launcher {
             Apps.App a = byPkg.get(p);
             if (a != null && !conf.hidden.contains(p)) dock.add(a);
         }
+        // 常用列一個都沒有：放一張「加入常用」的磚（這一列一定要有東西能對焦，否則下鍵打不開所有 App）
+        if (dbgEmptyDock) dock.clear();
+        if (dock.isEmpty() && !apps.isEmpty()) dock.add(addApp);
         grid.clear();
         for (Apps.App a : apps) if (!conf.hidden.contains(a.pkg)) grid.add(a);
+        final int normal = grid.size();
+        if (sysApps != null) grid.addAll(sysApps);
+        if (!apps.isEmpty()) grid.add(sysToggle);
         while (dockItems.size() < dock.size()) dockItems.add(new Item());
         while (gridItems.size() < grid.size()) {
             Item it = new Item();
@@ -421,7 +488,7 @@ final class Launcher {
         dockSel = Math.max(0, Math.min(dock.size() - 1, zone == DOCK && cur != null && dock.contains(cur) ? dock.indexOf(cur) : dockSel));
         gridSel = Math.max(0, Math.min(grid.size() - 1, zone == DRAWER && cur != null && grid.contains(cur) ? grid.indexOf(cur) : gridSel));
         if (zone == DOCK && dock.isEmpty()) zone = TOP;
-        drCount.set(grid.size() + " 個");
+        drCount.set(normal + " 個" + (sysApps != null && !sysApps.isEmpty() ? "＋系統 " + sysApps.size() + " 個" : ""));
         focusChanged(0, 0);
     }
 
@@ -450,6 +517,22 @@ final class Launcher {
     private final GlassRenderer.Tex[] pillTex = new GlassRenderer.Tex[MAX_SRC];
     private final float[] pillW = new float[MAX_SRC];
     private float ptrX = -1f, ptrY, ptrHold;
+
+    /**
+     * 離開前景（繪圖執行緒、GL 環境還在）：放掉回來第一眼用不到的東西——全版面頁的大圖、設定面板的圖、
+     * 換背景用的舊畫面與背景模糊的小圖。主畫面本身、App 圖卡、背景的狀態都留著，回來要快。
+     */
+    void trim() {
+        host.trim(r);
+        if (stack.isEmpty() && panelBmp != null) {
+            panelBmp.recycle();
+            panelBmp = null;
+            panelCanvas = null;
+            r.free(panelTex);
+            panelTex = null;
+        }
+        r.trim();
+    }
 
     /** 回到前景：閒置從頭計時（否則看完影片回來馬上進簡潔模式）。 */
     void resumed() {
@@ -518,22 +601,6 @@ final class Launcher {
                 swallow = code;
             }
             return;
-    /**
-     * 離開前景（繪圖執行緒、GL 環境還在）：放掉回來第一眼用不到的東西——全版面頁的大圖、設定面板的圖、
-     * 換背景用的舊畫面與背景模糊的小圖。主畫面本身、App 圖卡、背景的狀態都留著，回來要快。
-     */
-    void trim() {
-        host.trim(r);
-        if (stack.isEmpty() && panelBmp != null) {
-            panelBmp.recycle();
-            panelBmp = null;
-            panelCanvas = null;
-            r.free(panelTex);
-            panelTex = null;
-        }
-        r.trim();
-    }
-
         }
         if (swallow != 0) {
             if (code == swallow) {
@@ -820,6 +887,7 @@ final class Launcher {
 
     private void closeDrawer() {
         drawerOpen = false;
+        if (sysApps != null) collapseSystem();       // 系統應用只在抽屜開著的這一次展開
         zone = dock.isEmpty() ? TOP : DOCK;
         focusChanged(0, -1);
     }
@@ -854,6 +922,14 @@ final class Launcher {
             return;
         }
         Apps.App a = focusedApp();
+        if (a == addApp) {
+            openDrawer();
+            return;
+        }
+        if (a == sysToggle) {
+            toggleSystem();
+            return;
+        }
         if (a != null) {
             act.launch(a.pkg, a.cls);
             return;
@@ -874,7 +950,9 @@ final class Launcher {
     private void longPress() {
         if (!stack.isEmpty()) return;
         Apps.App a = focusedApp();
-        if (a != null) open(pages.appMenu(a, zone == DOCK));
+        if (a == null || a == addApp || a == sysToggle) return;
+        // 系統 App 不在一般清單裡（重開就不見）：不提供加入常用／隱藏，只有開啟與應用程式資訊
+        open(a.extra ? pages.sysMenu(a) : pages.appMenu(a, zone == DOCK));
     }
 
     /** 焦點換了：新的那個往移動方向彈一下，背景的焦點與顏色跟過去。 */
@@ -884,7 +962,7 @@ final class Launcher {
         pulse = true;
         Apps.App a = focusedApp();
         appName.set(zone == DOCK && a != null ? a.label : "");
-        if (zone == DOCK && a != null) conf.lastDock = a.pkg;
+        if (zone == DOCK && a != null && a != addApp) conf.lastDock = a.pkg;
         if (zone == DRAWER) {
             int row = gridSel / COLS;
             if (row < gridRow) gridRow = row;
@@ -1204,6 +1282,15 @@ final class Launcher {
             }
         }
 
+        if (!coldDone) {
+            if (coldT >= 0f) coldT += Math.min(dt, 0.05f);
+            else if (revealT >= 0f && W > 0) {          // 就緒：記下焦點的位置，開始擴散
+                Item fi = focusItem();
+                coldX = fi != null && fi.w > 0f ? fi.x + fi.w * 0.5f : DW * 0.5f;
+                coldY = fi != null && fi.w > 0f ? fi.y + fi.h * 0.5f : DH * 0.5f;
+                coldT = 0f;
+            }
+        }
         // 背景連動：焦點位置與顏色
         Item f = focusItem();
         if (minimal) {
@@ -1282,15 +1369,6 @@ final class Launcher {
             }
             if (geek.seq != geekSeq && !geek.hold) {
                 synchronized (geek.lock) {
-        if (!coldDone) {
-            if (coldT >= 0f) coldT += Math.min(dt, 0.05f);
-            else if (revealT >= 0f && W > 0) {          // 就緒：記下焦點的位置，開始擴散
-                Item fi = focusItem();
-                coldX = fi != null && fi.w > 0f ? fi.x + fi.w * 0.5f : DW * 0.5f;
-                coldY = fi != null && fi.w > 0f ? fi.y + fi.h * 0.5f : DH * 0.5f;
-                coldT = 0f;
-            }
-        }
                     if (geek.front != null) {
                         if (geekTex == null) geekTex = r.tex(geek.front);
                         else r.upload(geekTex, geek.front);
@@ -1491,6 +1569,7 @@ final class Launcher {
             float w = resTex.w * sc, h = resTex.h * sc;
             r.sprite(resTex, (W - w) * 0.5f, (H - h) * 0.5f, w, h, a);
         }
+        drawCold();
     }
 
     /** 簡潔模式：左下時間與日期、右下天氣，各自用一兩分鐘的週期慢慢飄（防烙印）；整個畫面可以壓暗。 */
@@ -1513,85 +1592,6 @@ final class Launcher {
         text(city, rx - city.w, rb - 24f, v * 0.62f);
     }
 
-    // 畫面黑框的網格（設定或畫面大小變了才重算）
-    private java.nio.FloatBuffer frameV;
-    private java.nio.ShortBuffer frameI;
-    private int frameN, frameKey = -1;
-    private static final int FR_SEG = 10, FR_RINGS = 8;
-
-    /**
-     * 畫面黑框：內側是圓角矩形（往內縮 [frameT]、圓角 [frameR]），外面全黑；往內 [frameF] 的範圍從全黑漸變到透明。
-     * 整個形狀在 CPU 算成一圈圈的頂點（每個頂點帶自己的覆蓋率），顯示晶片只內插：
-     * 最外一圈釘在畫面四個角、接著是黑框的內緣、再往內幾圈把 smoothstep 的漸變切成幾段。沒有漸變時留 1 個像素的柔邊當抗鋸齒。
-     */
-    private void drawFrame() {
-        if (conf.frameT <= 0 && conf.frameR <= 0 && conf.frameF <= 0) return;
-        int key = ((conf.frameT * 331 + conf.frameR) * 331 + conf.frameF) * 31 + W + H * 7;
-        if (key != frameKey || frameV == null) {
-            frameKey = key;
-            buildFrame();
-        }
-        r.shade(frameV, frameI, frameN);
-    }
-
-    private void buildFrame() {
-        final float t = conf.frameT * u, f = conf.frameF * u, cx = W * 0.5f, cy = H * 0.5f;
-        final float hw = Math.max(1f, cx - t), hh = Math.max(1f, cy - t), rr = Math.min(conf.frameR * u, Math.min(hw, hh));
-        final boolean soft = f >= 1.5f;
-        final int rings = soft ? FR_RINGS : 1, per = 4 * (FR_SEG + 1), nv = (rings + 2) * per;
-        if (frameV == null) {
-            frameV = java.nio.ByteBuffer.allocateDirect((FR_RINGS + 2) * per * 3 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
-            frameI = java.nio.ByteBuffer.allocateDirect((FR_RINGS + 1) * per * 6 * 2).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer();
-        }
-        float[] v = new float[nv * 3];
-        int o = 0;
-        for (int ring = -1; ring <= rings; ring++) {
-            // 第 ring 圈：離黑框內緣往內 d 的等距線（圓角跟著縮小，縮到 0 之後就是直角）
-            float k = Math.max(0, ring) / (float) rings;
-            float d = soft ? f * k : k - 0.5f;
-            d = Math.min(d, Math.min(hw, hh) - 0.5f);
-            float a = 1f - k;
-            if (soft) a = a * a * (3f - 2f * a);
-            float rad = Math.max(0f, rr - d), ex = hw - d - rad, ey = hh - d - rad;
-            for (int q = 0; q < 4; q++) {                 // 左上、右上、右下、左下，順時針
-                float sx = q == 0 || q == 3 ? -1f : 1f, sy = q < 2 ? -1f : 1f;
-                for (int i = 0; i <= FR_SEG; i++) {
-                    if (ring < 0) {                       // 最外一圈：畫面的角
-                        v[o++] = sx < 0f ? 0f : W;
-                        v[o++] = sy < 0f ? 0f : H;
-                        v[o++] = 1f;
-                        continue;
-                    }
-                    double an = Math.PI + (q + i / (double) FR_SEG) * Math.PI * 0.5;
-                    v[o++] = cx + sx * ex + rad * (float) Math.cos(an);
-                    v[o++] = cy + sy * ey + rad * (float) Math.sin(an);
-                    v[o++] = a;
-                }
-            }
-        }
-        drawCold();
-        short[] idx = new short[(rings + 1) * per * 6];
-        int n = 0;
-        for (int ring = 0; ring <= rings; ring++) {
-            int a0 = ring * per, b0 = a0 + per;
-            for (int i = 0; i < per; i++) {
-                int i1 = (i + 1) % per;
-                idx[n++] = (short) (a0 + i);
-                idx[n++] = (short) (a0 + i1);
-                idx[n++] = (short) (b0 + i);
-                idx[n++] = (short) (a0 + i1);
-                idx[n++] = (short) (b0 + i1);
-                idx[n++] = (short) (b0 + i);
-            }
-        }
-        frameV.position(0);
-        frameV.put(v).position(0);
-        frameI.position(0);
-        frameI.put(idx, 0, n).position(0);
-        frameN = n;
-    }
-
-    /** 常用列的圖卡（會左右捲動，畫在黑框底下）：焦點那一張最後畫，蓋在鄰居上面。 */
     // 冷啟動：先全黑，App 清單與第一個焦點就緒後，從焦點的位置挖一個往外長大的圓洞（邊緣 45% 是柔邊），1.4 秒露出整個畫面
     private float coldT = -1f, coldX, coldY;
     private java.nio.FloatBuffer coldV;
@@ -1657,6 +1657,84 @@ final class Launcher {
         r.shade(coldV, coldI, per * 2 * 6);
     }
 
+    // 畫面黑框的網格（設定或畫面大小變了才重算）
+    private java.nio.FloatBuffer frameV;
+    private java.nio.ShortBuffer frameI;
+    private int frameN, frameKey = -1;
+    private static final int FR_SEG = 10, FR_RINGS = 8;
+
+    /**
+     * 畫面黑框：內側是圓角矩形（往內縮 [frameT]、圓角 [frameR]），外面全黑；往內 [frameF] 的範圍從全黑漸變到透明。
+     * 整個形狀在 CPU 算成一圈圈的頂點（每個頂點帶自己的覆蓋率），顯示晶片只內插：
+     * 最外一圈釘在畫面四個角、接著是黑框的內緣、再往內幾圈把 smoothstep 的漸變切成幾段。沒有漸變時留 1 個像素的柔邊當抗鋸齒。
+     */
+    private void drawFrame() {
+        if (conf.frameT <= 0 && conf.frameR <= 0 && conf.frameF <= 0) return;
+        int key = ((conf.frameT * 331 + conf.frameR) * 331 + conf.frameF) * 31 + W + H * 7;
+        if (key != frameKey || frameV == null) {
+            frameKey = key;
+            buildFrame();
+        }
+        r.shade(frameV, frameI, frameN);
+    }
+
+    private void buildFrame() {
+        final float t = conf.frameT * u, f = conf.frameF * u, cx = W * 0.5f, cy = H * 0.5f;
+        final float hw = Math.max(1f, cx - t), hh = Math.max(1f, cy - t), rr = Math.min(conf.frameR * u, Math.min(hw, hh));
+        final boolean soft = f >= 1.5f;
+        final int rings = soft ? FR_RINGS : 1, per = 4 * (FR_SEG + 1), nv = (rings + 2) * per;
+        if (frameV == null) {
+            frameV = java.nio.ByteBuffer.allocateDirect((FR_RINGS + 2) * per * 3 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            frameI = java.nio.ByteBuffer.allocateDirect((FR_RINGS + 1) * per * 6 * 2).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer();
+        }
+        float[] v = new float[nv * 3];
+        int o = 0;
+        for (int ring = -1; ring <= rings; ring++) {
+            // 第 ring 圈：離黑框內緣往內 d 的等距線（圓角跟著縮小，縮到 0 之後就是直角）
+            float k = Math.max(0, ring) / (float) rings;
+            float d = soft ? f * k : k - 0.5f;
+            d = Math.min(d, Math.min(hw, hh) - 0.5f);
+            float a = 1f - k;
+            if (soft) a = a * a * (3f - 2f * a);
+            float rad = Math.max(0f, rr - d), ex = hw - d - rad, ey = hh - d - rad;
+            for (int q = 0; q < 4; q++) {                 // 左上、右上、右下、左下，順時針
+                float sx = q == 0 || q == 3 ? -1f : 1f, sy = q < 2 ? -1f : 1f;
+                for (int i = 0; i <= FR_SEG; i++) {
+                    if (ring < 0) {                       // 最外一圈：畫面的角
+                        v[o++] = sx < 0f ? 0f : W;
+                        v[o++] = sy < 0f ? 0f : H;
+                        v[o++] = 1f;
+                        continue;
+                    }
+                    double an = Math.PI + (q + i / (double) FR_SEG) * Math.PI * 0.5;
+                    v[o++] = cx + sx * ex + rad * (float) Math.cos(an);
+                    v[o++] = cy + sy * ey + rad * (float) Math.sin(an);
+                    v[o++] = a;
+                }
+            }
+        }
+        short[] idx = new short[(rings + 1) * per * 6];
+        int n = 0;
+        for (int ring = 0; ring <= rings; ring++) {
+            int a0 = ring * per, b0 = a0 + per;
+            for (int i = 0; i < per; i++) {
+                int i1 = (i + 1) % per;
+                idx[n++] = (short) (a0 + i);
+                idx[n++] = (short) (a0 + i1);
+                idx[n++] = (short) (b0 + i);
+                idx[n++] = (short) (a0 + i1);
+                idx[n++] = (short) (b0 + i1);
+                idx[n++] = (short) (b0 + i);
+            }
+        }
+        frameV.position(0);
+        frameV.put(v).position(0);
+        frameI.position(0);
+        frameI.put(idx, 0, n).position(0);
+        frameN = n;
+    }
+
+    /** 常用列的圖卡（會左右捲動，畫在黑框底下）：焦點那一張最後畫，蓋在鄰居上面。 */
     private void drawDock(float al) {
         for (int pass = 0; pass < 2; pass++) {
             for (int i = 0; i < dock.size(); i++) {
@@ -1774,6 +1852,16 @@ final class Launcher {
     }
 
     private void tile(Apps.App a, Item it, float al) {
+        if (a == addApp || a == sysToggle) {          // 不是 App 的磚：霧面貼片＋一個符號
+            float w = it.w * it.s.x, h = it.h * it.s.x, x = it.cx() - w * 0.5f, y = it.cy() - h * 0.5f;
+            frost(tileMask, x, y, w, h, al);
+            spr(a == addApp ? addTex : sysLoading ? dotsTex : sysApps != null ? minusTex : plusTex, x, y, w, h, al * (0.8f + 0.2f * it.fa));
+            if (it.fa > 0.01f) {
+                float p = 4f * w / TILE_W;
+                spr(ringTex, x - p, y - p, w + 2f * p, h + 2f * p, al * it.fa);
+            }
+            return;
+        }
         if (a.tex == null || a.tex.epoch != r.epoch) {
             if (a.tile == null) return;
             a.tex = r.tex(a.tile);
@@ -1911,6 +1999,18 @@ final class Launcher {
         r.sprite(t.tex, x * u - t.pad, y * u - t.pad, t.tex.w, t.tex.h, dimK, dimK, dimK, a);
     }
 
+    /** 一張磚大小的貼圖：中間一個大符號，下面可以再一行小字。 */
+    private GlassRenderer.Tex glyph(String big, String small, int tw, int th) {
+        Bitmap b = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        paint.clearShadowLayer();
+        ct(c, big, TILE_W * 0.5f, small == null ? TILE_H * 0.5f - 19f : 12f, small == null ? 28f : 26f, 2, 0xFFFFFFFF, Paint.Align.CENTER, 0f);
+        if (small != null) ct(c, small, TILE_W * 0.5f, 52f, 13f, 0, 0xD9FFFFFF, Paint.Align.CENTER, 0f);
+        GlassRenderer.Tex t = r.tex(b);
+        b.recycle();
+        return t;
+    }
+
     /** 固定的小圖：焦點外框、面板的亮條、圖示。GL 環境重建或解析度變了就重畫。 */
     private void bake() {
         bakedEpoch = r.epoch;
@@ -1931,6 +2031,24 @@ final class Launcher {
         c.drawRoundRect(q, rad + 0.8f * u, rad + 0.8f * u, p);
         ringTex = r.tex(b);
         b.recycle();
+        // 「加入常用」「顯示系統應用」兩張磚：霧面的遮罩與上面的符號
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        b = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
+        c = new Canvas(b);
+        q.set(u * 0.6f, u * 0.6f, tw - u * 0.6f, th - u * 0.6f);
+        p.setColor(MASK_FILL);
+        c.drawRoundRect(q, rad, rad, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(u * 0.8f);
+        p.setColor(MASK_RIM);
+        c.drawRoundRect(q, rad, rad, p);
+        tileMask = r.tex(b);
+        b.recycle();
+        plusTex = glyph("＋", null, tw, th);
+        minusTex = glyph("－", null, tw, th);
+        dotsTex = glyph("…", null, tw, th);
+        addTex = glyph("＋", "加入常用", tw, th);
         // 面板的亮條
         p.setShader(null);
         p.setStyle(Paint.Style.FILL);

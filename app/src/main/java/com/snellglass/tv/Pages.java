@@ -588,6 +588,17 @@ final class Pages {
         return page;
     }
 
+    /** 長按系統 App 的選單：只有開啟與應用程式資訊。 */
+    Launcher.Page sysMenu(final Apps.App a) {
+        return new Launcher.Page(a.label, "系統應用", p -> {
+            p.add("開啟", null).ok = () -> {
+                ui.closePanel();
+                ui.act.launch(a.pkg, a.cls);
+            };
+            p.add("應用程式資訊", "強制停止、清除快取").ok = () -> ui.act.appInfo(a.pkg);
+        });
+    }
+
     /** 長按 App 的選單。 */
     Launcher.Page appMenu(final Apps.App a, final boolean fromDock) {
         return new Launcher.Page(a.label, a.tv ? null : "手機版 App：遙控器可能不好操作", p -> {
