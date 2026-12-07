@@ -87,6 +87,13 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     final Conf conf;
     Launcher ui;
 
+    private Prog texGrainProg, shadeProg;
+    // 背景模糊：背景那張圖縮成 1/4、1/8 或 1/16 再做兩趟高斯，之後整個畫面（含玻璃）都從這張小圖取樣
+    private Target d4, d8, d16, bbTmp, bb;
+    private int bbLevel = -1, bbEpoch = -1;
+    // 細緻噪點：一張 256×256 的雜訊貼圖平鋪，在背景貼到螢幕的同一趟加上去
+    private int grainTex, grainLevel = -1, grainEpoch = -1;
+    private boolean wallGrain;
     private Prog texProg, meshProg, meshFrostProg, innerProg, innerFrostProg, innerMixProg, innerFastProg, blurProg, sprProg, frostProg;
     private static final float[] IDENT = {1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f};
     private final float[] colorOff = new float[3];
@@ -112,7 +119,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private float wallGain = 1f;
     int bgDiv = 1;
     private int bgPhase, bigFrames;
-    private boolean slowBig;
+    private boolean slowBig, slowFx;
+    private int lowSecs;
     private int sceneStyle = -1, sceneEpoch = -1;
     private final Target[] qb = new Target[Conf.GROUPS];
     final Backdrop backdrop = new Backdrop();
@@ -149,6 +157,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         String meshVert = asset("mesh.vert"), meshFrag = asset("mesh.frag");
         String[] meshAttrs = {"aPos", "aUvR", "aUvG", "aUvB", "aUvS", "aOv", "aFc"};
         texProg = program(asset("tex.vert"), asset("tex.frag"), "aPos", "aUv");
+        texGrainProg = program("#define GRAIN\n" + asset("tex.vert"), "#define GRAIN\n" + asset("tex.frag"), "aPos", "aUv");
+        shadeProg = program(asset("shade.vert"), asset("shade.frag"), "aPos", "aA");
         meshProg = program(meshVert, meshFrag, meshAttrs);
         meshFrostProg = program(meshVert, "#define FROST\n" + meshFrag, meshAttrs);
         innerProg = program(meshVert, "#define INNER\n" + meshFrag, meshAttrs);
@@ -190,6 +200,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         one.recycle();
 
         q1 = scene = null;
+        d4 = d8 = d16 = bbTmp = bb = null;
         sceneOld = null;
         xf = 0f;
         for (int i = 0; i < qb.length; i++) qb[i] = null;
@@ -226,6 +237,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         if (now - fpsNs > 1_000_000_000L) {
             if (fpsNs != 0) {
                 fps = Math.round(frames * 1e9f / (now - fpsNs));
+                // 噪點在貼背景那一趟多一次取樣；背景本身就重的樣式會因此跟不上 60 格。連續兩秒跟不上就把背景降到隔格重畫
+                // （介面照樣每格畫，跟抽屜開著時同一條規則），關掉噪點或換樣式再恢復
+                if (conf.grain > 0 && fps < 58 && !slowFx) {
+                    if (++lowSecs >= 2) slowFx = true;
+                } else if (!slowFx) lowSecs = 0;
                 frameMs = (cpuNs + drawNs) / Math.max(1, frames) / 1e6f;
                 if (Log.isLoggable(TAG, Log.DEBUG)) {
                     Log.d(TAG, "fps=" + fps + " cpuMs=" + (cpuNs / Math.max(1, frames) / 1e6f) + " drawMs="
@@ -255,23 +271,28 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         scrollU -= Math.floor(scrollU);
         scrollV -= Math.floor(scrollV);
         bgStyle = conf.bg;
-        final boolean wallBg = bgStyle == Backdrop.WALL;
+        final boolean wallStyle = bgStyle == Backdrop.WALL;
+        final int blurLv = conf.bgBlur;
+        // 海報牆平常直接從那張大貼圖取樣；開了背景模糊就跟其他樣式一樣先畫進 scene
+        final boolean wallBg = wallStyle && blurLv == 0;
         if (bgStyle != lastBg) {
             xf = 0f;
             captureWall = false;
-            if (lastBg == Backdrop.WALL && !wallBg && scene != null) {
-                // 海報牆 → 其他：這一格先把海報牆畫進 sceneOld
-                sceneOld = target(sceneOld, W, H);
-                captureWall = true;
-                xf = 1f;
-            } else if (lastBg > Backdrop.WALL && scene != null && sceneStyle == lastBg && sceneEpoch == epoch) {
-                // 其他 → 任何樣式：兩張貼圖對調，舊的那張原封不動留著
+            if (lastBg >= 0 && scene != null && sceneStyle == lastBg && sceneEpoch == epoch) {
+                // 舊樣式的畫面還在 scene 裡 → 任何樣式：兩張貼圖對調，舊的那張原封不動留著
                 sceneOld = target(sceneOld, W, H);
                 Target t = scene; scene = sceneOld; sceneOld = t;
                 sceneStyle = -1;
                 xf = 1f;
+            } else if (lastBg == Backdrop.WALL && !wallStyle && scene != null) {
+                // 海報牆 → 其他：這一格先把海報牆畫進 sceneOld
+                sceneOld = target(sceneOld, W, H);
+                captureWall = true;
+                xf = 1f;
             }
             lastBg = bgStyle;
+            slowFx = false;
+            lowSecs = 0;
         } else if (xf > 0f) {
             xf = Math.max(0f, xf - dt / 0.7f);
         }
@@ -293,10 +314,16 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 bigFrames = 0;
                 slowBig = false;
             } else if (++bigFrames > 90 && fps > 0 && fps < 55) slowBig = true;
-            bgDiv = bgStyle == Backdrop.YUSHAN ? (big ? 3 : 2) : slowBig ? 2 : 1;
+            if (conf.grain == 0) {
+                slowFx = false;
+                lowSecs = 0;
+            }
+            bgDiv = wallStyle ? 1 : bgStyle == Backdrop.YUSHAN ? (big ? 3 : 2) : slowBig || slowFx ? 2 : 1;
             bgPhase = frameNo % bgDiv;
             skipBg = bgDiv > 1 && bgPhase != 0 && sceneStyle == bgStyle && sceneEpoch == epoch;
-            if (!skipBg) {
+            if (wallStyle) {
+                bgDt = 0f;
+            } else if (!skipBg) {
                 backdrop.pv = conf.bgPar;
                 backdrop.sat = ui.bgSat;
                 if (ui.takePulse()) backdrop.pulseRaw = 1f;
@@ -309,7 +336,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         }
 
         // 色調（每組各自）：「自動」看背景的亮度，帶一點遲滯
-        float luma = wallBg ? 0.35f : backdrop.luma();
+        float luma = wallStyle ? 0.35f : backdrop.luma();
         for (int g = 0; g < Conf.GROUPS; g++) {
             int mode = Math.round(conf.glass[g][Conf.G_TONE]);
             if (mode == 2) {
@@ -341,7 +368,6 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        final int srcTex = wallBg ? wallTex : scene.tex;
         for (int i = 2; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
         GLES20.glEnableVertexAttribArray(0);
         GLES20.glEnableVertexAttribArray(1);
@@ -357,11 +383,29 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         }
         if (!wallBg && !skipBg) {
             bind(scene);
-            backdrop.draw(-1f);
+            if (wallStyle) {
+                wallMatrix();
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex);
+                drawWall(-1f);
+                identMatrix();
+            } else {
+                backdrop.draw(-1f);
+            }
             if (xf > 0f && sceneOld != null) fadeOld(-1f);
             sceneStyle = bgStyle;
             sceneEpoch = epoch;
         }
+        int src = wallBg ? wallTex : scene.tex;
+        if (!wallBg && blurLv > 0) {
+            // 背景沒重畫的那一格，模糊好的小圖也沿用
+            if (!skipBg || bb == null || bbLevel != blurLv || bbEpoch != epoch) {
+                blurBackground(Conf.BLUR_SIGMA[blurLv] * H / 1080f, blurLv <= 2 ? 4 : blurLv <= 4 ? 8 : 16);
+                bbLevel = blurLv;
+                bbEpoch = epoch;
+            }
+            src = bb.tex;
+        }
+        final int srcTex = src;
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
 
         // 霧面：每組各自一張 1/4 解析度的模糊圖（模糊半徑不同），只處理那一組玻璃蓋到的地方
@@ -415,6 +459,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
         GLES20.glEnableVertexAttribArray(1);
         wallGain = bgGain;
+        wallGrain = conf.grain > 0;
+        srcTexNow = srcTex;
+        if (wallGrain) grain(conf.grain);
         if (opaque[2] > 0f) {
             // 被不透明玻璃整個蓋住的那一塊不貼：分成上、下、左、右四條
             int ox = clampI(Math.round(opaque[0]), 0, W), oy = clampI(Math.round(opaque[1]), 0, H);
@@ -435,6 +482,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             wallMatrix();
         }
         wallGain = 1f;
+        wallGrain = false;
         GLES20.glDisableVertexAttribArray(1);
 
         // 介面
@@ -500,7 +548,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         m.shape[3] = g.h * 0.5f;
         float lim = Math.min(g.w, g.h) * 0.5f;
         for (int k = 0; k < 4; k++) m.corner[k] = Math.min(g.r[k], lim);
-        int tint = Conf.TINT_COLORS[clampI(Math.round(p[Conf.G_TINT]), 0, Conf.TINT_COLORS.length - 1)];
+        int tint = Conf.tint(p);
         double la = Math.toRadians(p[Conf.G_LIGHT]);
         m.merge = 0f;
         m.bezel = p[Conf.G_BEZEL] * dpr;
@@ -683,7 +731,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     /** 這一組的飽和度與染色合成一個 3×3 矩陣加位移（兩者對顏色都是線性的），寫進 colorM / colorOff。 */
     private void grade(int group) {
         final float[] p = conf.glass[group];
-        int tint = Conf.TINT_COLORS[clampI(Math.round(p[Conf.G_TINT]), 0, Conf.TINT_COLORS.length - 1)];
+        int tint = Conf.tint(p);
         float ta = (tint >>> 24) == 0 ? 0f : Math.max(0f, Math.min(1f, p[Conf.G_TINT_AMT]));
         float[] tintC = {((tint >> 16) & 255) / 255f, ((tint >> 8) & 255) / 255f, (tint & 255) / 255f};
         float sat = p[Conf.G_SAT], keep = 1f - 0.88f * ta;
@@ -780,6 +828,107 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, q1.tex);
         GLES20.glUniform2f(blurProg.u("uStep"), 0f, stepTexels / q0.h);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /**
+     * 背景模糊：scene 縮成 1/[div]（一次縮一半到四分之一，逐級往下），再做橫、直兩趟高斯。
+     * 全部在小圖上做（最大的一趟是畫面的 1/16），之後背景與玻璃都從這張小圖放大取樣；模糊越強圖越小。
+     */
+    private void blurBackground(float sigma, int div) {
+        d4 = target(d4, Math.max(1, W / 4), Math.max(1, H / 4));
+        if (div >= 8) d8 = target(d8, Math.max(1, W / 8), Math.max(1, H / 8));
+        if (div >= 16) d16 = target(d16, Math.max(1, W / 16), Math.max(1, H / 16));
+        Target cur = div >= 16 ? d16 : div >= 8 ? d8 : d4;
+        bbTmp = target(bbTmp, cur.w, cur.h);
+        GLES20.glEnableVertexAttribArray(1);
+        bind(d4);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, scene.tex);
+        drawWall(-1f);
+        if (div >= 8) {
+            bind(d8);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, d4.tex);
+            drawWall(-1f);
+        }
+        if (div >= 16) {
+            bind(d16);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, d8.tex);
+            drawWall(-1f);
+        }
+        GLES20.glDisableVertexAttribArray(1);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
+        GLES20.glUseProgram(blurProg.id);
+        GLES20.glUniform1i(blurProg.u("uTex"), 0);
+        GLES20.glUniform1f(blurProg.u("uYSign"), -1f);
+        GLES20.glUniform3fv(blurProg.u("uOffs"), 1, blurO, 0);
+        GLES20.glUniform4fv(blurProg.u("uW"), 1, blurW, 0);
+        GLES20.glUniformMatrix3fv(blurProg.u("uM"), 1, false, IDENT, 0);
+        GLES20.glUniform3f(blurProg.u("uOff"), 0f, 0f, 0f);
+        float step = sigma / div / 3f;          // 核的 σ 是 3 個取樣點
+        bind(bbTmp);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, cur.tex);
+        GLES20.glUniform2f(blurProg.u("uStep"), step / cur.w, 0f);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        bind(cur);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bbTmp.tex);
+        GLES20.glUniform2f(blurProg.u("uStep"), 0f, step / cur.h);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        bb = cur;
+    }
+
+    /** 噪點貼圖：0～2×[level] 的三角分佈（兩個均勻亂數相加，平均 [level]／255），平鋪。強度換了才重做。 */
+    private void grain(int level) {
+        if (grainLevel == level && grainEpoch == epoch) return;
+        final int n = 256, span = level + 1;
+        // 單一通道（亮度）：一個像素一個位元組，整張 64KB，取樣比四通道的便宜（這台電視加上噪點那一次取樣就從 60 掉到 58）
+        ByteBuffer px = ByteBuffer.allocateDirect(n * n);
+        int z = 0x6D2B79F5;
+        for (int i = 0; i < n * n; i++) {
+            z ^= z << 13;
+            z ^= z >>> 17;
+            z ^= z << 5;
+            px.put((byte) ((((z & 0xFFFF) * span) >>> 16) + ((((z >>> 16) & 0xFFFF) * span) >>> 16)));
+        }
+        px.position(0);
+        if (grainEpoch != epoch || grainTex == 0) {
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            grainTex = id[0];
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, grainTex);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, n, n, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, px);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
+        grainLevel = level;
+        grainEpoch = epoch;
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTexNow);
+    }
+
+    private int srcTexNow;
+
+    /**
+     * 一批自己帶透明度的黑色三角形（頂點：x、y 像素由上往下，a 覆蓋率）：畫面黑框與它往內的漸變。
+     * 形狀與漸變都在 CPU 算成頂點，這裡只內插。
+     */
+    void shade(FloatBuffer v, ShortBuffer idx, int count) {
+        if (count <= 0) return;
+        if (bound != 4) {
+            for (int i = 2; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
+            GLES20.glEnableVertexAttribArray(1);
+            GLES20.glUseProgram(shadeProg.id);
+            GLES20.glUniform4f(shadeProg.u("uView"), 0, 0, W, H);
+            bound = 4;
+        }
+        v.position(0);
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 12, v);
+        v.position(2);
+        GLES20.glVertexAttribPointer(1, 1, GLES20.GL_FLOAT, false, 12, v);
+        idx.position(0);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, count, GLES20.GL_UNSIGNED_SHORT, idx);
+        v.position(0);
     }
 
     void sprite(Tex t, float x, float y, float w, float h, float r, float g, float b, float a) {
@@ -913,9 +1062,19 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         wallPos.put(wallPosA).position(0);
         wallUv.position(0);
         wallUv.put(wallUvA).position(0);
-        GLES20.glUseProgram(texProg.id);
-        GLES20.glUniform1i(texProg.u("uWall"), 0);
-        GLES20.glUniform1f(texProg.u("uGain"), wallGain);
+        Prog tp = wallGrain ? texGrainProg : texProg;
+        GLES20.glUseProgram(tp.id);
+        GLES20.glUniform1i(tp.u("uWall"), 0);
+        GLES20.glUniform1f(tp.u("uGain"), wallGain);
+        if (wallGrain) {
+            // 噪點一格 2 個像素（1080p），跟著焦點做一點點視差
+            float cell = 256f * Math.max(1f, Math.round(H / 540f));
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, grainTex);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glUniform1i(tp.u("uGrainTex"), 2);
+            GLES20.glUniform4f(tp.u("uGrain"), W * 0.5f / cell, H * 0.5f / cell, W * 0.5f / cell + (ui.bgX - 0.5f) * 0.06f, H * 0.5f / cell + (ui.bgY - 0.5f) * 0.06f);
+        }
         GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 0, wallPos);
         GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 0, wallUv);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);

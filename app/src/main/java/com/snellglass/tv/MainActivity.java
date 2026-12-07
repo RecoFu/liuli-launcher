@@ -97,8 +97,19 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake")) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame")) return;
         glView.queueEvent(() -> {
+            if (in.hasExtra("blur")) conf.bgBlur = Math.max(0, Math.min(Conf.BLUR_SIGMA.length - 1, in.getIntExtra("blur", 0)));      // 除錯：背景模糊等級
+            if (in.hasExtra("grain")) conf.grain = Math.max(0, Math.min(3, in.getIntExtra("grain", 0)));                              // 除錯：噪點
+            if (in.hasExtra("frame")) {           // 除錯：黑框「粗細,圓角,漸變」
+                String[] fr = String.valueOf(in.getStringExtra("frame")).split(",");
+                try {
+                    conf.frameT = Integer.parseInt(fr[0]);
+                    conf.frameR = Integer.parseInt(fr[1]);
+                    conf.frameF = Integer.parseInt(fr[2]);
+                } catch (Exception ignored) {
+                }
+            }
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
             if (in.hasExtra("quake")) {   // 除錯：塞一筆假地震（1 震度速報、2 地震報告）
@@ -115,7 +126,8 @@ public class MainActivity extends Activity {
                 ui.openFull(ui.wxScreen);
             } else if ("calendar".equals(what)) {
                 ui.openFull(ui.calScreen);
-            } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)) {
+            } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
+                    || "texture".equals(what) || "frame".equals(what) || "glass".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {

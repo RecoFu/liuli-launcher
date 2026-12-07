@@ -40,7 +40,8 @@ final class Pages {
     /** 除錯入口：直接開某一頁。 */
     Launcher.Page byName(String name) {
         return "about".equals(name) ? about() : "advanced".equals(name) ? advanced() : "licenses".equals(name) ? licenses()
-                : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : root();
+                : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
+                : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */
@@ -180,6 +181,12 @@ final class Pages {
             };
         });
     }
+            p.nav("背景質感", "背景模糊、細緻噪點", () -> ui.open(texture())).val = () -> {
+                String t = (conf.bgBlur > 0 ? "模糊 " + conf.bgBlur : "") + (conf.bgBlur > 0 && conf.grain > 0 ? "・" : "") + (conf.grain > 0 ? "噪點 " + Conf.GRAINS[conf.grain] : "");
+                return t.isEmpty() ? "關" : t;
+            };
+            p.nav("邊框", "畫面黑框、圓角、往內漸變", () -> ui.open(frame())).val = () ->
+                    conf.frameT == 0 && conf.frameR == 0 && conf.frameF == 0 ? "關" : "粗 " + conf.frameT + "・圓 " + conf.frameR + "・漸 " + conf.frameF;
 
     private Launcher.Page bgStyle() {
         final int before = conf.bg;
@@ -192,6 +199,128 @@ final class Pages {
                 final int s = i;
                 Launcher.Row r = p.add(Backdrop.NAMES[i], null);
                 r.on = () -> !conf.bgRandom && (kept[0] ? conf.bg : before) == s;
+    /** 背景質感：背景模糊（越強背景的圖越小，反而越省）、細緻噪點（原生解析度的幾個色階，打散色帶）。 */
+    private Launcher.Page texture() {
+        return new Launcher.Page("背景質感", "左右鍵調整，即時預覽", p -> {
+            p.bright = true;
+            final int n = Conf.BLUR_SIGMA.length;
+            Launcher.Row b = p.add("背景模糊", "整個背景變柔；越強越省效能");
+            b.val = () -> conf.bgBlur == 0 ? "關" : conf.bgBlur + "・σ " + Math.round(Conf.BLUR_SIGMA[conf.bgBlur]) + " px";
+            b.frac = () -> conf.bgBlur / (float) (n - 1);
+            b.adj = (dir, rep) -> conf.bgBlur = rep > 0 ? Math.max(0, Math.min(n - 1, conf.bgBlur + dir)) : (conf.bgBlur + dir + n) % n;
+            Launcher.Row g = p.add("細緻噪點", "補上 1～3 個色階的顆粒，漸層不會一圈一圈斷開");
+            g.val = () -> conf.grain == 0 ? "關" : Conf.GRAINS[conf.grain] + "・" + conf.grain + " 階";
+            g.adj = (dir, rep) -> conf.grain = (conf.grain + dir + Conf.GRAINS.length) % Conf.GRAINS.length;
+            p.add("全部關閉", null).ok = () -> {
+                conf.bgBlur = 0;
+                conf.grain = 0;
+                ui.refresh();
+            };
+        });
+    }
+
+    /** 邊框：像電視邊框／暗角。蓋在背景與常用列上，不遮時鐘、天氣這些固定的介面。 */
+    private Launcher.Page frame() {
+        return new Launcher.Page("邊框", "黑框蓋在背景與常用列上，不遮時鐘與天氣", p -> {
+            p.bright = true;
+            slider(p, "黑框粗細", "四邊留黑（0 = 不內縮，只有圓角）", new Conf.Def(null, null, 0f, 120f, 1f, 0), () -> conf.frameT, v -> conf.frameT = Math.round(v));
+            slider(p, "圓角半徑", "黑框內側四個角修圓", new Conf.Def(null, null, 0f, 200f, 2f, 0), () -> conf.frameR, v -> conf.frameR = Math.round(v));
+            slider(p, "漸變範圍", "從黑框往內漸漸變透明的寬度", new Conf.Def(null, null, 0f, 240f, 4f, 0), () -> conf.frameF, v -> conf.frameF = Math.round(v));
+            p.add("全部關閉", null).ok = () -> {
+                conf.frameT = conf.frameR = conf.frameF = 0;
+                ui.refresh();
+            };
+        });
+    }
+
+    interface Pick {
+        void set(float hue, float sat);
+    }
+
+    private static int hsl(float h, float sat, float l, int alpha) {
+        h = ((h % 360f) + 360f) % 360f;
+        float c = (1f - Math.abs(2f * l - 1f)) * sat, x = c * (1f - Math.abs((h / 60f) % 2f - 1f)), m = l - c * 0.5f;
+        float r = h < 60f ? c : h < 120f ? x : h < 240f ? 0f : h < 300f ? x : c;
+        float g = h < 60f ? x : h < 180f ? c : h < 240f ? x : 0f;
+        float b = h < 120f ? 0f : h < 180f ? x : h < 300f ? c : x;
+        return alpha << 24 | Math.round((r + m) * 255f) << 16 | Math.round((g + m) * 255f) << 8 | Math.round((b + m) * 255f);
+    }
+
+    /**
+     * 二維色盤：左右是色相（一圈 360°）、上下是鮮豔度（上面最鮮豔、下面接近灰）。方向鍵移動游標，畫面即時跟著變；
+     * 確定完成、返回取消（還原）。色盤與游標用 Canvas 畫進面板那張貼圖（按鍵時才重畫），顯示晶片只貼圖。
+     * [bg]：選的是背景顏色（下面畫一張迷你桌面預覽）；否則畫一塊色票。
+     */
+    private Launcher.Page picker(String title, final float satMin, final float satMax, final boolean bg, final Get hue, final Get sat, final Pick set) {
+        final float h0 = hue.get(), s0 = sat.get();
+        final boolean[] kept = {false};
+        final Launcher.Page page = new Launcher.Page(title, "←→ 色相　↑↓ 鮮豔度　確定：完成　返回：取消", p -> {
+        });
+        page.bright = true;
+        page.painter = (c, l) -> {
+            final float u = l.u, x0 = 24f * u, y0 = 88f * u, w = (Launcher.PW - 48f) * u, hgt = 190f * u;
+            android.graphics.Paint q = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            android.graphics.RectF rc = new android.graphics.RectF(x0, y0, x0 + w, y0 + hgt);
+            int[] cols = new int[13];
+            for (int i = 0; i < 13; i++) cols[i] = hsl(i * 30f, 0.8f, 0.5f, 255);
+            q.setShader(new android.graphics.LinearGradient(x0, 0f, x0 + w, 0f, cols, null, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRoundRect(rc, 16f * u, 16f * u, q);
+            q.setShader(new android.graphics.LinearGradient(0f, y0, 0f, y0 + hgt, 0x00777777, 0xFF6E6E6E, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRoundRect(rc, 16f * u, 16f * u, q);
+            q.setShader(null);
+            float hv = hue.get(), sv = sat.get(), k = (sv - satMin) / (satMax - satMin);
+            float px = x0 + hv / 360f * w, py = y0 + (1f - k) * hgt;
+            q.setStyle(android.graphics.Paint.Style.STROKE);
+            q.setStrokeWidth(2f * u);
+            q.setColor(0x59000000);
+            c.drawCircle(px, py, 15f * u, q);
+            q.setStrokeWidth(3f * u);
+            q.setColor(0xFFFFFFFF);
+            c.drawCircle(px, py, 13f * u, q);
+            q.setStyle(android.graphics.Paint.Style.FILL);
+            // 預覽
+            float bx = 24f * u, by = 306f * u, bw = 160f * u, bh = 90f * u;
+            android.graphics.RectF pr = new android.graphics.RectF(bx, by, bx + bw, by + bh);
+            if (bg) {
+                float sm = Math.min(1f, sv * 1.6f);
+                q.setShader(new android.graphics.LinearGradient(bx, by, bx + bw * 0.4f, by + bh, hsl(hv - 8f, 0.7f * sm, 0.06f, 255), hsl(hv + 14f, 0.8f * sm, 0.16f, 255), android.graphics.Shader.TileMode.CLAMP));
+                c.drawRoundRect(pr, 10f * u, 10f * u, q);
+                q.setShader(new android.graphics.RadialGradient(bx + bw * 0.3f, by + bh * 0.62f, bw * 0.55f, hsl(hv, 0.9f * sm, 0.5f, 128), hsl(hv, 0.9f * sm, 0.5f, 0), android.graphics.Shader.TileMode.CLAMP));
+                c.drawRoundRect(pr, 10f * u, 10f * u, q);
+                q.setShader(null);
+                float m = bw / 32f;
+                q.setColor(0xD9FFFFFF);
+                c.drawRoundRect(new android.graphics.RectF(bx + m * 2f, by + m * 2f, bx + m * 9f, by + m * 4.2f), m, m, q);
+                q.setColor(0x66FFFFFF);
+                c.drawRoundRect(new android.graphics.RectF(bx + m * 2f, by + m * 5f, bx + m * 12f, by + m * 5.9f), m * 0.45f, m * 0.45f, q);
+                for (int i = 0; i < 5; i++) {
+                    q.setColor(i == 0 ? 0xF2FFFFFF : 0xB3FFFFFF);
+                    c.drawRoundRect(new android.graphics.RectF(bx + m * (2f + i * 5.8f), by + m * 9.5f, bx + m * (7f + i * 5.8f), by + m * 12.4f), m * 0.7f, m * 0.7f, q);
+                }
+            } else {
+                q.setColor(android.graphics.Color.HSVToColor(new float[]{hv, Math.max(0f, Math.min(1f, sv)), 1f}));
+                c.drawRoundRect(pr, 10f * u, 10f * u, q);
+            }
+            l.ct(c, "色相 " + Math.round(hv) + "°", 200f, 326f, 17f, 0, 0xFFFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
+            l.ct(c, "鮮豔度 " + Math.round(k * 100f) + "%", 200f, 354f, 13f, 0, 0x8CFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
+        };
+        page.dir = (d, rep) -> {
+            if (d == 0) {                         // 確定：完成
+                kept[0] = true;
+                ui.popPage();
+                return;
+            }
+            float hv = hue.get(), sv = sat.get();
+            if (Math.abs(d) >= 12) sv = Math.max(satMin, Math.min(satMax, sv - Math.signum(d) * (satMax - satMin) / 12f));
+            else hv = ((hv + d * 10f) % 360f + 360f) % 360f;
+            set.set(hv, sv);
+        };
+        page.onBack = () -> {
+            if (!kept[0]) set.set(h0, s0);
+        };
+        return page;
+    }
+
                 r.ok = () -> {
                     conf.bg = s;
                     conf.bgRandom = false;
