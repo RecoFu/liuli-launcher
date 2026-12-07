@@ -28,7 +28,7 @@ final class Launcher {
     private static final int TOP = 0, DOCK = 1, DRAWER = 2, SRC = 3;
     private static final int MAX_SRC = 6;
     // 主畫面
-    private static final float TILE_W = 150f, TILE_H = 84f, DOCK_X = 62f, DOCK_Y = 332f, DOCK_PITCH = 172f;
+    private static final float TILE_W = 150f, TILE_H = 84f, DOCK_X = 48f, DOCK_Y = 304f, DOCK_PITCH = 172f;
     // 抽屜
     private static final float DR_TOP = 100f, DR_X = 20f, DR_W = 920f, DR_H = 440f, CELL_W = 124f, CELL_H = 70f,
             GRID_X = 53f, GRID_Y = DR_TOP + 64f, PITCH_X = 146f, PITCH_Y = 114f;
@@ -662,43 +662,64 @@ final class Launcher {
         if (it != null) it.kick(dx, dy, 170f);
     }
 
+    /**
+     * 主畫面的方向鍵：照畫面上的實際位置找「那個方向最近的一個」，不照清單順序。
+     * （以前上排是一條左右串起來的清單，Wi‑Fi 在設定的正上方卻要按左右才到，下排也只能回到固定的一格。）
+     * 左右只找同一排（上下範圍有重疊）的；上下則找最近的，正上／正下方有重疊的優先。
+     */
     private void homeMove(int dx, int dy) {
-        if (zone == SRC) {
-            if (dx != 0) {
-                int n = srcSel + dx;
-                if (n < 0 || n >= sources.size()) { wall(dx, 0); return; }
-                srcSel = n;
-            } else if (dy < 0) {
-                zone = TOP;
-            } else {
-                if (dock.isEmpty()) { openDrawer(); return; }
-                zone = DOCK;
-            }
+        if (zone == DOCK && dy > 0) { openDrawer(); return; }
+        Item cur = focusItem();
+        if (cur == null) {
+            zone = TOP;
+            topSel = 0;
+            focusChanged(0, 0);
+            return;
+        }
+        if (zone == DOCK && dx != 0) {               // 常用列自己左右走（會捲動）
+            int n = dockSel + dx;
+            if (n < 0 || n >= dock.size()) { wall(dx, 0); return; }
+            dockSel = n;
             focusChanged(dx, dy);
             return;
         }
-        if (zone == TOP) {
+        int bz = -1, bi = 0;
+        float best = 1e9f;
+        int nTop = 4, nSrc = sources.size(), nDock = dock.size();
+        for (int k = 0; k < nTop + nSrc + nDock; k++) {
+            int z = k < nTop ? TOP : k < nTop + nSrc ? SRC : DOCK, idx = k < nTop ? k : k < nTop + nSrc ? k - nTop : k - nTop - nSrc;
+            Item c = z == TOP ? topItems[idx] : z == SRC ? srcItems.get(idx) : dockItems.get(idx);
+            if (c == cur || c.w <= 0f || c.x + c.w < 0f || c.x > DW) continue;
+            float gap, ortho, tie;
             if (dx != 0) {
-                int n = topSel + dx;
-                if (n < 0 || n > 3) { wall(dx, 0); return; }
-                topSel = n;
-            } else if (dy > 0) {
-                if (!sources.isEmpty()) zone = SRC;
-                else if (dock.isEmpty()) { openDrawer(); return; }
-                else zone = DOCK;
-            } else { enterMinimal(); return; }      // 最上方再按上：進入簡潔模式
-        } else {
-            if (dx != 0) {
-                int n = dockSel + dx;
-                if (n < 0 || n >= dock.size()) { wall(dx, 0); return; }
-                dockSel = n;
-            } else if (dy < 0) {
-                zone = sources.isEmpty() ? TOP : SRC;
+                if ((c.cx() - cur.cx()) * dx < 4f) continue;
+                gap = dx > 0 ? c.x - (cur.x + cur.w) : cur.x - (c.x + c.w);
+                ortho = Math.max(0f, Math.max(c.y - (cur.y + cur.h), cur.y - (c.y + c.h)));
+                if (ortho > 0f) continue;
+                tie = Math.abs(c.y - cur.y);
             } else {
-                openDrawer();
-                return;
+                if ((c.cy() - cur.cy()) * dy < 4f) continue;
+                gap = dy > 0 ? c.y - (cur.y + cur.h) : cur.y - (c.y + c.h);
+                ortho = Math.max(0f, Math.max(c.x - (cur.x + cur.w), cur.x - (c.x + c.w)));
+                tie = Math.abs(c.x - cur.x);
+            }
+            float score = Math.max(0f, gap) + 3f * ortho + 0.05f * tie;
+            if (score < best) {
+                best = score;
+                bz = z;
+                bi = idx;
             }
         }
+        if (bz < 0) {
+            if (dy > 0) openDrawer();
+            else if (dy < 0) enterMinimal();         // 最上方再按上：進入簡潔模式
+            else wall(dx, 0);
+            return;
+        }
+        zone = bz;
+        if (bz == TOP) topSel = bi;
+        else if (bz == SRC) srcSel = bi;
+        else dockSel = bi;
         focusChanged(dx, dy);
     }
 
@@ -1020,12 +1041,12 @@ final class Launcher {
         prep(hintTxt);
         clockI.w = Math.max(time.w, Math.max(date.w + (tagTxt.w > 0f ? tagTxt.w + 16f : 0f), lunarTxt.w)) + 40f;
         clockI.h = lunarTxt.w > 0f ? 164f : 142f;
-        clockI.x = 60f;
-        clockI.y = 42f;
+        clockI.x = 30f;
+        clockI.y = 24f;
         weatherI.w = Math.max(temp.w + 62f, Math.max(cond.w, Math.max(city.w, hintTxt.w))) + 40f;
         weatherI.h = hintTxt.w > 0f ? 148f : 126f;
-        weatherI.x = 816f + 20f - weatherI.w;
-        weatherI.y = 48f;
+        weatherI.x = 864f - weatherI.w;
+        weatherI.y = 30f;
         // 訊號源膠囊
         prep(srcLabel);
         float sx = DOCK_X + srcLabel.w + 14f;
@@ -1036,16 +1057,16 @@ final class Launcher {
             prep(tg);
             it.fs = 1.08f;
             it.x = sx;
-            it.y = 276f;
+            it.y = 232f;
             it.w = nm.w + (tg.w > 0f ? tg.w + 8f : 0f) + 30f;
-            it.h = 36f;
+            it.h = 40f;
             sx += it.w + 10f;
             it.step(dt, !panel && full == null && zone == SRC && srcSel == i);
         }
         netI.w = netI.h = gearI.w = gearI.h = 44f;
-        netI.x = gearI.x = 840f;
-        netI.y = 62f;
-        gearI.y = 112f;
+        netI.x = gearI.x = 888f;
+        netI.y = 34f;
+        gearI.y = 84f;
         // 常用列：焦點那一張要整張在畫面裡
         if (zone == DOCK && dockSel < dock.size()) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
@@ -1113,6 +1134,25 @@ final class Launcher {
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
+        // 跟訊號源膠囊同一個道理：沒選中的圓鈕不用真玻璃，畫一張烘好的霧面圓片
+        if (netI.fa < 0.02f) netG.visible = false;
+        if (gearI.fa < 0.02f) gearG.visible = false;
+        netG.alpha = home * netI.fa;
+        gearG.alpha = home * gearI.fa;
+        if (roundTex == null || roundTex.epoch != r.epoch) {
+            int rn = Math.round(44f * u);
+            Bitmap rb = Bitmap.createBitmap(rn, rn, Bitmap.Config.ARGB_8888);
+            Canvas rc = new Canvas(rb);
+            Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            rp.setColor(0x2EFFFFFF);
+            rc.drawCircle(rn * 0.5f, rn * 0.5f, rn * 0.5f - u * 0.6f, rp);
+            rp.setStyle(Paint.Style.STROKE);
+            rp.setStrokeWidth(u * 0.8f);
+            rp.setColor(0x30FFFFFF);
+            rc.drawCircle(rn * 0.5f, rn * 0.5f, rn * 0.5f - u * 0.6f, rp);
+            roundTex = r.tex(rb);
+            rb.recycle();
+        }
         netG.haze = 0.14f * netI.fa;
         gearG.haze = 0.14f * gearI.fa;
         clockG.haze = weatherG.haze = 0.04f;
@@ -1164,6 +1204,7 @@ final class Launcher {
                 // 真玻璃只給選中的那一顆：149 上每多一小片玻璃每格多 3ms，兩顆就從 60 掉到 50
                 Item si = srcItems.get(i);
                 if (si.fa < 0.02f) srcG[i].visible = false;
+                srcG[i].alpha = home * si.fa;
                 float pw = si.w * u, ph = si.h * u;
                 if (pillTex[i] == null || pillTex[i].epoch != r.epoch || pillW[i] != pw) {
                     r.free(pillTex[i]);
@@ -1314,7 +1355,7 @@ final class Launcher {
         else text(hintTxt, ox - hintTxt.w, oy + 120f, al * 0.5f);
         // 訊號源
         if (!sources.isEmpty()) {
-            text(srcLabel, DOCK_X, 276f + 10f, al * 0.5f);
+            text(srcLabel, DOCK_X, 232f + 12f, al * 0.5f);
             for (int i = 0; i < sources.size(); i++) {
                 Item it = srcItems.get(i);
                 if (it.fa < 0.98f) spr(pillTex[i], it.x, it.y, it.w, it.h, al * (1f - it.fa));
@@ -1329,11 +1370,9 @@ final class Launcher {
             }
         }
         // 圓形按鈕
-        r.glass(netG);
-        shade(netI, al);
+        round(netG, netI, al);
         icon(wifiTex, netI, al);
-        r.glass(gearG);
-        shade(gearI, al);
+        round(gearG, gearI, al);
         icon(gearTex, gearI, al);
         // 常用列：焦點那一張最後畫，蓋在鄰居上面
         for (int pass = 0; pass < 2; pass++) {
@@ -1349,7 +1388,7 @@ final class Launcher {
             prep(appName);
             Item it = dockItems.get(dockSel);
             float cx = Math.max(16f + appName.w * 0.5f, Math.min(DW - 16f - appName.w * 0.5f, it.x + it.w * 0.5f));
-            text(appName, cx - appName.w * 0.5f, 426f, al * it.fa);
+            text(appName, cx - appName.w * 0.5f, 398f, al * it.fa);
         }
         // 底下的提示：常用列是空的時候說明怎麼加
         hint.set(dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
@@ -1360,6 +1399,18 @@ final class Launcher {
     }
 
     /** 面板開著時圓形按鈕的玻璃也要跟著暗下來（玻璃本身不吃壓暗）。 */
+    private GlassRenderer.Tex roundTex;
+
+    /** 圓鈕的底：沒選中是烘好的霧面圓片，選中才換成真玻璃（中間交叉淡入）。 */
+    private void round(GlassRenderer.Glass g, Item it, float al) {
+        float s = it.w * it.s.x;
+        if (it.fa < 0.98f) spr(roundTex, it.cx() - s * 0.5f, it.cy() - s * 0.5f, s, s, al * (1f - it.fa));
+        if (it.fa >= 0.02f) {
+            r.glass(g);
+            shade(it, al);
+        }
+    }
+
     private void shade(Item it, float al) {
         if (dimK > 0.995f) return;
         float s = it.w * it.s.x;

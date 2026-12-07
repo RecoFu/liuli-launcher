@@ -66,7 +66,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         private ShortBuffer idxBuf;
         private float lcx = Float.NaN, lcy, lscale, ldisp;
         private int epoch = -1;
-        private float bx0, by0, bx1, by1, blurCx = Float.NaN, blurCy, blurSigma;
+        private float bx0, by0, bx1, by1, blurCx = Float.NaN, blurCy, blurSigma, blurX0, blurX1, blurY0, blurY1;
+        private int blurSeen = -9;
         private int blurEpoch = -1;
         private final int[] vbo = new int[3];   // 動態（位置與貼圖座標）、靜態（打光）、索引
         private int vboEpoch = -1;
@@ -339,7 +340,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 Glass g = glasses.get(i);
                 if (g.group != grp || !g.visible || g.alpha <= 0.002f) continue;
                 // 大片玻璃（抽屜、面板）停著不動時，模糊圖隔一格才更新一次：背景動得慢，看不出來，省下一半
-                boolean still = g.blurCx == g.cx && g.blurCy == g.cy && g.blurSigma == sigma && g.blurEpoch == epoch;
+                // 「停著」還要是：範圍沒變（放大縮小時中心不動但邊界會動）、而且上一輪有更新過。
+                // 剛出現的玻璃（焦點移過來才浮出的那一片）那塊模糊圖是很久以前的，一定要當格重算，否則會破圖
+                boolean still = g.blurCx == g.cx && g.blurCy == g.cy && g.blurSigma == sigma && g.blurEpoch == epoch
+                        && g.blurX0 == g.bx0 && g.blurX1 == g.bx1 && g.blurY0 == g.by0 && g.blurY1 == g.by1 && frameNo - g.blurSeen <= 1;
+                g.blurSeen = frameNo;
                 boolean halfBg = bgDiv > 1 && !wallBg;
                 if (halfBg) {
                     // 背景隔格重畫時：停著的玻璃只在背景沒重畫的那一格更新模糊（把兩件重的事錯開）
@@ -347,6 +352,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 } else if (still && g.w * g.h > 0.08f * W * H && ((frameNo + i) & 1) == 0) continue;
                 g.blurCx = g.cx;
                 g.blurCy = g.cy;
+                g.blurX0 = g.bx0;
+                g.blurX1 = g.bx1;
+                g.blurY0 = g.by0;
+                g.blurY1 = g.by1;
                 g.blurSigma = sigma;
                 g.blurEpoch = epoch;
                 // 折射最遠偏移兩個邊寬，而邊寬不會超過圓角半徑；模糊核再往外 2σ
