@@ -875,6 +875,23 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         bb = cur;
     }
 
+    /** 離開前景：放掉換背景用的舊畫面與背景模糊的小圖（用到時會再建）。 */
+    void trim() {
+        if (xf <= 0f) sceneOld = drop(sceneOld);
+        d4 = drop(d4);
+        d8 = drop(d8);
+        d16 = drop(d16);
+        bbTmp = drop(bbTmp);
+        bb = null;
+    }
+
+    private Target drop(Target t) {
+        if (t == null) return null;
+        GLES20.glDeleteTextures(1, new int[]{t.tex}, 0);
+        GLES20.glDeleteFramebuffers(1, new int[]{t.fbo}, 0);
+        return null;
+    }
+
     /** 噪點貼圖：0～2×[level] 的三角分佈（兩個均勻亂數相加，平均 [level]／255），平鋪。強度換了才重做。 */
     private void grain(int level) {
         if (grainLevel == level && grainEpoch == epoch) return;

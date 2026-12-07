@@ -97,8 +97,13 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame")) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock")) return;
         glView.queueEvent(() -> {
+            if (in.hasExtra("cold")) ui.coldAgain();                 // 除錯：重播冷啟動的擴散
+            if (in.hasExtra("emptydock")) {                          // 除錯：當成常用列是空的（不動設定）
+                ui.dbgEmptyDock = in.getIntExtra("emptydock", 0) != 0;
+                ui.rebuildLists();
+            }
             if (in.hasExtra("blur")) conf.bgBlur = Math.max(0, Math.min(Conf.BLUR_SIGMA.length - 1, in.getIntExtra("blur", 0)));      // 除錯：背景模糊等級
             if (in.hasExtra("grain")) conf.grain = Math.max(0, Math.min(3, in.getIntExtra("grain", 0)));                              // 除錯：噪點
             if (in.hasExtra("frame")) {           // 除錯：黑框「粗細,圓角,漸變」
@@ -479,7 +484,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        glView.queueEvent(() -> conf.save());
+        glView.queueEvent(() -> {
+            conf.save();
+            ui.trim();           // GL 環境還在的最後時機：放掉回來第一眼用不到的圖
+        });
         weather.stop();
         glView.onPause();
         super.onPause();

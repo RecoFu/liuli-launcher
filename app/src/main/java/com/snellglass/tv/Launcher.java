@@ -518,6 +518,22 @@ final class Launcher {
                 swallow = code;
             }
             return;
+    /**
+     * 離開前景（繪圖執行緒、GL 環境還在）：放掉回來第一眼用不到的東西——全版面頁的大圖、設定面板的圖、
+     * 換背景用的舊畫面與背景模糊的小圖。主畫面本身、App 圖卡、背景的狀態都留著，回來要快。
+     */
+    void trim() {
+        host.trim(r);
+        if (stack.isEmpty() && panelBmp != null) {
+            panelBmp.recycle();
+            panelBmp = null;
+            panelCanvas = null;
+            r.free(panelTex);
+            panelTex = null;
+        }
+        r.trim();
+    }
+
         }
         if (swallow != 0) {
             if (code == swallow) {
@@ -1266,6 +1282,15 @@ final class Launcher {
             }
             if (geek.seq != geekSeq && !geek.hold) {
                 synchronized (geek.lock) {
+        if (!coldDone) {
+            if (coldT >= 0f) coldT += Math.min(dt, 0.05f);
+            else if (revealT >= 0f && W > 0) {          // 就緒：記下焦點的位置，開始擴散
+                Item fi = focusItem();
+                coldX = fi != null && fi.w > 0f ? fi.x + fi.w * 0.5f : DW * 0.5f;
+                coldY = fi != null && fi.w > 0f ? fi.y + fi.h * 0.5f : DH * 0.5f;
+                coldT = 0f;
+            }
+        }
                     if (geek.front != null) {
                         if (geekTex == null) geekTex = r.tex(geek.front);
                         else r.upload(geekTex, geek.front);
@@ -1544,6 +1569,7 @@ final class Launcher {
                 }
             }
         }
+        drawCold();
         short[] idx = new short[(rings + 1) * per * 6];
         int n = 0;
         for (int ring = 0; ring <= rings; ring++) {
@@ -1566,6 +1592,71 @@ final class Launcher {
     }
 
     /** 常用列的圖卡（會左右捲動，畫在黑框底下）：焦點那一張最後畫，蓋在鄰居上面。 */
+    // 冷啟動：先全黑，App 清單與第一個焦點就緒後，從焦點的位置挖一個往外長大的圓洞（邊緣 45% 是柔邊），1.4 秒露出整個畫面
+    private float coldT = -1f, coldX, coldY;
+    private java.nio.FloatBuffer coldV;
+    private java.nio.ShortBuffer coldI;
+    private static final int COLD_SEG = 48;
+    private boolean coldDone;
+
+    /** 除錯：重播一次冷啟動的擴散。 */
+    void coldAgain() {
+        coldDone = false;
+        coldT = -1f;
+    }
+
+    /** 除錯：焦點移到抽屜最後一格（顯示系統應用）並按下它。 */
+    void dbgSystem() {
+        if (!drawerOpen) openDrawer();
+        gridSel = Math.max(0, grid.size() - 1);
+        focusChanged(0, 1);
+        if (sysApps == null) toggleSystem();
+    }
+
+    /** 除錯：當成常用列是空的（不動設定）。 */
+    boolean dbgEmptyDock;
+
+    private void drawCold() {
+        if (coldDone) return;
+        if (coldT < 0f) {                    // 還沒就緒：整片黑
+            r.fill(0, 0, W, H, 0f, 0f, 0f, 1f);
+            return;
+        }
+        float t = Math.min(1f, coldT / 1.4f);
+        if (t >= 1f) {
+            coldDone = true;
+            coldV = null;
+            coldI = null;
+            return;
+        }
+        // 緩起緩停（先快後慢）
+        float e = t < 0.5f ? 4f * t * t * t : 1f - (float) Math.pow(-2f * t + 2f, 3) * 0.5f;
+        float cx = coldX * u, cy = coldY * u;
+        float far = (float) Math.max(Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy)), Math.max(Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy)));
+        final float feather = 0.45f;
+        float rad = Math.max(1f, far / (1f - feather) * e), r0 = rad * (1f - feather), r2 = rad + far * 2f + 8f;
+        int per = COLD_SEG;
+        if (coldV == null) {
+            coldV = java.nio.ByteBuffer.allocateDirect(per * 3 * 3 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            coldI = java.nio.ByteBuffer.allocateDirect(per * 2 * 6 * 2).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer();
+            for (int ring = 0; ring < 2; ring++) {
+                for (int i = 0; i < per; i++) {
+                    int a0 = ring * per + i, a1 = ring * per + (i + 1) % per, b0 = a0 + per, b1 = a1 + per;
+                    coldI.put((short) a0).put((short) a1).put((short) b0).put((short) a1).put((short) b1).put((short) b0);
+                }
+            }
+        }
+        coldV.position(0);
+        for (int ring = 0; ring < 3; ring++) {
+            float rr = ring == 0 ? r0 : ring == 1 ? rad : r2, a = ring == 0 ? 0f : 1f;
+            for (int i = 0; i < per; i++) {
+                double an = i * 2.0 * Math.PI / per;
+                coldV.put(cx + rr * (float) Math.cos(an)).put(cy + rr * (float) Math.sin(an)).put(a);
+            }
+        }
+        r.shade(coldV, coldI, per * 2 * 6);
+    }
+
     private void drawDock(float al) {
         for (int pass = 0; pass < 2; pass++) {
             for (int i = 0; i < dock.size(); i++) {

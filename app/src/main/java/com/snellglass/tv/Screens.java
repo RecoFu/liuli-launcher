@@ -171,6 +171,23 @@ final class Screens {
             }, token[layer], SystemClock.uptimeMillis());
         }
 
+        /** 離開前景：放掉全版面頁的大圖（每張一個畫面大）與貼圖；下次開頁時重畫。 */
+        void trim(GlassRenderer r) {
+            if (h != null) h.removeCallbacksAndMessages(null);
+            synchronized (lock) {
+                for (int i = 0; i < 2; i++) {
+                    work[i] = null;
+                    ready[i] = null;
+                    readyFor[i] = null;
+                    shownFor[i] = null;
+                    r.free(tex[i]);
+                    tex[i] = null;
+                }
+            }
+            if (last != null) last.stale = true;
+            last = null;
+        }
+
         /** 繪圖執行緒，每格。 */
         void update(float dt, Full full, Launcher l, GlassRenderer r, int W, int H, float u) {
             if (full == null) return;
