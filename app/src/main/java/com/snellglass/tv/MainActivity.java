@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         conf = new Conf();
+        migrate();
         conf.load(getSharedPreferences("launcher", MODE_PRIVATE));
 
         root = new FrameLayout(this);
@@ -153,6 +154,7 @@ public class MainActivity extends Activity {
                 Intent in = new Intent(Intent.ACTION_MAIN);
                 in.setComponent(new ComponentName(pkg, cls));
                 in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                MStar.ensureStorage();       // 老電視：先把訊號源切到多媒體，App 的影片才不會跟類比雪花打架
                 startActivity(in);
             } catch (Exception ignored) {
             }
@@ -242,6 +244,25 @@ public class MainActivity extends Activity {
             return ni != null && ni.isConnected();
         } catch (Throwable e) {
             return true;
+        }
+    }
+
+    /** 從 1.x 更新上來：把常用列和隱藏的 App 搬過來（只搬一次；其他設定格式不同，用預設值）。 */
+    private void migrate() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("launcher", MODE_PRIVATE);
+            if (sp.contains("dock") || sp.getBoolean("migrated", false)) return;
+            android.content.SharedPreferences.Editor e = sp.edit().putBoolean("migrated", true);
+            String order = getSharedPreferences("dock", MODE_PRIVATE).getString("order", null);
+            if (order != null) e.putString("dock", order);
+            StringBuilder hid = new StringBuilder();
+            for (Object v : getSharedPreferences("hidden_apps", MODE_PRIVATE).getAll().values()) {
+                if (!(v instanceof java.util.Set)) continue;
+                for (Object s : (java.util.Set<?>) v) hid.append(hid.length() > 0 ? "," : "").append(s);
+            }
+            if (hid.length() > 0) e.putString("hidden", hid.toString());
+            e.apply();
+        } catch (Throwable ignored) {
         }
     }
 

@@ -19,6 +19,9 @@
         android:label="@string/app_name"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
+        <!-- MStar 電視的系統介面（只在 MStar 晶片上有；沒有也照常安裝）：開 App 前把訊號源切到多媒體 -->
+        <uses-library android:name="com.mstar.android" android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout"
@@ -31,5 +34,18 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 主畫面（按 Home 鍵回到這裡）。只有正式簽章的版本才開，見 app/build.gradle -->
+        <activity-alias
+            android:name=".Home"
+            android:enabled="${homeEnabled}"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

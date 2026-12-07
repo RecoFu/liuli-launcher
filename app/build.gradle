@@ -2,22 +2,44 @@ plugins {
     id 'com.android.application'
 }
 
+// 跟 1.x 同一套發布方式（同一個 GitHub 專案、同一份 CI）：
+// 版本號＝GitHub Actions 的執行序號（跟 1.x 接著數，所以蓋得過去）；版本名稱取自 tag（v2.0.1 → 2.0.1）；
+// 簽章金鑰由 CI 從 Secrets 還原。有正式金鑰時才用正式的套件名稱 tw.liuli.launcher（才能更新 1.x）；
+// 本機沒有金鑰：用 debug 簽章＋另一個套件名稱，跟電視上裝好的正式版並存、互不干擾。
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+def keystorePath = System.getenv("LIULI_KEYSTORE")
+
 android {
     namespace 'com.snellglass.tv'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.snellglass.tv"
+        applicationId keystorePath != null ? "tw.liuli.launcher" : "com.snellglass.tv"
+        // 新引擎只要 GLES 2.0，Android 5 的老電視也能跑（1.x 要 Android 8）
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode buildNumber
+        versionName System.getenv("LIULI_VERSION_NAME") ?: "2.0.1"
+        // 正式版才登記成主畫面（HOME）；本機測試版不搶電視的主畫面
+        manifestPlaceholders = [homeEnabled: keystorePath != null ? "true" : "false"]
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePath != null) {
+                storeFile file(keystorePath)
+                storeType "pkcs12"
+                storePassword System.getenv("LIULI_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("LIULI_KEY_ALIAS")
+                keyPassword System.getenv("LIULI_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig keystorePath != null ? signingConfigs.release : signingConfigs.debug
         }
     }
 
