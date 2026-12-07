@@ -21,10 +21,12 @@ import java.util.Random;
 final class Backdrop {
     static final int WALL = 0, MESH = 1, BOKEH = 2, SPIRAL = 3, WAVES = 4, TRIANGLES = 5, DOTS = 6, TRAILS = 7,
             CONTOUR = 8, BEAMS = 9, SOLID = 10, BLACK = 11, GALAXY = 12, DEEPSEA = 13,
-            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20, WATERCOLOR = 21, ETHER = 22, YUSHAN = 23, COUNT = 24;
+            AURORA = 14, CURTAIN = 15, BLINDS = 16, SIMPLEX = 17, WARP = 18, TRUCHET = 19, SAUCE = 20, WATERCOLOR = 21, ETHER = 22, YUSHAN = 23,
+            NEURO = 24, ORBIT = 25, VORONOI = 26, METABALLS = 27, COUNT = 28;
     static final String[] NAMES = {"海報牆", "網格漸層", "光斑", "螺旋", "流線浪潮", "幾何三角", "波點圓圈", "光軌",
             "等高線", "光束", "純色", "純黑", "星空銀河", "深海",
-            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬", "水彩暈染", "液態以太", "玉山星軌"};
+            "柔極光", "極光簾", "漸層百葉", "色塊雜訊", "扭曲色帶", "特魯謝緞帶", "三色濃醬", "水彩暈染", "液態以太", "玉山星軌",
+            "神經網紋", "點陣軌道", "細胞鑲嵌", "融球"};
 
     static final float LW = 480f, LH = 270f;
     static final double TAU = Math.PI * 2;
@@ -46,8 +48,8 @@ final class Backdrop {
     private float hueShift, hueShiftGoal;
     int style = WALL;
 
-    private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg, rampProg;
-    private int noiseTex, dotTex, auxTex, lutTex, bandTex;
+    private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg, rampProg, fieldProg;
+    private int noiseTex, dotTex, auxTex, lutTex, bandTex, fieldTex, fieldW, fieldH;
     /** 色表（RAMP 與扭曲色帶用）：每格可換，離線預覽也讀這份。 */
     byte[] lutData;
     int lutW, lutH;
@@ -62,7 +64,7 @@ final class Backdrop {
     float k = 1f;
 
     // ---- 每格重建的批次。分成幾段，每段一種畫法
-    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6, MULTIPLY = 7, RAMP = 8;   // RAMP：顏色從色表貼圖查（頂點給座標）   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
+    static final int OPAQUE = 0, BLEND = 1, BLEND_DITHER = 2, SPRITE = 3, TEXADD = 4, SCREEN = 5, GRAIN = 6, MULTIPLY = 7, RAMP = 8, FIELD = 9;   // RAMP：顏色從色表貼圖查（頂點給座標）   // TEXADD：不透明底色 ＋ 一張貼圖（加色）
     final float[] va = new float[MAXV * VSZ];
     final short[] ia = new short[MAXI];
     private FloatBuffer vb;
@@ -96,6 +98,7 @@ final class Backdrop {
     private final BgLines lines = new BgLines(this);
     private final BgFluid fluid = new BgFluid(this);
     private final BgYushan yushan = new BgYushan(this);
+    private final BgPaper paper = new BgPaper(this);
     /** 各樣式開放調整的參數目前的值（見 BgParams）。在 GL 執行緒換。 */
     float[][] pv = BgParams.defaults();
     /** 現在是一天裡的第幾分鐘（0～1440，可帶小數）：玉山的天色用。由呼叫端每格設定。 */
@@ -168,8 +171,10 @@ final class Backdrop {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
         }
         rampProg = host.program("#define SPRITE\n" + vs, rf, "aPos", "aCol", "aUv");
+        fieldProg = host.program("#define SPRITE\n" + vs, host.asset("field.frag"), "aPos", "aCol", "aUv");
         auxTex = 0;
         lutTex = 0;
+        fieldTex = 0;
         particles.reset();
         gradProg = host.program(host.asset("mgrad.vert"), "#define DITHER\n" + fs, "aPos");
 
@@ -247,6 +252,32 @@ final class Backdrop {
     }
 
     /** 換色表（RGB，線性取樣）。要在 GL 執行緒呼叫。 */
+    /** 上傳 FIELD 用的純量場（每個點兩個位元組：高位、低位；第一列是畫面上緣）。[la]＝null 時只確保貼圖存在。要在 GL 執行緒呼叫。 */
+    void setField(byte[] la, int w, int h) {
+        boolean fresh = fieldTex == 0 || w != fieldW || h != fieldH;
+        if (!fresh && la == null) return;
+        if (fieldTex == 0) {
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            fieldTex = id[0];
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        if (fresh) {
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE_ALPHA, w, h, 0, GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE,
+                    ByteBuffer.wrap(la != null ? la : new byte[w * h * 2]));
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            fieldW = w;
+            fieldH = h;
+        } else {
+            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(la));
+        }
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+    }
+
     void setLut(byte[] rgb, int w, int h) {
         boolean fresh = lutTex == 0 || w != lutW || h != lutH;
         if (lutTex == 0) {
@@ -286,7 +317,7 @@ final class Backdrop {
 
     /** 給「自動」色調用的粗略亮度。 */
     float luma() {
-        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX || style == WATERCOLOR ? 0.5f : style == SAUCE ? 0.36f : style == TRUCHET ? 0.26f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
+        return style == MESH ? 0.36f : style == SPIRAL ? 0.22f : style == SIMPLEX || style == WATERCOLOR ? 0.5f : style == SAUCE || style == VORONOI ? 0.36f : style == METABALLS ? 0.28f : style == NEURO || style == ORBIT ? 0.14f : style == TRUCHET ? 0.26f : style == WARP ? 0.34f : style == WAVES ? 0.16f : 0.1f;
     }
 
     /**
@@ -359,7 +390,8 @@ final class Backdrop {
             rn = 0;
             vigA = 0f;
             clear = false;
-            if (style == YUSHAN) yushan.build();
+            if (style > YUSHAN) paper.build(style);
+            else if (style == YUSHAN) yushan.build();
             else if (style >= WATERCOLOR) fluid.build(style);
             else if (style >= TRUCHET) lines.build(style);
             else if (style >= AURORA) gradient.build(style);
@@ -441,8 +473,8 @@ final class Backdrop {
         for (int i = 0; i < rn; i++) {
             int start = rStart[i], end = i + 1 < rn ? rStart[i + 1] : in, mode = rMode[i];
             if (end <= start) continue;
-            GlassRenderer.Prog p = mode == BLEND || mode == MULTIPLY ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : mode == RAMP ? rampProg : ditherProg;
-            if (mode == OPAQUE || mode == TEXADD || mode == GRAIN || mode == RAMP) GLES20.glDisable(GLES20.GL_BLEND);
+            GlassRenderer.Prog p = mode == BLEND || mode == MULTIPLY ? colProg : mode == SPRITE ? sprProg : mode == TEXADD ? texProg : mode == GRAIN ? grainProg : mode == RAMP ? rampProg : mode == FIELD ? fieldProg : ditherProg;
+            if (mode == OPAQUE || mode == TEXADD || mode == GRAIN || mode == RAMP || mode == FIELD) GLES20.glDisable(GLES20.GL_BLEND);
             else GLES20.glEnable(GLES20.GL_BLEND);
             // 濾色：結果＝1 -（1 - 底）×（1 - 這一層），幾層光疊起來不會過曝
             if (mode == MULTIPLY) GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ZERO);   // 相乘：顏料是濾光片
@@ -454,9 +486,14 @@ final class Backdrop {
             } else if (mode != BLEND && mode != MULTIPLY) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex);
                 GLES20.glUniform1i(p.u("uNoise"), 0);
-                if (mode == TEXADD || mode == RAMP) {
+                if (mode == FIELD) {
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex);
+                    GLES20.glUniform1i(p.u("uField"), 2);
+                }
+                if (mode == TEXADD || mode == RAMP || mode == FIELD) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mode == RAMP ? lutTex : auxTex);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mode == TEXADD ? auxTex : lutTex);
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
                     GLES20.glUniform1i(p.u("uTex"), 1);
                 }
