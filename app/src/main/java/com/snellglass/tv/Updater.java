@@ -109,6 +109,17 @@ final class Updater {
         new Thread(() -> check(c), "update").start();
     }
 
+    /** 除錯：只跑「檢查＋下載＋比版本」，結果寫到 log；本機測試版照樣不會安裝。 */
+    static void debugCheck(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        state = CHECKING;
+        new Thread(() -> {
+            check(c);
+            android.util.Log.d("SnellGlass", "update state=" + state + " tag=" + tag + " ver=" + versionName + " file=" + (file == null ? 0 : file.length())
+                    + " point=" + highlight + " msg=" + message);
+        }, "update").start();
+    }
+
     private static void fail(String m, boolean retry) {
         message = m.length() > 44 ? m.substring(0, 44) : m;
         canRetry = retry;

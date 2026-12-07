@@ -66,6 +66,9 @@ final class WallBitmap {
                 card++;
             }
         }
+        // 海報牆是唯一整片都亮的背景，白字讀不清楚：整張圖先壓到約六成半的亮度
+        // （烘進貼圖裡，模糊、霧面貼片、玻璃取樣到的都一致，執行時不多花任何東西）
+        c.drawColor(0xFFA8A8A8, android.graphics.PorterDuff.Mode.MULTIPLY);
         return bmp;
     }
 
