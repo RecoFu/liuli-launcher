@@ -54,6 +54,7 @@ final class Geek {
     volatile Weather.Now wx;
     volatile String city = "taipei";
     private final Feeds feeds = new Feeds();
+    private final Finance fin = new Finance();
     private long infoKey = -1;
 
     private final MainActivity act;
@@ -127,12 +128,13 @@ final class Geek {
                 feeds.cityName = Weather.NAMES[ci];
                 feeds.mode = m;
                 feeds.touch();
+                if (m == FINANCE) fin.touch();
                 Weather.Now w = wx;
-                long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + m + Math.round(u * 100f) * 1009L;
+                long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L;
                 if (key == infoKey) continue;
                 infoKey = key;
                 if (m == WEATHER) paintWeather(w);
-                else paintSoon();
+                else paintFinance();
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable e) {
@@ -358,12 +360,93 @@ final class Geek {
         t(str, cx[i] + 10f, 46f, 9f, 0, color, Paint.Align.LEFT, cw[i] - 20f - rightPad);
     }
 
-    private void paintSoon() {
+    // ------------------------------------------------------------------ 金融圈（只顯示指標，不做任何建議）
+
+    /** 台灣習慣：漲紅、跌綠。 */
+    private static final int UP = 0xFFFF7B72, DOWN = 0xFF6FD68F;
+
+    private static int tone(double v) {
+        return v > 0 ? UP : v < 0 ? DOWN : SOFT;
+    }
+
+    private static String sgn(double v, int dec) {
+        return (v > 0 ? "+" : v < 0 ? "−" : "") + String.format(Locale.US, "%,." + dec + "f", Math.abs(v));
+    }
+
+    private static String chg(Finance.Q q, int dec) {
+        return sgn(q.diff(), dec) + "（" + sgn(q.pct(), 2) + "%）";
+    }
+
+    /** 右側一小列：名稱＋漲跌幅。 */
+    private void mini(int i, float top, String name, Finance.Q q) {
+        float w = q == null ? t("—", cx[i] + cw[i] - 10f, top, 9.5f, 1, FAINT, Paint.Align.RIGHT, 0f)
+                : t(sgn(q.pct(), 2) + "%", cx[i] + cw[i] - 10f, top, 9.5f, 1, tone(q.diff()), Paint.Align.RIGHT, 0f);
+        t(name, cx[i] + cw[i] - 14f - w, top, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+    }
+
+    private static String left(long min) {
+        return min >= 48 * 60 ? min / 1440 + " 天" : min / 60 + ":" + String.format(Locale.US, "%02d", min % 60);
+    }
+
+    /** 這個市場現在開著嗎、離下一次開盤或收盤還有幾分鐘（只看平日，不含休市日）。回傳 {開著?1:0, 分鐘}。 */
+    private static long[] session(java.util.TimeZone tz, int open, int close) {
+        java.util.Calendar c = java.util.Calendar.getInstance(tz);
+        int dow = c.get(java.util.Calendar.DAY_OF_WEEK), min = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
+        boolean wd = dow != java.util.Calendar.SATURDAY && dow != java.util.Calendar.SUNDAY;
+        if (wd && min >= open && min < close) return new long[]{1, close - min};
+        int days = wd && min < open ? 0 : dow == java.util.Calendar.FRIDAY ? 3 : dow == java.util.Calendar.SATURDAY ? 2 : 1;
+        return new long[]{0, days * 1440L + open - min};
+    }
+
+    private void paintFinance() {
         Bitmap b = begin();
-        String[] names = {"加權指數", "台指期", "匯率與美股", "開收盤", "加密貨幣"};
-        for (int i = 0; i < 5; i++) {
-            head(cx[i], cw[i], names[i], "", "—", "", false);
-            line("資料尚未接上", i, FAINT, 0f);
+        // 1. 加權指數
+        Finance.Q q = fin.taiex;
+        if (q == null) {
+            head(cx[0], cw[0], "加權指數", "", "—", "", false);
+            line("讀取中", 0, FAINT, 0f);
+        } else {
+            head(cx[0], cw[0], "加權指數", fin.turnover >= 0 ? "成交 " + String.format(Locale.US, "%,.0f", fin.turnover) + " 億" : "", String.format(Locale.US, "%,.0f", q.last), "", false);
+            line(chg(q, 2), 0, tone(q.diff()), 0f);
+        }
+        // 2. 台指期（日盤／夜盤）
+        q = fin.txf;
+        if (q == null) {
+            head(cx[1], cw[1], "台指期", "", "—", "", false);
+            line("讀取中", 1, FAINT, 0f);
+        } else {
+            head(cx[1], cw[1], "台指期", (fin.txNight ? "夜盤" : "日盤") + (fin.txClosed ? "・已收" : ""), String.format(Locale.US, "%,.0f", q.last), "", false);
+            line(chg(q, 0), 1, tone(q.diff()), 0f);
+        }
+        // 3. 美元台幣與美股三大指數
+        q = fin.twd;
+        head(cx[2], cw[2], "美元／台幣", "", q == null ? "—" : String.format(Locale.US, "%.2f", q.last), "", false);
+        if (q == null) line("讀取中", 2, FAINT, 0f);
+        else line(sgn(q.pct(), 2) + "%", 2, tone(q.diff()), 70f);
+        mini(2, 19f, "道瓊", fin.dji);
+        mini(2, 31f, "標普", fin.spx);
+        mini(2, 43f, "那指", fin.ndq);
+        // 4. 開收盤倒數與除息
+        long[] tw = session(java.util.TimeZone.getTimeZone("Asia/Taipei"), 9 * 60, 13 * 60 + 30);
+        long[] us = session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60);
+        String[] dv = fin.exDiv;
+        boolean hasDv = dv != null && dv.length > 0;
+        head(cx[3], cw[3], "台股", hasDv ? "除息" : tw[0] == 1 ? "開盤中" : "休市", left(tw[1]), tw[0] == 1 ? "後收盤" : "後開盤", false);
+        line("美股 " + left(us[1]) + (us[0] == 1 ? " 後收盤" : " 後開盤"), 3, us[0] == 1 ? SOFT : FAINT, 0f);
+        if (hasDv) {
+            float mw = cw[3] * 0.5f;
+            t(dv[0], cx[3] + cw[3] - 10f, 20f, 9f, 0, SOFT, Paint.Align.RIGHT, mw);
+            if (dv.length > 1) t(dv[1], cx[3] + cw[3] - 10f, 32f, 9f, 0, FAINT, Paint.Align.RIGHT, mw);
+        }
+        // 5. 加密貨幣
+        q = fin.btc;
+        head(cx[4], cw[4], "比特幣", "24 小時", q == null ? "—" : String.format(Locale.US, "%,.0f", q.last), "USD", false);
+        if (q == null) line("讀取中", 4, FAINT, 0f);
+        else line(sgn(q.pct(), 2) + "%", 4, tone(q.diff()), 0f);
+        Finance.Q e = fin.eth;
+        if (e != null) {
+            t("以太幣 " + String.format(Locale.US, "%,.0f", e.last), cx[4] + cw[4] - 10f, 34f, 9.5f, 0, SOFT, Paint.Align.RIGHT, 0f);
+            t(sgn(e.pct(), 2) + "%", cx[4] + cw[4] - 10f, 45f, 9.5f, 1, tone(e.diff()), Paint.Align.RIGHT, 0f);
         }
         commit(b);
     }

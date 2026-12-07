@@ -18,9 +18,7 @@ final class Pages {
             Launcher.Row gk = p.add("主畫面模式", "技術宅：系統儀表與火箭／金融圈：行情／氣象通：天氣細節");
             gk.val = () -> Conf.MODES[conf.mode];
             gk.adj = (dir, rep) -> {
-                // 金融圈的資料還沒接上：先跳過
-                do conf.mode = (conf.mode + (dir < 0 ? Conf.MODES.length - 1 : 1)) % Conf.MODES.length;
-                while (conf.mode == Geek.FINANCE);
+                conf.mode = (conf.mode + (dir < 0 ? Conf.MODES.length - 1 : 1)) % Conf.MODES.length;
             };
             Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依天氣地點）／TREM 為非官方資訊，以中央氣象署發布為準");
             qk.val = () -> Conf.QUAKES[conf.quake];
