@@ -22,6 +22,8 @@ android {
         versionName System.getenv("LIULI_VERSION_NAME") ?: "2.0.1"
         // 正式版才登記成主畫面（HOME）；本機測試版不搶電視的主畫面
         manifestPlaceholders = [homeEnabled: keystorePath != null ? "true" : "false"]
+        // 名稱：正式版「琉璃 Launcher」；本機測試版加上「測試版」，和電視上的正式版分得出來
+        resValue "string", "app_name", keystorePath != null ? "琉璃 Launcher" : "琉璃 Launcher 測試版"
     }
 
     signingConfigs {

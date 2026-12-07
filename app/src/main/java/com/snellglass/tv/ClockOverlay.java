@@ -91,6 +91,12 @@ final class ClockOverlay implements SharedPreferences.OnSharedPreferenceChangeLi
         sp = service.getSharedPreferences("launcher", Context.MODE_PRIVATE);
     }
 
+    /** 除錯：塞一筆假地震（1 震度速報、2 地震報告）。 */
+    void test(int what) {
+        quake.city = Weather.index(sp.getString("city", "taipei"));
+        quake.test(what);
+    }
+
     void start() {
         sp.registerOnSharedPreferenceChangeListener(this);
         update();

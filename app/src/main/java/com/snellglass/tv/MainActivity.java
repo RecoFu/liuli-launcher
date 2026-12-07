@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock")) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("oq") && !in.hasExtra("guard") && !in.hasExtra("clockon") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock")) return;
         glView.queueEvent(() -> {
             if (in.hasExtra("cold")) ui.coldAgain();                 // 除錯：重播冷啟動的擴散
             if (in.hasExtra("emptydock")) {                          // 除錯：當成常用列是空的（不動設定）
@@ -120,6 +120,18 @@ public class MainActivity extends Activity {
             }
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
+            if (in.hasExtra("guard")) Keys.setGuardHome(this, in.getBooleanExtra("guard", true));   // 除錯：主畫面保護開關
+            if (in.hasExtra("clockon")) {   // 除錯：小時鐘開關（會存檔）
+                conf.clockOn = in.getBooleanExtra("clockon", false);
+                conf.save();
+            }
+            if (in.hasExtra("oq")) {      // 除錯：小時鐘上的假地震（0＝把地震資訊關回去；會存檔）
+                int n = in.getIntExtra("oq", 1);
+                conf.quake = n == 0 ? 0 : 2;
+                conf.save();
+                KeyService ks = KeyService.instance;
+                if (n > 0 && ks != null && ks.clock != null) ks.clock.test(n);
+            }
             if (in.hasExtra("quake")) {   // 除錯：塞一筆假地震（1 震度速報、2 地震報告）
                 if (conf.quake == 0) conf.quake = 2;
                 ui.quake.test(in.getIntExtra("quake", 1));
