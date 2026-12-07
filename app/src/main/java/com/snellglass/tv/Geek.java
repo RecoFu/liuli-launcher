@@ -388,14 +388,32 @@ final class Geek {
         return min >= 48 * 60 ? min / 1440 + " 天" : min / 60 + ":" + String.format(Locale.US, "%02d", min % 60);
     }
 
-    /** 這個市場現在開著嗎、離下一次開盤或收盤還有幾分鐘（只看平日，不含休市日）。回傳 {開著?1:0, 分鐘}。 */
-    private static long[] session(java.util.TimeZone tz, int open, int close) {
+    /**
+     * 這個市場現在開著嗎、離下一次開盤或收盤還有幾分鐘。回傳 {開著?1:0, 分鐘}。
+     * [tw]：台股，休市看週末＋證交所的休市日表；否則只看週末（美股的休市日沒有資料來源，不扣）。
+     */
+    private long[] session(java.util.TimeZone tz, int open, int close, boolean tw) {
         java.util.Calendar c = java.util.Calendar.getInstance(tz);
-        int dow = c.get(java.util.Calendar.DAY_OF_WEEK), min = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
-        boolean wd = dow != java.util.Calendar.SATURDAY && dow != java.util.Calendar.SUNDAY;
-        if (wd && min >= open && min < close) return new long[]{1, close - min};
-        int days = wd && min < open ? 0 : dow == java.util.Calendar.FRIDAY ? 3 : dow == java.util.Calendar.SATURDAY ? 2 : 1;
-        return new long[]{0, days * 1440L + open - min};
+        int min = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
+        boolean off = shut(c, tw);
+        if (!off && min >= open && min < close) return new long[]{1, close - min};
+        if (!off && min < open) return new long[]{0, open - min};
+        for (int days = 1; days <= 20; days++) {          // 往後找下一個交易日（連假最長也就十天上下）
+            c.add(java.util.Calendar.DAY_OF_MONTH, 1);
+            if (!shut(c, tw)) return new long[]{0, days * 1440L + open - min};
+        }
+        return new long[]{0, 20 * 1440L};
+    }
+
+    private boolean shut(java.util.Calendar c, boolean tw) {
+        if (tw) return fin.twClosed(c);
+        int dow = c.get(java.util.Calendar.DAY_OF_WEEK);
+        return dow == java.util.Calendar.SATURDAY || dow == java.util.Calendar.SUNDAY;
+    }
+
+    /** 還沒有資料時的那一行：抓過一輪還是空的就說抓不到，不要一直「讀取中」。 */
+    private static String wait(boolean tried) {
+        return tried ? "暫時抓不到" : "讀取中";
     }
 
     private void paintFinance() {
@@ -404,31 +422,31 @@ final class Geek {
         Finance.Q q = fin.taiex;
         if (q == null) {
             head(cx[0], cw[0], "加權指數", "", "—", "", false);
-            line("讀取中", 0, FAINT, 0f);
+            line(wait(fin.fastTried), 0, FAINT, 0f);
         } else {
-            head(cx[0], cw[0], "加權指數", fin.turnover >= 0 ? "成交 " + String.format(Locale.US, "%,.0f", fin.turnover) + " 億" : "", String.format(Locale.US, "%,.0f", q.last), "", false);
+            head(cx[0], cw[0], "加權指數", fin.stale(fin.idxOk) ? "沒更新" : fin.turnover >= 0 ? "成交 " + String.format(Locale.US, "%,.0f", fin.turnover) + " 億" : "", String.format(Locale.US, "%,.0f", q.last), "", false);
             line(chg(q, 2), 0, tone(q.diff()), 0f);
         }
         // 2. 台指期（日盤／夜盤）
         q = fin.txf;
         if (q == null) {
             head(cx[1], cw[1], "台指期", "", "—", "", false);
-            line("讀取中", 1, FAINT, 0f);
+            line(wait(fin.fastTried), 1, FAINT, 0f);
         } else {
-            head(cx[1], cw[1], "台指期", (fin.txNight ? "夜盤" : "日盤") + (fin.txClosed ? "・已收" : ""), String.format(Locale.US, "%,.0f", q.last), "", false);
+            head(cx[1], cw[1], "台指期", (fin.txNight ? "夜盤" : "日盤") + (fin.stale(fin.txOk) ? "・沒更新" : fin.txClosed ? "・已收" : ""), String.format(Locale.US, "%,.0f", q.last), "", false);
             line(chg(q, 0), 1, tone(q.diff()), 0f);
         }
         // 3. 美元台幣與美股三大指數
         q = fin.twd;
-        head(cx[2], cw[2], "美元／台幣", "", q == null ? "—" : String.format(Locale.US, "%.2f", q.last), "", false);
-        if (q == null) line("讀取中", 2, FAINT, 0f);
+        head(cx[2], cw[2], "美元／台幣", q != null && fin.stale(fin.slowOk) ? "沒更新" : "", q == null ? "—" : String.format(Locale.US, "%.2f", q.last), "", false);
+        if (q == null) line(wait(fin.slowTried), 2, FAINT, 0f);
         else line(sgn(q.pct(), 2) + "%", 2, tone(q.diff()), 70f);
         mini(2, 19f, "道瓊", fin.dji);
         mini(2, 31f, "標普", fin.spx);
         mini(2, 43f, "那指", fin.ndq);
         // 4. 開收盤倒數與除息
-        long[] tw = session(java.util.TimeZone.getTimeZone("Asia/Taipei"), 9 * 60, 13 * 60 + 30);
-        long[] us = session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60);
+        long[] tw = session(java.util.TimeZone.getTimeZone("Asia/Taipei"), 9 * 60, 13 * 60 + 30, true);
+        long[] us = session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60, false);
         String[] dv = fin.exDiv;
         boolean hasDv = dv != null && dv.length > 0;
         head(cx[3], cw[3], "台股", hasDv ? "除息" : tw[0] == 1 ? "開盤中" : "休市", left(tw[1]), tw[0] == 1 ? "後收盤" : "後開盤", false);
@@ -441,7 +459,7 @@ final class Geek {
         // 5. 加密貨幣
         q = fin.btc;
         head(cx[4], cw[4], "比特幣", "24 小時", q == null ? "—" : String.format(Locale.US, "%,.0f", q.last), "USD", false);
-        if (q == null) line("讀取中", 4, FAINT, 0f);
+        if (q == null) line(wait(fin.slowTried), 4, FAINT, 0f);
         else line(sgn(q.pct(), 2) + "%", 4, tone(q.diff()), 0f);
         Finance.Q e = fin.eth;
         if (e != null) {

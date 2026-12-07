@@ -52,7 +52,44 @@ final class Finance {
 
     private static final HashSet<String> HEAVY = new HashSet<>(Arrays.asList("2330", "2317", "2454", "2308", "2382", "2881", "2882", "2891",
             "2412", "3711", "2303", "2886", "2884", "1301", "1303", "2002", "0050", "0056", "00878", "00919", "006208", "00929"));
-    private long fastAt, slowAt, divAt;
+    /** 抓過一輪了嗎（抓過還是空的＝抓不到，不是還在讀）；各組最後一次成功的時間（elapsedRealtime，0＝還沒成功過）。 */
+    volatile boolean fastTried, slowTried;
+    volatile long idxOk, txOk, slowOk;
+    /** 證交所公告的休市日（西元 yyyymmdd）；null＝還沒抓到（只當週末休市）。 */
+    volatile HashSet<Integer> closed;
+    private long fastAt, slowAt, divAt, holAt;
+
+    /** 這一組多久沒抓到新資料就算「沒更新」。 */
+    boolean stale(long okAt) {
+        return okAt != 0 && SystemClock.elapsedRealtime() - okAt > 10 * 60_000L;
+    }
+
+    /** 這一天（台北時間）台股休市嗎：週末，或證交所休市日表裡的日子。 */
+    boolean twClosed(Calendar c) {
+        int dow = c.get(Calendar.DAY_OF_WEEK);
+        if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return true;
+        HashSet<Integer> h = closed;
+        return h != null && h.contains(c.get(Calendar.YEAR) * 10000 + (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH));
+    }
+
+    /**
+     * 證交所的休市日表（openapi 的 holidaySchedule）：每筆 {Name, Date（民國 yyymmdd）, Weekday, Description}。
+     * 表裡混著「國曆新年開始交易日」「農曆春節前最後交易日」這種照常交易的日子，名稱有「交易日」的不算休市；
+     * 「市場無交易，僅辦理結算交割作業」算休市。
+     */
+    static HashSet<Integer> holidays(String json) throws Exception {
+        JSONArray a = new JSONArray(json);
+        HashSet<Integer> out = new HashSet<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            if (o.optString("Name").contains("交易日")) continue;
+            try {
+                out.add(Integer.parseInt(o.optString("Date").trim()) + 19110000);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
     private Thread thread;
 
     void touch() {
@@ -76,7 +113,16 @@ final class Finance {
                 long now = SystemClock.elapsedRealtime();
                 Calendar c = taipei();
                 int dow = c.get(Calendar.DAY_OF_WEEK), min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-                boolean weekday = dow != Calendar.SATURDAY && dow != Calendar.SUNDAY;
+                // 休市日表：一天抓兩次就夠（還沒抓到時每 10 分鐘再試）
+                if (holAt == 0 || now - holAt > (closed == null ? 10 * 60_000L : 12 * 3600_000L)) {
+                    holAt = now;
+                    try {
+                        closed = holidays(http("https://openapi.twse.com.tw/v1/holidaySchedule/holidaySchedule", null));
+                    } catch (Throwable ignored) {
+                    }
+                    seq++;
+                }
+                boolean weekday = !twClosed(c);
                 boolean day = weekday && min >= 8 * 60 + 45 && min < 15 * 60;
                 boolean live = weekday && (min >= 8 * 60 + 45 && min <= 13 * 60 + 50 || min >= 15 * 60) || dow != Calendar.SUNDAY && dow != Calendar.MONDAY && min < 5 * 60 + 5;
                 if (fastAt == 0 || now - fastAt > (live ? 15_000L : 180_000L)) {
@@ -89,6 +135,7 @@ final class Finance {
                         futures(!day);
                     } catch (Throwable ignored) {
                     }
+                    fastTried = true;
                     seq++;
                 }
                 if (slowAt == 0 || now - slowAt > 60_000L) {
@@ -97,13 +144,17 @@ final class Finance {
                     if ((q = yahoo("%5EDJI")) != null) dji = q;
                     if ((q = yahoo("%5EGSPC")) != null) spx = q;
                     if ((q = yahoo("%5EIXIC")) != null) ndq = q;
-                    if ((q = yahoo("TWD=X")) != null) twd = q;
+                    if ((q = yahoo("TWD=X")) != null) {
+                        twd = q;
+                        slowOk = now;
+                    }
                     try {
                         JSONObject j = new JSONObject(http("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true", null));
                         btc = coin(j.getJSONObject("bitcoin"));
                         eth = coin(j.getJSONObject("ethereum"));
                     } catch (Throwable ignored) {
                     }
+                    slowTried = true;
                     seq++;
                 }
                 if (divAt == 0 || now - divAt > (exDiv == null ? 10 * 60_000L : 6 * 3600_000L)) {
@@ -134,7 +185,10 @@ final class Finance {
         JSONObject o = new JSONObject(http("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0", null))
                 .getJSONArray("msgArray").getJSONObject(0);
         double z = num(o.optString("z")), y = num(o.optString("y")), m = num(o.optString("m"));
-        if (!Double.isNaN(z) && !Double.isNaN(y)) taiex = new Q(z, y);
+        if (!Double.isNaN(z) && !Double.isNaN(y)) {
+            taiex = new Q(z, y);
+            idxOk = SystemClock.elapsedRealtime();
+        }
         if (!Double.isNaN(m)) turnover = m / 1000.0;
     }
 
@@ -150,6 +204,7 @@ final class Finance {
             if (id.endsWith("-S") && taiex == null && !Double.isNaN(last) && !Double.isNaN(ref)) taiex = new Q(last, ref);
             if ((id.endsWith("-F") || id.endsWith("-M")) && !Double.isNaN(last) && !Double.isNaN(ref)) {
                 txf = new Q(last, ref);
+                txOk = SystemClock.elapsedRealtime();
                 txNight = night;
                 txClosed = "TC".equals(o.optString("Status"));
                 txName = o.optString("DispCName");
