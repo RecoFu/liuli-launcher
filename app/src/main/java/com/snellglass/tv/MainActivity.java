@@ -112,6 +112,12 @@ public class MainActivity extends Activity {
                 ui.key(KeyEvent.KEYCODE_DPAD_DOWN, true, 0);
                 ui.key(KeyEvent.KEYCODE_DPAD_DOWN, true, 0);
             }
+            if (in.hasExtra("oldblur")) renderer.dbgOldBlur = in.getBooleanExtra("oldblur", false);
+            int tr = in.getIntExtra("trace", 0);
+            if (tr > 0) {             // 接下來 tr 格逐格截圖（存成 trace.png）
+                renderer.traceI = 0;
+                renderer.traceN = Math.min(24, tr);
+            }
             if (keys != null) {   // u d l r o（確定）b（返回）
                 for (char ch : keys.toCharArray()) {
                     int code = ch == 'u' ? KeyEvent.KEYCODE_DPAD_UP : ch == 'd' ? KeyEvent.KEYCODE_DPAD_DOWN : ch == 'l' ? KeyEvent.KEYCODE_DPAD_LEFT

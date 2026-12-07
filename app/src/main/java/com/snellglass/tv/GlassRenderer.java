@@ -212,6 +212,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     public void onDrawFrame(GL10 unused) {
         long now = System.nanoTime();
         float dt = lastNs == 0 ? 0.016f : Math.min((now - lastNs) / 1e9f, 0.1f);
+        if (traceI < traceN) dt = 1f / 60f;          // 逐格截圖時每格固定走 1/60 秒（截圖本身很慢）
         lastNs = now;
         frames++;
         if (now - fpsNs > 1_000_000_000L) {
@@ -346,7 +347,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 // 「停著」還要是：範圍沒變（放大縮小時中心不動但邊界會動）、而且上一輪有更新過。
                 // 剛出現的玻璃（焦點移過來才浮出的那一片）那塊模糊圖是很久以前的，一定要當格重算，否則會破圖
                 boolean still = g.blurCx == g.cx && g.blurCy == g.cy && g.blurSigma == sigma && g.blurEpoch == epoch
-                        && g.blurX0 == g.bx0 && g.blurX1 == g.bx1 && g.blurY0 == g.by0 && g.blurY1 == g.by1 && frameNo - g.blurSeen <= 1;
+                        && (dbgOldBlur || (g.blurX0 == g.bx0 && g.blurX1 == g.bx1 && g.blurY0 == g.by0 && g.blurY1 == g.by1 && frameNo - g.blurSeen <= 1));
                 g.blurSeen = frameNo;
                 boolean halfBg = bgDiv > 1 && !wallBg;
                 if (halfBg) {
@@ -426,6 +427,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         this.srcTex = srcTex;
         ui.draw();
+        if (traceI < traceN) trace();
         for (int i = 1; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         GLES20.glDisable(GLES20.GL_BLEND);
@@ -433,6 +435,44 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     }
 
     private int srcTex;
+
+    // 除錯：把接下來 traceN 格畫面的上半部各縮一半，排成一張圖存檔（用來逐格看一瞬間的過場）
+    int traceN, traceI;
+    /** 除錯：關掉「剛出現的玻璃當格重算模糊」，用來重現修正前的破圖。 */
+    boolean dbgOldBlur;
+    private Bitmap sheet;
+
+    private void trace() {
+        // 三格以內：原尺寸、只截左半（看細節）；多格：縮一半排兩欄
+        boolean big = traceN <= 3;
+        int rw = big ? Math.round(W * 0.52f) : W;
+        float sc = big ? 1f : 0.5f;
+        int rh = Math.round(H * 0.42f), cols = big ? 1 : 2, rows = (traceN + cols - 1) / cols, tw = Math.round(rw * sc), th = Math.round(rh * sc);
+        if (traceI == 0 || sheet == null) sheet = Bitmap.createBitmap(tw * cols, th * rows, Bitmap.Config.ARGB_8888);
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocateDirect(rw * rh * 4);
+        GLES20.glReadPixels(0, H - rh, rw, rh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf);
+        Bitmap b = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888);
+        b.copyPixelsFromBuffer(buf);
+        android.graphics.Canvas c = new android.graphics.Canvas(sheet);
+        int x = (traceI % cols) * tw, y = (traceI / cols) * th;
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.setScale(sc, -sc);                      // GL 的原點在左下：上下翻回來
+        m.postTranslate(x, y + th);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+        c.drawBitmap(b, m, p);
+        p.setColor(0xFFFFFF00);
+        p.setTextSize(28f);
+        c.drawText("#" + traceI + " phase " + bgPhase + "/" + bgDiv, x + 8f, y + th - 10f, p);
+        b.recycle();
+        if (++traceI >= traceN) {
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(ctx.getExternalFilesDir(null), "trace.png"))) {
+                sheet.compress(Bitmap.CompressFormat.PNG, 100, o);
+            } catch (Exception e) {
+                Log.w(TAG, "trace", e);
+            }
+            sheet = null;
+        }
+    }
 
     /** 把樣式參數交給網格（有變才重建），再把網格放到螢幕上的位置：折射位移換成三組貼圖座標（紅光偏折比藍光少）。 */
     private void sync(Glass g, boolean wallBg) {
@@ -565,6 +605,14 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             boolean fast = p[Conf.G_FROST] > 0.999f && g.alpha > 0.999f && g.haze < 0.001f;
             useGlass(!frost ? innerProg : fast ? innerFastProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg, g, frost);
             boolean opaque = g.alpha > 0.999f;     // 內部整片不透明：不必混色
+            if (!opaque) {
+                // 邊緣那一圈底下還墊著一層襯底格子（等高線走不到的地方靠它補洞），所以邊緣其實被畫了兩遍。
+                // 不透明時沒差；玻璃淡入淡出時邊緣疊了兩次透明度、內部只有一次，中間就浮出一塊顏色不同的矩形（破圖）。
+                // 內部改用「疊兩次」的等效透明度 1−(1−a)²，整片才一致。
+                float a2 = 1f - (1f - g.alpha) * (1f - g.alpha);
+                Prog ip = !frost ? innerProg : p[Conf.G_FROST] > 0.999f ? innerFrostProg : innerMixProg;
+                GLES20.glUniform2f(ip.u("uFx"), g.haze, a2);
+            }
             if (opaque) GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glDrawElements(GLES20.GL_TRIANGLES, mm.icount - mm.iEdge, GLES20.GL_UNSIGNED_SHORT, mm.iEdge * 2);
             if (opaque) GLES20.glEnable(GLES20.GL_BLEND);
