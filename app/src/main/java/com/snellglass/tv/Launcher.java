@@ -367,7 +367,15 @@ final class Launcher {
         bpy = bgY;
         bvx = Math.random() < 0.5 ? -0.045f : 0.045f;
         bvy = Math.random() < 0.5 ? -0.034f : 0.034f;
+        if (conf.minClean && !noClean) rocket();      // 自動清理記憶體：跟火箭一樣，中央顯示 3 秒結果
+        noClean = false;
     }
+
+    /** 除錯入口用：這次進簡潔模式不要真的清背景程式。 */
+    boolean noClean;
+    // 微光同時請系統調低這個視窗的螢幕亮度（電視不支援就只剩畫面壓暗）
+    private static final float[] DIM_BRIGHT = {-1f, 0.7f, 0.45f, 0.25f};
+    private float brightSet = -1f;
 
     // ---------------------------------------------------------------- 資料
 
@@ -1083,6 +1091,11 @@ final class Launcher {
         } else idleT = 0f;
         minT += ((minimal ? 1f : 0f) - minT) * (1f - (float) Math.exp(-dt / (minimal ? 0.18f : 0.1f)));
         if (minT < 0.001f) minT = 0f;
+        float wantBright = minimal && minT > 0.5f ? DIM_BRIGHT[conf.dim] : minimal ? brightSet : -1f;     // 介面收起一半再暗下來
+        if (wantBright != brightSet) {
+            brightSet = wantBright;
+            act.brightness(wantBright);
+        }
         driftT += dt;
         if (introT < 1f) introT += Math.min(dt, 0.05f);
         if (panel && stack.get(stack.size() - 1).live) {

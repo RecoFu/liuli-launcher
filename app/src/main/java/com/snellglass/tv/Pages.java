@@ -240,10 +240,11 @@ final class Pages {
             r.val = () -> IDLE.text(idleIndex());
             r.adj = (dir, rep) -> conf.idle = IDLE_SEC[Math.round(IDLE.step(idleIndex(), dir, rep))];
             final Conf.Def dim = new Conf.Def(null, null, "關", "輕", "中", "深");
-            Launcher.Row d = p.add("微光", "壓暗整個畫面：省電、保護面板");
+            Launcher.Row d = p.add("微光", "壓暗畫面並調低螢幕亮度：省電、保護面板");
             d.val = () -> dim.text(conf.dim);
             d.adj = (dir, rep) -> conf.dim = Math.round(dim.step(conf.dim, dir, rep));
             toggle(p, "微飄移", "時間與天氣緩慢飄動，避免烙印", () -> conf.drift, () -> conf.drift = !conf.drift);
+            toggle(p, "自動清理記憶體", "進入時結束背景程式，中央顯示 3 秒結果", () -> conf.minClean, () -> conf.minClean = !conf.minClean);
             p.add("現在進入簡潔模式", null).ok = () -> {
                 ui.closePanel();
                 ui.enterMinimal();
