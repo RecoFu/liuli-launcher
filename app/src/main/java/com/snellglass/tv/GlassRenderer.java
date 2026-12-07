@@ -120,6 +120,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     int bgDiv = 1;
     private int bgPhase, bigFrames;
     private boolean slowBig, slowFx;
+    private int extraDiv, extraStyle = -1, goodSecs;
     private int lowSecs;
     private int sceneStyle = -1, sceneEpoch = -1;
     private final Target[] qb = new Target[Conf.GROUPS];
@@ -239,9 +240,26 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 fps = Math.round(frames * 1e9f / (now - fpsNs));
                 // 噪點在貼背景那一趟多一次取樣；背景本身就重的樣式會因此跟不上 60 格。連續兩秒跟不上就把背景降到隔格重畫
                 // （介面照樣每格畫，跟抽屜開著時同一條規則），關掉噪點或換樣式再恢復
-                if (conf.grain > 0 && fps < 58 && !slowFx) {
-                    if (++lowSecs >= 2) slowFx = true;
-                } else if (!slowFx) lowSecs = 0;
+                // 同一條規則不只管噪點：任何原因（資訊列、背景本身太重）讓主畫面連續兩秒跟不上，背景就再降一級（最多多降兩級）；
+                // 連續兩分鐘都是滿格再升回一級。介面與玻璃永遠每格畫
+                if (extraStyle != bgStyle) {
+                    extraStyle = bgStyle;
+                    extraDiv = 0;
+                    lowSecs = goodSecs = 0;
+                }
+                if (frameNo > 300 && bgStyle != Backdrop.WALL && fps < 58) {
+                    goodSecs = 0;
+                    if (++lowSecs >= 2 && extraDiv < 2) {
+                        extraDiv++;
+                        lowSecs = 0;
+                    }
+                } else {
+                    lowSecs = 0;
+                    if (fps >= 60 && extraDiv > 0 && ++goodSecs >= 120) {
+                        extraDiv--;
+                        goodSecs = 0;
+                    }
+                }
                 frameMs = (cpuNs + drawNs) / Math.max(1, frames) / 1e6f;
                 if (Log.isLoggable(TAG, Log.DEBUG)) {
                     Log.d(TAG, "fps=" + fps + " cpuMs=" + (cpuNs / Math.max(1, frames) / 1e6f) + " drawMs="
@@ -314,11 +332,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 bigFrames = 0;
                 slowBig = false;
             } else if (++bigFrames > 90 && fps > 0 && fps < 55) slowBig = true;
-            if (conf.grain == 0) {
-                slowFx = false;
-                lowSecs = 0;
-            }
-            bgDiv = wallStyle ? 1 : bgStyle == Backdrop.YUSHAN ? (big ? 3 : 2) : slowBig || slowFx ? 2 : 1;
+            bgDiv = wallStyle ? 1 : Math.min(5, (bgStyle == Backdrop.YUSHAN ? (big ? 3 : 2) : slowBig ? 2 : 1) + extraDiv);
             bgPhase = frameNo % bgDiv;
             skipBg = bgDiv > 1 && bgPhase != 0 && sceneStyle == bgStyle && sceneEpoch == epoch;
             if (wallStyle) {
