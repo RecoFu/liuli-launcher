@@ -1072,7 +1072,17 @@ final class Launcher {
         if (p != null) {
             paint.clearShadowLayer();
             ct(c, p.title, 24f, 22f, 22f, 1, 0xFFFFFFFF, Paint.Align.LEFT, PW - 48f);
-            if (p.sub != null) ct(c, p.sub, 24f, 54f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, PW - 48f);
+            if (p.sub != null) {
+                // 說明太長就折成兩行（第二行再放不下才截斷）
+                paint.setTypeface(faces[0]);
+                paint.setTextSize(12.5f * u);
+                int n = paint.breakText(p.sub, true, (PW - 48f) * u, null);
+                if (n >= p.sub.length()) ct(c, p.sub, 24f, 54f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, PW - 48f);
+                else {
+                    ct(c, p.sub.substring(0, n), 24f, 50f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, 0f);
+                    ct(c, p.sub.substring(n), 24f, 66f, 12.5f, 0, 0x99FFFFFF, Paint.Align.LEFT, PW - 48f);
+                }
+            }
             if (p.painter != null) p.painter.paint(c, this);
             final float lt = listTop(p);
             final int vis = vis(p);
@@ -1603,6 +1613,26 @@ final class Launcher {
     void coldAgain() {
         coldDone = false;
         coldT = -1f;
+    }
+
+    /** 按鍵服務把琉璃叫到前面後要做的事。 */
+    void remote(String what) {
+        idleT = 0f;
+        minimal = false;
+        closePanel();
+        if (full != null) closeFull();
+        if ("drawer".equals(what)) {
+            if (!drawerOpen) openDrawer();
+            return;
+        }
+        if (drawerOpen) closeDrawer();
+        if ("inputs".equals(what)) open(pages.byName("sources"));
+        else if ("calendar".equals(what)) openFull(calScreen);
+        else if ("weather".equals(what)) openFull(wxScreen);
+        else if (what.startsWith("source:")) {
+            String id = what.substring(7);
+            for (String[] src : sources) if (src[0].equals(id)) act.openSource(src);
+        } else back();
     }
 
     /** 除錯：焦點移到抽屜最後一格（顯示系統應用）並按下它。 */

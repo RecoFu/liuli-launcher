@@ -85,6 +85,9 @@ public class MainActivity extends Activity {
     /** adb 測試用的入口：不用靠模擬按鍵就能切到想看的畫面。 */
     private void debug(Intent in) {
         if (in == null) return;
+        // 按鍵服務叫琉璃到前面，順便要它做一件事（回主畫面、開抽屜、訊號源、月曆、天氣、切到某個訊號源）
+        final String act = in.getStringExtra("act");
+        if (act != null) glView.queueEvent(() -> ui.remote(act));
         final String what = in.getStringExtra("do");
         final int bg = in.getIntExtra("bg", -1);
         final String keys = in.getStringExtra("keys");
@@ -132,7 +135,8 @@ public class MainActivity extends Activity {
             } else if ("calendar".equals(what)) {
                 ui.openFull(ui.calScreen);
             } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
-                    || "texture".equals(what) || "frame".equals(what) || "glass".equals(what)) {
+                    || "texture".equals(what) || "frame".equals(what) || "glass".equals(what) || "clock".equals(what) || "keys".equals(what)
+                    || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {
@@ -210,6 +214,28 @@ public class MainActivity extends Activity {
                 glView.queueEvent(() -> ui.setSystem(got));
             }, "sysapps").start();
         });
+    }
+
+    /** 在繪圖執行緒跑（背景執行緒、按鍵服務的回呼要動介面時用）。 */
+    void gl(Runnable r) {
+        glView.queueEvent(r);
+    }
+
+    /** 過 [ms] 毫秒後在主執行緒跑。 */
+    void later(long ms, Runnable r) {
+        glView.postDelayed(r, ms);
+    }
+
+    /** 重新啟動琉璃（讓剛編譯好的機器碼生效）：設一個 1.5 秒後的鬧鐘把自己叫回來，然後結束。 */
+    void restartSelf() {
+        try {
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 7, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    android.app.PendingIntent.FLAG_CANCEL_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0));
+            android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+            am.set(android.app.AlarmManager.ELAPSED_REALTIME, android.os.SystemClock.elapsedRealtime() + 1500, pi);
+        } catch (Throwable ignored) {
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     void toast(final String text) {
@@ -365,6 +391,12 @@ public class MainActivity extends Activity {
                 for (Object s : (java.util.Set<?>) v) hid.append(hid.length() > 0 ? "," : "").append(s);
             }
             if (hid.length() > 0) e.putString("hidden", hid.toString());
+            // 螢幕小時鐘的設定（1.x 存在 settings 裡）
+            android.content.SharedPreferences old = getSharedPreferences("settings", MODE_PRIVATE);
+            if (old.contains("clock_on")) {
+                e.putBoolean("clockOn", old.getBoolean("clock_on", false)).putInt("clockCorner", old.getInt("clock_corner", 1)).putInt("clockSize", old.getInt("clock_size", 22))
+                        .putInt("clockX", old.getInt("clock_x", 40)).putInt("clockY", old.getInt("clock_y", 28)).putInt("clockBg", old.getInt("clock_bg", 0));
+            }
             e.apply();
         } catch (Throwable ignored) {
         }
@@ -507,6 +539,8 @@ public class MainActivity extends Activity {
         glView.onResume();
         glView.queueEvent(() -> ui.resumed());
         weather.start();
+        ClockOverlay.liuliResumed = true;        // 螢幕小時鐘：琉璃在前景時隱藏（主畫面本來就有大時鐘）
+        ClockOverlay.refresh();
     }
 
     @Override
@@ -516,6 +550,8 @@ public class MainActivity extends Activity {
             ui.trim();           // GL 環境還在的最後時機：放掉回來第一眼用不到的圖
         });
         weather.stop();
+        ClockOverlay.liuliResumed = false;
+        ClockOverlay.refresh();
         glView.onPause();
         super.onPause();
     }

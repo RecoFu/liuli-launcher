@@ -30,6 +30,11 @@ final class Pages {
             p.nav("系統資訊", "記憶體、畫面、網路", () -> ui.open(system()));
             p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
+            p.nav("螢幕小時鐘", "看其他 App 時角落的時間", () -> ui.open(clock())).val = () -> conf.clockOn ? Conf.CORNERS[conf.clockCorner] + "・" + conf.clockSize + " sp" : "關";
+            p.nav("遙控器按鍵", !Keys.enabled(ui.act) ? "按鍵服務未啟用" : "改綁、防誤入原廠主畫面", () -> ui.open(keys())).val = () -> {
+                int n = Keys.load(ui.act).size();
+                return n == 0 ? "" : "已綁定 " + n + " 個";
+            };
             p.nav("網路", null, () -> ui.act.openSettings(Settings.ACTION_WIFI_SETTINGS));
             p.nav("系統設定", null, () -> ui.act.openSettings(Settings.ACTION_SETTINGS));
             p.nav("進階", "預設主畫面、重新整理 App 清單", () -> ui.open(advanced()));
@@ -37,16 +42,313 @@ final class Pages {
         });
     }
 
+    // ---------------------------------------------------------------- 螢幕小時鐘
+
+    /** 螢幕小時鐘：看其他 App 時角落的時間（由按鍵服務疊在最上層）。設定頁開著時主畫面上也顯示，方便預覽。 */
+    private Launcher.Page clock() {
+        ClockOverlay.preview = true;
+        ClockOverlay.refresh();
+        final Runnable apply = () -> conf.save();          // 存檔＝通知小時鐘重畫
+        Launcher.Page page = new Launcher.Page("螢幕小時鐘", "看 Netflix、YouTube 時角落仍看得到時間；回到琉璃會自動隱藏", p -> {
+            if (!Keys.enabled(ui.act)) p.nav("先啟用按鍵服務", "小時鐘由按鍵服務顯示在其他 App 上層", () -> ui.open(grant()));
+            toggle(p, "顯示小時鐘", "每分鐘微移幾個像素，避免烙印", () -> conf.clockOn, () -> {
+                conf.clockOn = !conf.clockOn;
+                apply.run();
+            });
+            Launcher.Row c = p.add("位置", null);
+            c.val = () -> Conf.CORNERS[conf.clockCorner];
+            c.adj = (dir, rep) -> {
+                conf.clockCorner = (conf.clockCorner + dir + 4) % 4;
+                apply.run();
+            };
+            slider(p, "文字大小", "sp", new Conf.Def(null, null, 12f, 72f, 2f, 0), () -> conf.clockSize, v -> {
+                conf.clockSize = Math.round(v);
+                apply.run();
+            });
+            slider(p, "水平位移", "從角落往內（dp）", new Conf.Def(null, null, 0f, 480f, 4f, 0), () -> conf.clockX, v -> {
+                conf.clockX = Math.round(v);
+                apply.run();
+            });
+            slider(p, "垂直位移", "從角落往內（dp）", new Conf.Def(null, null, 0f, 270f, 4f, 0), () -> conf.clockY, v -> {
+                conf.clockY = Math.round(v);
+                apply.run();
+            });
+            Launcher.Row b = p.add("背景", "亮的畫面上半透明底比較好讀");
+            b.val = () -> conf.clockBg == 1 ? "半透明底" : "只有陰影";
+            b.adj = (dir, rep) -> {
+                conf.clockBg = 1 - conf.clockBg;
+                apply.run();
+            };
+            p.add("地震資訊", "照「設定 › 地震資訊」：搖晃中顯示實測震度，之後輪播氣象署報告").val = () -> Conf.QUAKES[conf.quake];
+            p.add("恢復預設位置與大小", null).ok = () -> {
+                conf.clockCorner = 1;
+                conf.clockSize = 22;
+                conf.clockX = 40;
+                conf.clockY = 28;
+                conf.clockBg = 0;
+                apply.run();
+                ui.refresh();
+            };
+        });
+        page.onBack = () -> {
+            ClockOverlay.preview = false;
+            ClockOverlay.refresh();
+        };
+        return page;
+    }
+
+    // ---------------------------------------------------------------- 遙控器按鍵
+
+    private static final String KEYS_TITLE = "遙控器按鍵";
+
+    /** 遙控器按鍵：啟用服務、新增綁定（攔截一顆鍵 → 選按法 → 選功能）、已綁定清單、按鍵測試、主畫面保護。 */
+    private Launcher.Page keys() {
+        return new Launcher.Page(KEYS_TITLE, null, p -> {
+            final boolean on = Keys.enabled(ui.act);
+            p.sub = !on ? "按鍵服務：未啟用。改綁、防止回到原廠主畫面、螢幕小時鐘都需要它"
+                    : KeyService.instance == null ? "按鍵服務：已啟用，正在啟動…" : "按鍵服務：已啟用";
+            if (!on) p.nav("啟用按鍵服務", "第一步：自我授權，不需電腦", () -> ui.open(grant()));
+            final int pend = Keys.pending(ui.act);
+            p.nav("新增綁定", !on ? "需先啟用按鍵服務" : pend != 0 ? "已攔截：" + Keys.keyName(pend) + "，繼續設定" : "攔截一顆鍵 → 選按法 → 選功能", () -> {
+                if (!on) ui.act.toast("請先啟用按鍵服務");
+                else if (pend != 0) ui.open(capture());
+                else learn();
+            });
+            final int n = Keys.load(ui.act).size();
+            p.nav("已綁定的按鍵", null, () -> ui.open(bindings())).val = () -> n == 0 ? "還沒有" : n + " 個";
+            p.nav("按鍵測試", "看看哪些鍵琉璃收得到", () -> {
+                if (on) ui.open(keyTest());
+                else ui.act.toast("請先啟用按鍵服務");
+            });
+            toggle(p, "防止回到原廠主畫面", "攔 Home 鍵；原廠主畫面跳出來就切回琉璃", () -> Keys.guardHome(ui.act), () -> Keys.setGuardHome(ui.act, !Keys.guardHome(ui.act)));
+            if (!on) p.nav("用電腦啟用", "ADB 指令", () -> ui.open(note("用電腦啟用", "電視的無障礙選單不列第三方服務、也沒有開網路 ADB 時，可以從電腦執行：\n\n" + Keys.adbCommand(ui.act))));
+        });
+    }
+
+    /** 回到「遙控器按鍵」那一頁（流程做完，把中間幾頁都收掉）。 */
+    private void backToKeys() {
+        while (ui.stack.size() > 1 && !KEYS_TITLE.equals(ui.stack.get(ui.stack.size() - 1).title)) ui.popPage();
+    }
+
+    /** 攔截一顆鍵：15 秒內按一下要改的鍵。 */
+    private void learn() {
+        if (KeyService.instance == null) {
+            ui.act.toast("按鍵服務還在啟動，請過幾秒再試");
+            return;
+        }
+        final Launcher.Page page = new Launcher.Page("按一下要改的鍵", "15 秒內按一下要改的那顆鍵。方向、確定、返回、音量、電源是基本鍵，不能改", p ->
+                p.add("取消", null).ok = () -> ui.popPage());
+        final KeyService.Listener l = code -> ui.act.gl(() -> {
+            Keys.setPending(ui.act, code);          // 存起來：不小心離開再回來也還在
+            if (!ui.stack.isEmpty() && ui.stack.get(ui.stack.size() - 1) == page) ui.popPage();
+            ui.open(capture());
+        });
+        page.onBack = () -> {
+            if (KeyService.learner == l) KeyService.learner = null;
+        };
+        KeyService.learner = l;
+        ui.open(page);
+        ui.act.later(15_000L, () -> {
+            if (KeyService.learner != l) return;
+            KeyService.learner = null;
+            ui.act.gl(() -> {           // 15 秒都沒收到：說明原因，不要默默關掉
+                if (ui.stack.isEmpty() || ui.stack.get(ui.stack.size() - 1) != page) return;
+                ui.popPage();
+                ui.open(new Launcher.Page("沒有收到按鍵", "那顆鍵可能由電視系統直接處理（常見於 Netflix、YouTube 等品牌鍵），琉璃收不到；或按鍵服務被系統停用了", p -> {
+                    p.add("再試一次", null).ok = () -> {
+                        ui.popPage();
+                        learn();
+                    };
+                    p.add("按鍵測試", "看看哪些鍵收得到").ok = () -> {
+                        ui.popPage();
+                        ui.open(keyTest());
+                    };
+                    p.add("關閉", null).ok = () -> ui.popPage();
+                }));
+            });
+        });
+    }
+
+    /** 已經攔到一顆鍵：下一步設定「按一下」或「按住半秒」，或重新攔截。 */
+    private Launcher.Page capture() {
+        final int code = Keys.pending(ui.act);
+        return new Launcher.Page("已攔截：" + Keys.keyName(code), "選擇要設定哪一種按法（右邊是目前的設定）", p -> {
+            p.nav("設定「按一下」", null, () -> ui.open(choose(code, false))).val = () -> Keys.label(Keys.find(ui.act, code, false));
+            p.nav("設定「按住半秒」", null, () -> ui.open(choose(code, true))).val = () -> Keys.label(Keys.find(ui.act, code, true));
+            p.add("重新攔截新的按鍵", null).ok = () -> {
+                Keys.setPending(ui.act, 0);
+                ui.popPage();
+                learn();
+            };
+            p.add("清除，不設定了", null).ok = () -> {
+                Keys.setPending(ui.act, 0);
+                ui.popPage();
+            };
+        });
+    }
+
+    /** 存一條綁定（[action]＝null 刪除），說一聲，回到綁定清單。 */
+    private void pick(int code, boolean hold, String action) {
+        if (Keys.isProtected(code)) {
+            ui.act.toast("這是基本鍵，不能改綁");
+            return;
+        }
+        Keys.put(ui.act, code, hold, action);
+        Keys.setPending(ui.act, 0);
+        ui.act.toast(Keys.keyName(code) + "・" + Keys.pressName(hold) + " → " + Keys.label(action));
+        backToKeys();
+        ui.open(bindings());
+    }
+
+    private Launcher.Page group(final String title, final int code, final boolean hold, final String[] actions) {
+        final String cur = Keys.find(ui.act, code, hold);
+        return new Launcher.Page(title, Keys.keyName(code) + "・" + Keys.pressName(hold), p -> {
+            for (final String a : actions) {
+                Launcher.Row r = p.add(Keys.label(a), null);
+                r.on = () -> a.equals(cur);
+                r.ok = () -> pick(code, hold, a);
+            }
+        });
+    }
+
+    /** 這顆鍵（這種按法）要做什麼。 */
+    private Launcher.Page choose(final int code, final boolean hold) {
+        final String cur = Keys.find(ui.act, code, hold);
+        final String title = Keys.keyName(code) + "・" + Keys.pressName(hold);
+        return new Launcher.Page(title, hold ? "只設「按住半秒」時，這顆鍵按一下會失去原本的功能（琉璃攔下後沒辦法把原本的按鍵送回去）" : "目前：" + Keys.label(cur), p -> {
+            p.nav("開啟 App…", "從清單選一個", () -> ui.open(new Launcher.Page("開啟哪個 App", title, q -> {
+                for (final Apps.App a : ui.apps) {
+                    Launcher.Row r = q.add(a.label, a.tv ? null : "手機版");
+                    r.on = () -> cur != null && cur.startsWith("app:") && Keys.head(cur).equals(a.pkg);
+                    r.ok = () -> pick(code, hold, "app:" + a.pkg + "|" + a.label);
+                }
+            })));
+            p.nav("訊號源…", ui.sources.isEmpty() ? "訊號源選單" : "指定 HDMI 等", () -> {
+                String[] acts = new String[ui.sources.size() + 1];
+                acts[0] = "inputs";
+                for (int i = 0; i < ui.sources.size(); i++) acts[i + 1] = "source:" + ui.sources.get(i)[0] + "|" + ui.sources.get(i)[1];
+                ui.open(group("訊號源", code, hold, acts));
+            });
+            p.nav("音量…", "加大、減小、靜音", () -> ui.open(group("音量", code, hold, Keys.VOLUME)));
+            p.nav("媒體播放…", "播放／暫停、快轉…", () -> {
+                String[] acts = new String[Keys.MEDIA.length];
+                for (int i = 0; i < acts.length; i++) acts[i] = "media:" + Keys.MEDIA[i];
+                ui.open(group("媒體播放", code, hold, acts));
+            });
+            p.nav("琉璃功能…", "主畫面、所有 App、月曆…", () -> ui.open(group("琉璃功能", code, hold, Keys.LIULI)));
+            p.nav("系統功能…", "返回、通知、語音助理…", () -> ui.open(group("系統功能", code, hold, Keys.SYSTEM)));
+            Launcher.Row blk = p.add("停用這顆鍵", "按了沒有反應");
+            blk.on = () -> "block".equals(cur);
+            blk.ok = () -> pick(code, hold, "block");
+            if (cur != null) p.add("還原成原本的功能", "刪除這個綁定").ok = () -> pick(code, hold, null);
+        });
+    }
+
+    /** 已綁定的按鍵：每一條都能修改或刪除。 */
+    private Launcher.Page bindings() {
+        return new Launcher.Page("已綁定的按鍵", "按確定可以修改或刪除", p -> {
+            final java.util.List<Keys.Rule> rules = Keys.load(ui.act);
+            if (rules.isEmpty()) p.add("還沒有任何綁定", "回上一頁按「新增綁定」開始");
+            for (final Keys.Rule r : rules) {
+                final String title = Keys.keyName(r.code) + "・" + Keys.pressName(r.hold);
+                p.nav(title, Keys.label(r.action), () -> ui.open(new Launcher.Page(title, "目前：" + Keys.label(r.action), q -> {
+                    q.nav("改成其他動作", null, () -> ui.open(choose(r.code, r.hold)));
+                    q.add("刪除這個綁定", "這顆鍵恢復原本的功能").ok = () -> pick(r.code, r.hold, null);
+                })));
+            }
+            if (rules.size() > 1) p.nav("全部刪除", null, () -> ui.open(new Launcher.Page("刪除全部 " + rules.size() + " 個綁定？", "所有按鍵都會恢復原本的功能", q -> {
+                q.add("全部刪除", null).ok = () -> {
+                    Keys.clear(ui.act);
+                    ui.act.toast("已刪除全部綁定");
+                    backToKeys();
+                    ui.open(bindings());
+                };
+                q.add("取消", null).ok = () -> ui.popPage();
+            })));
+        });
+    }
+
+    private String lastKey = "（還沒按）";
+
+    /** 按鍵測試：按任何鍵，顯示琉璃收到了什麼（收不到＝電視系統直接處理，無法改綁）。 */
+    private Launcher.Page keyTest() {
+        lastKey = "（還沒按）";
+        final KeyService.Listener l = code -> ui.act.gl(() -> {
+            lastKey = Keys.keyName(code);
+            ui.refresh();
+        });
+        KeyService.monitor = l;
+        Launcher.Page page = new Launcher.Page("按鍵測試", "按遙控器上的任何鍵。按了沒有變化＝這顆鍵由電視系統直接處理，琉璃收不到。按返回結束", p ->
+                p.add("收到的按鍵", null).val = () -> lastKey);
+        page.onBack = () -> {
+            if (KeyService.monitor == l) KeyService.monitor = null;
+        };
+        return page;
+    }
+
+    private boolean adbBusy;
+
+    private void adbResult(Adb.Result r, String okText, Runnable then) {
+        adbBusy = false;
+        if (r.code == Adb.OK) {
+            ui.act.toast(okText);
+            if (then != null) then.run();
+        } else if (r.code == Adb.NEED_AUTH) ui.act.toast("請在電視上按「一律允許」後，再按一次開始");
+        else if (r.code == Adb.NO_CONNECT) ui.act.toast("連不上本機 ADB，請確認已開啟網路 ADB 偵錯（" + r.detail + "）");
+        else ui.act.toast("失敗：" + r.detail);
+    }
+
+    /** 自我授權：透過電視自己的網路 ADB 啟用按鍵服務（很多電視沒有無障礙設定選單）。只在使用者按下「開始」時才連線。 */
+    private Launcher.Page grant() {
+        return new Launcher.Page("自我授權啟用", "第一次電視會跳出「允許偵錯？」，請選「一律允許」再回來按一次。需先在開發人員選項開啟網路 ADB 偵錯", p -> {
+            p.add("開始（連線本機 ADB）", null).ok = () -> {
+                if (adbBusy) return;
+                adbBusy = true;
+                ui.act.toast("連線中…請注意電視是否跳出授權對話框");
+                new Thread(() -> {
+                    final Adb.Result r = Adb.enableKeys(ui.act);
+                    ui.act.gl(() -> adbResult(r, "已啟用按鍵服務", () -> {
+                        ui.popPage();
+                        ui.refresh();
+                    }));
+                }, "adb").start();
+            };
+            p.add("改用無障礙設定", "到系統的無障礙選單自己打開").ok = () -> {
+                ui.closePanel();
+                ui.act.openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            };
+        });
+    }
+
+    /** 效能最佳化：透過本機 ADB 把琉璃預先編譯成機器碼（弱處理器的電視差最多）。 */
+    private Launcher.Page perf() {
+        return new Launcher.Page("效能最佳化", "把琉璃預先編譯成機器碼，第一次開面板、抽屜不再頓一下。約 10 秒，完成後自動重新啟動。需要網路 ADB 偵錯", p -> {
+            p.add("開始最佳化", null).ok = () -> {
+                if (adbBusy) return;
+                adbBusy = true;
+                ui.act.toast("編譯中…約 10 秒，請稍候");
+                new Thread(() -> {
+                    final Adb.Result r = Adb.compileSelf(ui.act);
+                    ui.act.gl(() -> adbResult(r, "完成，重新啟動中", () -> ui.act.later(800L, () -> ui.act.restartSelf())));
+                }, "adb").start();
+            };
+            p.add("技術宅儀表的 CPU 讀數", Adb.allowed(ui.act) ? "已允許本機 ADB：讀真正的使用率" : "允許本機 ADB 後改讀真正的使用率（現在用頻率估）");
+        });
+    }
+
     /** 除錯入口：直接開某一頁。 */
     Launcher.Page byName(String name) {
         return "about".equals(name) ? about() : "advanced".equals(name) ? advanced() : "licenses".equals(name) ? licenses()
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
-                : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : root();
+                : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "clock".equals(name) ? clock()
+                : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
+                : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */
     private Launcher.Page advanced() {
-        return new Launcher.Page("進階", null, p -> {
+        return new Launcher.Page("進階", "不常用、偏技術的項目", p -> {
+            p.nav("效能最佳化", "預先編譯成機器碼，操作更順", () -> ui.open(perf()));
             p.add("預設主畫面", "開啟系統的主畫面應用程式設定").ok = () -> {
                 ui.closePanel();
                 ui.act.homeSettings();
@@ -73,6 +375,7 @@ final class Pages {
             p.nav("第三方授權與資料來源", "Paper Shaders、Subframe、lunar、天氣與行情來源", () -> ui.open(licenses()));
         });
         page.head = 132f;
+        page.live = true;          // 下載進度、安裝狀態每秒更新
         page.painter = (c, l) -> {
             if (qr == null) qr = Qr.encode(PROJECT_URL);
             if (qr == null) return;
@@ -375,7 +678,6 @@ final class Pages {
     private static final Conf.Def IDLE = new Conf.Def(null, null, "手動", "15 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
     private static final int[] IDLE_SEC = {0, 15, 30, 60, 120, 300};
 
-        page.live = true;          // 下載進度、安裝狀態每秒更新
     private int idleIndex() {
         for (int i = 0; i < IDLE_SEC.length; i++) if (IDLE_SEC[i] == conf.idle) return i;
         return 3;
@@ -435,7 +737,7 @@ final class Pages {
     private static final String[] TIME_NAMES = {"深夜・星軌", "黎明藍調", "日出", "早晨", "正午", "午後", "夕陽", "暮色"};
     private static final int[] TIME_MIN = {60, 5 * 60 + 40, 6 * 60 + 20, 8 * 60, 12 * 60, 15 * 60, 17 * 60, 17 * 60 + 40};
 
-    private Launcher.Page sources() {
+    Launcher.Page sources() {
         return new Launcher.Page("訊號源", null, p -> {
             java.util.List<String[]> l = ui.act.sources();
             if (l.isEmpty()) p.add("這台裝置沒有訊號源", "電視盒通常沒有 HDMI 輸入");

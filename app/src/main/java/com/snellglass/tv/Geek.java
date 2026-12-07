@@ -214,13 +214,34 @@ final class Geek {
         }
     }
 
+    private long adbStatAt;
+
+    /**
+     * /proc/stat：先直接讀；讀不到（Android 8 以後一般 App 不給讀）而使用者之前允許過本機 ADB，就經 ADB 讀。
+     * 只用已經允許的金鑰，不會跳出授權畫面；失敗就隔一分鐘再試。
+     */
+    private BufferedReader statReader() {
+        try {
+            return new BufferedReader(new FileReader("/proc/stat"));
+        } catch (Throwable ignored) {
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now < adbStatAt || !Adb.allowed(act)) return null;
+        String out = Adb.procStat(act);
+        if (out == null || !out.startsWith("cpu")) {
+            adbStatAt = now + 60_000L;
+            return null;
+        }
+        return new BufferedReader(new java.io.StringReader(out));
+    }
+
     private void sample() {
         // CPU：/proc/stat 的差值；讀不到（Android 8 以後一般 App 不給讀）就用各核心目前頻率÷最高頻率
         cores = Math.min(8, Runtime.getRuntime().availableProcessors());
         boolean ok = false;
-        try (BufferedReader r = new BufferedReader(new FileReader("/proc/stat"))) {
+        try (BufferedReader r = statReader()) {
             String s;
-            while ((s = r.readLine()) != null && s.startsWith("cpu")) {
+            while (r != null && (s = r.readLine()) != null && s.startsWith("cpu")) {
                 String[] p = s.trim().split("\\s+");
                 long idle = Long.parseLong(p[4]) + Long.parseLong(p[5]), total = 0;
                 for (int i = 1; i < p.length && i <= 8; i++) total += Long.parseLong(p[i]);
