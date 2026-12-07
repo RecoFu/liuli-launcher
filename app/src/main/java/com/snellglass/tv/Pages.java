@@ -61,7 +61,13 @@ final class Pages {
     /** 關於琉璃：版本、專案網址的 QR code（用手機掃描打開專案頁面）、授權。 */
     private Launcher.Page about() {
         Launcher.Page page = new Launcher.Page("關於琉璃", "琉璃 Launcher：給 Google TV／Android TV 的主畫面。", p -> {
-            p.add("版本", "新引擎：背景、玻璃與介面畫在同一個 OpenGL ES 2.0 圖層").val = () -> ui.act.version();
+            // 軟體更新只有這一列：檢查、下載進度、有新版、交給系統安裝、失敗重試，全部在這裡按確定
+            Launcher.Row up = p.add(Updater.title(), Updater.subtitle(ui.act, ui.act.version()));
+            up.val = Updater::hint;
+            up.ok = () -> {
+                Updater.press(ui.act);
+                ui.refresh();
+            };
             p.add("專案網址", "github.com/candy999/liuli-launcher");
             p.add("授權", "MIT・開源");
             p.nav("第三方授權與資料來源", "Paper Shaders、Subframe、lunar、天氣與行情來源", () -> ui.open(licenses()));
@@ -369,6 +375,7 @@ final class Pages {
     private static final Conf.Def IDLE = new Conf.Def(null, null, "手動", "15 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
     private static final int[] IDLE_SEC = {0, 15, 30, 60, 120, 300};
 
+        page.live = true;          // 下載進度、安裝狀態每秒更新
     private int idleIndex() {
         for (int i = 0; i < IDLE_SEC.length; i++) if (IDLE_SEC[i] == conf.idle) return i;
         return 3;

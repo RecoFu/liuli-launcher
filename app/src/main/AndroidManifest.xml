@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- 設定 › 關於琉璃 › 軟體更新：只在使用者按下時把下載好的正式版交給系統安裝（系統會再確認一次） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -47,5 +49,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <!-- 軟體更新：系統安裝程式回報結果 -->
+        <receiver
+            android:name=".Updater$Status"
+            android:exported="false" />
+
+        <!-- 按鍵服務（無障礙服務）：遙控器按鍵改綁、主畫面保護、螢幕小時鐘。要使用者自己到設定裡啟用。
+             類別名稱沿用 1.x，更新上來不必重新啟用。 -->
+        <service
+            android:name="tw.liuli.launcher.keys.KeyRemapService"
+            android:exported="false"
+            android:label="@string/key_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/key_service" />
+        </service>
     </application>
 </manifest>
