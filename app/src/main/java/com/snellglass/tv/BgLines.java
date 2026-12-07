@@ -108,7 +108,7 @@ final class BgLines {
     // ---------------------------------------------------------------- 三色濃醬
 
     // 陣列照最多 15 瓣、每條交界線捲紋裡最多 192 個點配；預設 9 瓣、96 個點
-    private static final int WMAX = 15, SW_IN_MAX = 192, SW_OUT = 12;
+    private static final int WMAX = 15, SW_IN_MAX = 192, SW_OUT = 36;   // 捲紋外面也要夠密：自然扭曲的起伏才彎得順
     private int SW_IN = 96, SW_PTS = SW_IN + SW_OUT;
     private int WEDGES;
     private double WAVE;
@@ -117,7 +117,23 @@ final class BgLines {
     private final float[] curve = new float[WMAX * (SW_IN_MAX + SW_OUT) * 2];
     // 攪拌的狀態：中心是阻尼彈簧，外圈的中心慢慢跟上，移動中捲紋鬆開、停下來再捲緊
     private float sCx = Float.NaN, sCy, sVx, sVy, sOx, sOy, sWind;
-    private double sBreath;
+    private double sBreath, sDrift;
+
+    private static float nh(int i, int j) {
+        int n = i * 374761393 + j * 668265263;
+        n = (n ^ (n >>> 13)) * 1274126177;
+        return ((n ^ (n >>> 16)) & 0xFFFF) / 32767.5f - 1f;
+    }
+
+    /** 平滑的二維雜訊（格點取值、五次曲線內插），約 −1～1。 */
+    private static float noise(double x, double y) {
+        int i = (int) Math.floor(x), j = (int) Math.floor(y);
+        float fx = (float) (x - i), fy = (float) (y - j);
+        float ux = fx * fx * fx * (fx * (fx * 6f - 15f) + 10f), uy = fy * fy * fy * (fy * (fy * 6f - 15f) + 10f);
+        float a = nh(i, j), b = nh(i + 1, j), c = nh(i, j + 1), d = nh(i + 1, j + 1);
+        float top = a + (b - a) * ux, bot = c + (d - c) * ux;
+        return top + (bot - top) * uy;
+    }
 
     /**
      * 交界線的原始角度（預設九條）：瓣座標 t＝(9θ＋1.5·sin(2θ＋0.7))／2π 是整數的地方，牛頓法各解一次。
@@ -175,10 +191,27 @@ final class BgLines {
         double amp = Backdrop.TAU * TURNS * sWind * (1 + 0.06 * Math.sin(sBreath) + 0.15 * b.pulse);
 
         double sig = sig0, rMax = 3.0;
+        // 自然扭曲：一片緩慢漂移的平滑雜訊加在「瓣座標」上（等於把每條交界線的角度推前或拉後），
+        // 交界線就不再是整齊的曲線，像真的攪過的醬。相鄰兩條線取樣的位置相近、推的方向也相近，所以不會交叉。
+        final double nAmp = Math.max(0.0, Math.min(1.0, b.par(5))) * 0.5 * Backdrop.TAU / WEDGES;
+        final double nF = 2.2 * Math.max(0.3, Math.min(2.0, b.par(6)));
+        sDrift += dt * 0.035;
+        if (sDrift > 4096.0) sDrift -= 4096.0;
+        final double rFar = Math.max(3 * sig + 0.05, 1.9);
         for (int w = 0; w < WEDGES; w++) {
             for (int k = 0; k < SW_PTS; k++) {
-                double r = k < SW_IN ? 3 * sig * k / (SW_IN - 1) : 3 * sig + (rMax - 3 * sig) * (k - SW_IN + 1) / (double) SW_OUT;
+                // 捲紋裡密、畫面範圍內（到 rFar）均勻、最後兩點直接拉到畫面外
+                int ko = k - SW_IN + 1;
+                double r = k < SW_IN ? 3 * sig * k / (SW_IN - 1)
+                        : ko <= SW_OUT - 2 ? 3 * sig + (rFar - 3 * sig) * ko / (double) (SW_OUT - 2)
+                        : rFar + (rMax - rFar) * (ko - (SW_OUT - 2)) / 2.0;
                 double th = boundTheta[w] - amp * Math.exp(-r * r / SIGMA2);
+                if (nAmp > 0.0) {
+                    // 取樣點固定在外圈的座標上（不跟著攪拌中心跑），兩層：大起伏＋細一點的皺褶
+                    double px = (sOx + r * Math.cos(th)) * nF, py = (sOy + r * Math.sin(th)) * nF;
+                    float n = noise(px + sDrift, py - sDrift * 0.6) + 0.45f * noise(px * 2.3 - sDrift * 1.4 + 31.7, py * 2.3 + sDrift + 9.2);
+                    th += nAmp * n;
+                }
                 float wg = Math.max(0f, Math.min(1f, ((float) r - 0.05f) / 0.85f));
                 wg = wg * wg * (3f - 2f * wg);
                 int o = (w * SW_PTS + k) * 2;
