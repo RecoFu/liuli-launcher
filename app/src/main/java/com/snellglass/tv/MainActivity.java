@@ -88,6 +88,15 @@ public class MainActivity extends Activity {
         final String what = in.getStringExtra("do");
         final int bg = in.getIntExtra("bg", -1);
         final String keys = in.getStringExtra("keys");
+        // 除錯：兩秒半後才換背景樣式並開始逐格截圖（用 adb 送 intent 會讓畫面暫停重建，當下看不到換樣式的過場）
+        final int bgNext = in.getIntExtra("bgnext", -1);
+        if (bgNext >= 0 && bgNext < Backdrop.COUNT) {
+            glView.postDelayed(() -> glView.queueEvent(() -> {
+                conf.bg = bgNext;
+                renderer.traceI = 0;
+                renderer.traceN = 24;
+            }), 2500);
+        }
         if (what == null && bg < 0 && keys == null) return;
         glView.queueEvent(() -> {
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;

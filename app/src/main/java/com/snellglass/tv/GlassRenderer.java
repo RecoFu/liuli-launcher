@@ -100,6 +100,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private int wallTex;
     private Tex white;
     private Target q1, scene;
+    // 換背景樣式時的交叉淡化：舊樣式的最後一格留在 sceneOld（凍結），淡出在新樣式上面
+    private Target sceneOld;
+    private int lastBg = -1;
+    private float xf;
+    private boolean captureWall;
     private float bgDt;
     private boolean skipBg;
     /** 背景貼到螢幕時的亮度（面板後面的壓暗、簡潔模式的微光都併在這一趟，不另外蓋一層半透明的黑）。 */
@@ -184,6 +189,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         one.recycle();
 
         q1 = scene = null;
+        sceneOld = null;
+        xf = 0f;
         for (int i = 0; i < qb.length; i++) qb[i] = null;
         backdrop.init(this);
         lastNs = 0;
@@ -248,15 +255,27 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         scrollV -= Math.floor(scrollV);
         bgStyle = conf.bg;
         final boolean wallBg = bgStyle == Backdrop.WALL;
+        if (bgStyle != lastBg) {
+            xf = 0f;
+            captureWall = false;
+            if (lastBg == Backdrop.WALL && !wallBg && scene != null) {
+                // 海報牆 → 其他：這一格先把海報牆畫進 sceneOld
+                sceneOld = target(sceneOld, W, H);
+                captureWall = true;
+                xf = 1f;
+            } else if (lastBg > Backdrop.WALL && scene != null && sceneStyle == lastBg && sceneEpoch == epoch) {
+                // 其他 → 任何樣式：兩張貼圖對調，舊的那張原封不動留著
+                sceneOld = target(sceneOld, W, H);
+                Target t = scene; scene = sceneOld; sceneOld = t;
+                sceneStyle = -1;
+                xf = 1f;
+            }
+            lastBg = bgStyle;
+        } else if (xf > 0f) {
+            xf = Math.max(0f, xf - dt / 0.7f);
+        }
         if (wallBg) {
-            final float c = 0.9848f, s = 0.1736f, sc = 0.52f;
-            float su = scrollU - 0.5f, sv = scrollV - 0.5f;
-            float gwx = -0.14f / H, gwy = 0.26f / H;
-            float w0 = 1f - (gwx * W + gwy * H) * 0.5f;
-            float ax = sc * c / H, bx = -sc * s / H, ay = sc * s / H, by = sc * c / H;
-            nx[0] = ax + su * gwx; nx[1] = bx + su * gwy; nx[2] = -(ax * W + bx * H) * 0.5f + su * w0;
-            ny[0] = ay + sv * gwx; ny[1] = by + sv * gwy; ny[2] = -(ay * W + by * H) * 0.5f + sv * w0;
-            wc[0] = gwx; wc[1] = gwy; wc[2] = w0;
+            wallMatrix();
         } else {
             // 其他背景先畫進一張和螢幕一樣大的貼圖，玻璃從那張取樣，貼圖座標就是螢幕座標
             // 頂點很多的背景（玉山約三萬四千個頂點，這台電視一格算不完）隔一格才重畫一次：背景那張圖留著沿用，
@@ -280,12 +299,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 backdrop.pv = conf.bgPar;
                 backdrop.sat = ui.bgSat;
                 if (ui.takePulse()) backdrop.pulse = 1f;
+                backdrop.hostFps = fps;
                 backdrop.update(bgStyle, bgDt, ws, ui.bgHue, ui.bgX, ui.bgY, ui.takeBounce());
                 bgDt = 0f;
             }
-            nx[0] = 1f / W; nx[1] = 0f; nx[2] = 0f;
-            ny[0] = 0f; ny[1] = 1f / H; ny[2] = 0f;
-            wc[0] = 0f; wc[1] = 0f; wc[2] = 1f;
+            identMatrix();
         }
 
         // 色調（每組各自）：「自動」看背景的亮度，帶一點遲滯
@@ -299,7 +317,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 float goal = toneDark[g] ? 1f : 0f;
                 if (!toneInit[g]) toneMix[g] = goal;
                 toneInit[g] = true;
-                toneMix[g] += (goal - toneMix[g]) * (1f - (float) Math.exp(-dt / 0.073f));
+                toneMix[g] += (goal - toneMix[g]) * (1f - (float) Math.exp(-dt / (xf > 0f ? 0.3f : 0.073f)));
                 if (Math.abs(goal - toneMix[g]) < 0.004f) toneMix[g] = goal;
             } else {
                 toneInit[g] = false;
@@ -326,9 +344,18 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glEnableVertexAttribArray(1);
         bound = 0;
 
+        if (captureWall) {
+            captureWall = false;
+            wallMatrix();
+            bind(sceneOld);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex);
+            drawWall(-1f);
+            identMatrix();
+        }
         if (!wallBg && !skipBg) {
             bind(scene);
             backdrop.draw(-1f);
+            if (xf > 0f && sceneOld != null) fadeOld(-1f);
             sceneStyle = bgStyle;
             sceneEpoch = epoch;
         }
@@ -419,6 +446,12 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         } else {
             drawWall(1f);
+        }
+        if (wallBg && xf > 0f && sceneOld != null) {
+            // 其他 → 海報牆：海報牆不經過 scene，舊樣式直接淡出在畫面上（玻璃裡面會先換成海報牆）
+            identMatrix();
+            fadeOld(1f);
+            wallMatrix();
         }
         wallGain = 1f;
         GLES20.glDisableVertexAttribArray(1);
@@ -771,6 +804,39 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     // ---------------------------------------------------------------- helpers
 
     /** 整個畫面的背景：四個角的位置與貼圖座標由 CPU 算，透視交給齊次座標內插。 */
+    /** 海報牆的流動與投影係數。 */
+    private void wallMatrix() {
+        final float c = 0.9848f, s = 0.1736f, sc = 0.52f;
+        float su = scrollU - 0.5f, sv = scrollV - 0.5f;
+        float gwx = -0.14f / H, gwy = 0.26f / H;
+        float w0 = 1f - (gwx * W + gwy * H) * 0.5f;
+        float ax = sc * c / H, bx = -sc * s / H, ay = sc * s / H, by = sc * c / H;
+        nx[0] = ax + su * gwx; nx[1] = bx + su * gwy; nx[2] = -(ax * W + bx * H) * 0.5f + su * w0;
+        ny[0] = ay + sv * gwx; ny[1] = by + sv * gwy; ny[2] = -(ay * W + by * H) * 0.5f + sv * w0;
+        wc[0] = gwx; wc[1] = gwy; wc[2] = w0;
+    }
+
+    /** 貼圖座標＝螢幕座標（其他背景）。 */
+    private void identMatrix() {
+        nx[0] = 1f / W; nx[1] = 0f; nx[2] = 0f;
+        ny[0] = 0f; ny[1] = 1f / H; ny[2] = 0f;
+        wc[0] = 0f; wc[1] = 0f; wc[2] = 1f;
+    }
+
+    /** 把凍結的舊樣式依目前的淡出比例蓋在目前綁定的目標上。 */
+    private void fadeOld(float ySign) {
+        float a = xf * xf * (3f - 2f * xf);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendColor(0f, 0f, 0f, a);
+        GLES20.glBlendFunc(GLES20.GL_CONSTANT_ALPHA, GLES20.GL_ONE_MINUS_CONSTANT_ALPHA);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sceneOld.tex);
+        GLES20.glEnableVertexAttribArray(1);
+        drawWall(ySign);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
     private void drawWall(float ySign) {
         for (int i = 0; i < 4; i++) {
             float x = (i & 1) == 0 ? 0f : W, y = i < 2 ? 0f : H;

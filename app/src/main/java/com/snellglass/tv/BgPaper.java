@@ -49,7 +49,10 @@ final class BgPaper {
 
     // ---------------------------------------------------------------- 神經網紋
 
-    private static final int FW = 256, FH = 144, IT = 8, WORKERS = 2;
+    private static final int IT = 8, WORKERS = 2;
+    // 動態解析度：背景執行緒算一張要多久就決定用哪一級（算得快就往上、跟不上或畫面掉格就往下）
+    private static final int[] LVW = {256, 384, 512, 640, 800}, LVH = {144, 216, 288, 360, 450};
+    private static final int FMAX = 800 * 450 * 2;
     private static final float[] SN = new float[4096], INV = new float[IT];
     private static final float SK = (float) (4096.0 / Backdrop.TAU), ROT_C = (float) Math.cos(1.0), ROT_S = (float) Math.sin(1.0);
     private static final float NORM;
@@ -67,9 +70,11 @@ final class BgPaper {
 
     private final byte[] nLut = new byte[256 * 3];
     // 純量場在兩條背景執行緒上算（一格 256×144 個點、每點八層），GL 執行緒只負責上傳與畫一個四邊形
-    private byte[] fBack = new byte[FW * FH * 2], fFront = new byte[FW * FH * 2];
+    private byte[] fBack = new byte[FMAX], fFront = new byte[FMAX];
     private final Object fLock = new Object();
-    private int fJob, fLeft;
+    private int fJob, fLeft, jW = LVW[1], jH = LVH[1], lvl = 1, upN, slowN, hold;
+    private long fNs;
+    private float fSince, fPeriod = 0.05f;
     private boolean fBusy, fStarted;
     private float jT, jAsp, jFx, jFy, jZoom, jLens, jBoost;
 
@@ -82,8 +87,11 @@ final class BgPaper {
                 }
                 seen = fJob;
             }
-            fieldRows(FH * id / WORKERS, FH * (id + 1) / WORKERS);
+            long t0 = System.nanoTime();
+            fieldRows(jH * id / WORKERS, jH * (id + 1) / WORKERS);
+            long ns = System.nanoTime() - t0;
             synchronized (fLock) {
+                if (ns > fNs) fNs = ns;
                 fLeft--;
             }
         }
@@ -92,6 +100,7 @@ final class BgPaper {
     private void fieldRows(int y0, int y1) {
         final float t = jT, asp = jAsp, fxp = jFx, fyp = jFy, zoom = jZoom, lens = jLens, boost = jBoost;
         final byte[] out = fBack;
+        final int FW = jW, FH = jH;
         for (int y = y0; y < y1; y++) {
             float py = (y + 0.5f) / FH - 0.5f;
             int o = y * FW * 2;
@@ -143,6 +152,8 @@ final class BgPaper {
         }
         b.setLut(nLut, 256, 1);
         byte[] ready = null;
+        int rw = 0, rh = 0;
+        fSince += b.dt;
         synchronized (fLock) {
             if (!fStarted) {
                 fStarted = true;
@@ -158,6 +169,21 @@ final class BgPaper {
                 fBusy = false;
                 byte[] s = fFront; fFront = fBack; fBack = s;
                 ready = fFront;
+                rw = jW;
+                rh = jH;
+                // 換級：這一張花的時間超過 60 ms（每秒不到 17 張）或畫面本身掉到 52 格以下就降一級；
+                // 推算下一級仍在 45 ms 以內、連續八張都如此才升一級。因畫面掉格而降級後先停一陣子再試
+                float ms = fNs / 1e6f;
+                slowN = b.hostFps > 0f && b.hostFps < 52f ? slowN + 1 : 0;
+                if (hold > 0) hold--;
+                if (lvl > 0 && (ms > 60f || slowN >= 20)) {
+                    if (slowN >= 20) hold = 300;
+                    lvl--;
+                    upN = slowN = 0;
+                } else if (lvl + 1 < LVW.length && hold == 0 && slowN == 0
+                        && ms * (LVW[lvl + 1] * LVH[lvl + 1]) / (float) (LVW[lvl] * LVH[lvl]) < 45f) {
+                    if (++upN >= 8) { lvl++; upN = 0; }
+                } else upN = 0;
             }
             if (!fBusy) {
                 jT = (float) ((b.at * 0.35) % Backdrop.TAU);
@@ -167,13 +193,22 @@ final class BgPaper {
                 jZoom = 2.7f / Math.max(0.3f, b.par(2));
                 jLens = b.par(4);
                 jBoost = 1f + 0.12f * b.pulse;
+                jW = LVW[lvl];
+                jH = LVH[lvl];
+                fNs = 0L;
                 fBusy = true;
                 fLeft = WORKERS;
                 fJob++;
                 fLock.notifyAll();
             }
         }
-        b.setField(ready, FW, FH);
+        b.setField(ready, rw, rh);
+        if (ready != null) {
+            // 兩張之間用時間內插：場本身每秒只更新二十幾張，畫面還是每格都在動
+            fPeriod = Math.max(0.016f, Math.min(0.2f, fPeriod * 0.7f + fSince * 0.3f));
+            fSince = 0f;
+        }
+        b.fieldMix = fSince / (fPeriod * 0.9f);
         b.mode(Backdrop.FIELD);
         final float[] va = b.va;
         int a = b.vert(0f, 0f, 1f, 1f, 1f, 1f);

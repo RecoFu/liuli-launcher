@@ -49,7 +49,13 @@ final class Backdrop {
     int style = WALL;
 
     private GlassRenderer.Prog colProg, ditherProg, sprProg, texProg, grainProg, gradProg, warpProg, rampProg, fieldProg;
-    private int noiseTex, dotTex, auxTex, lutTex, bandTex, fieldTex, fieldW, fieldH;
+    private int noiseTex, dotTex, auxTex, lutTex, bandTex;
+    private final int[] fieldTex = new int[2], fieldW = new int[2], fieldH = new int[2];
+    private int fieldNew;
+    /** FIELD：前一張與最新一張純量場之間的混合比例（0＝前一張）。 */
+    float fieldMix = 1f;
+    /** 畫面實測的每秒格數（0＝還不知道），給會自己調整負擔的樣式看。 */
+    float hostFps;
     /** 色表（RAMP 與扭曲色帶用）：每格可換，離線預覽也讀這份。 */
     byte[] lutData;
     int lutW, lutH;
@@ -174,7 +180,7 @@ final class Backdrop {
         fieldProg = host.program("#define SPRITE\n" + vs, host.asset("field.frag"), "aPos", "aCol", "aUv");
         auxTex = 0;
         lutTex = 0;
-        fieldTex = 0;
+        fieldTex[0] = fieldTex[1] = 0;
         particles.reset();
         gradProg = host.program(host.asset("mgrad.vert"), "#define DITHER\n" + fs, "aPos");
 
@@ -252,26 +258,36 @@ final class Backdrop {
     }
 
     /** 換色表（RGB，線性取樣）。要在 GL 執行緒呼叫。 */
-    /** 上傳 FIELD 用的純量場（每個點兩個位元組：高位、低位；第一列是畫面上緣）。[la]＝null 時只確保貼圖存在。要在 GL 執行緒呼叫。 */
+    /**
+     * 上傳 FIELD 用的純量場（每個點兩個位元組：高位、低位；第一列是畫面上緣）。留著最新的兩張，畫的時候依 [fieldMix] 混合。
+     * [la]＝null 時只確保貼圖存在。解析度可以每次不同。要在 GL 執行緒呼叫。
+     */
     void setField(byte[] la, int w, int h) {
-        boolean fresh = fieldTex == 0 || w != fieldW || h != fieldH;
-        if (!fresh && la == null) return;
-        if (fieldTex == 0) {
+        for (int k = 0; k < 2; k++) {
+            if (fieldTex[k] != 0) continue;
             int[] id = new int[1];
             GLES20.glGenTextures(1, id, 0);
-            fieldTex = id[0];
+            fieldTex[k] = id[0];
+            fieldW[k] = fieldH[k] = 0;
+            fieldData(k, null, 8, 8);
         }
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex);
+        if (la == null) return;
+        fieldNew ^= 1;
+        fieldData(fieldNew, la, w, h);
+    }
+
+    private void fieldData(int k, byte[] la, int w, int h) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex[k]);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
-        if (fresh) {
+        if (w != fieldW[k] || h != fieldH[k]) {
             GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE_ALPHA, w, h, 0, GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE,
                     ByteBuffer.wrap(la != null ? la : new byte[w * h * 2]));
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-            fieldW = w;
-            fieldH = h;
+            fieldW[k] = w;
+            fieldH[k] = h;
         } else {
             GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES20.GL_LUMINANCE_ALPHA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.wrap(la));
         }
@@ -488,8 +504,12 @@ final class Backdrop {
                 GLES20.glUniform1i(p.u("uNoise"), 0);
                 if (mode == FIELD) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex[fieldNew ^ 1]);
                     GLES20.glUniform1i(p.u("uField"), 2);
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE3);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fieldTex[fieldNew]);
+                    GLES20.glUniform1i(p.u("uField2"), 3);
+                    GLES20.glUniform1f(p.u("uMix"), Math.max(0f, Math.min(1f, fieldMix)));
                 }
                 if (mode == TEXADD || mode == RAMP || mode == FIELD) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
