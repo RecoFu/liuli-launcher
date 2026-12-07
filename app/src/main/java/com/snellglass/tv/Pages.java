@@ -15,9 +15,13 @@ final class Pages {
     Launcher.Page root() {
         return new Launcher.Page("設定", null, p -> {
             p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
-            Launcher.Row gk = p.add("主畫面模式", "技術宅：多火箭與系統儀表");
-            gk.val = () -> conf.geek ? "技術宅模式" : "正常人模式";
-            gk.adj = (dir, rep) -> conf.geek = !conf.geek;
+            Launcher.Row gk = p.add("主畫面模式", "技術宅：系統儀表與火箭／金融圈：行情／氣象通：天氣細節");
+            gk.val = () -> Conf.MODES[conf.mode];
+            gk.adj = (dir, rep) -> {
+                // 金融圈的資料還沒接上：先跳過
+                do conf.mode = (conf.mode + (dir < 0 ? Conf.MODES.length - 1 : 1)) % Conf.MODES.length;
+                while (conf.mode == Geek.FINANCE);
+            };
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
             p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";

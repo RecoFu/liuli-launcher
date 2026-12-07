@@ -231,7 +231,7 @@ final class Launcher {
 
     /** 上排可以對焦的有幾個：火箭只有技術宅模式才有。 */
     private int nTop() {
-        return conf.geek ? 5 : 4;
+        return conf.mode == 1 ? 5 : 4;
     }
 
     // 技術宅模式
@@ -1060,7 +1060,7 @@ final class Launcher {
         gridScroll.step(dt);
         contentA = Math.min(1f, contentA + dt / 0.17f);
 
-        if (!conf.geek && zone == TOP && topSel == 4) topSel = 3;
+        if (conf.mode != 1 && zone == TOP && topSel == 4) topSel = 3;
         for (int i = 0; i < 5; i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
         for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
         boolean drawerVisible = drawerS.x > 0.01f;
@@ -1105,7 +1105,7 @@ final class Launcher {
         gearI.y = 84f;
         rocketI.x = 888f;
         rocketI.y = 134f;
-        rocketI.w = rocketI.h = conf.geek ? 44f : 0f;
+        rocketI.w = rocketI.h = conf.mode == 1 ? 44f : 0f;
         // 常用列：焦點那一張要整張在畫面裡
         if (zone == DOCK && dockSel < dock.size()) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
@@ -1181,7 +1181,7 @@ final class Launcher {
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
         place(rocketG, rocketI, 22f, home * rocketI.fa);
-        if (!conf.geek || rocketI.fa < 0.02f) rocketG.visible = false;
+        if (conf.mode != 1 || rocketI.fa < 0.02f) rocketG.visible = false;
         rocketG.haze = 0.14f * rocketI.fa;
         // 技術宅儀表：取樣和畫圖在它自己的執行緒，這裡只在有新的一張時上傳
         boolean busy = drawerOpen || panel || full != null;
@@ -1190,9 +1190,12 @@ final class Launcher {
             geekHold = 1f;                 // 開關抽屜、面板的那一秒不更新
         }
         geekHold = Math.max(0f, geekHold - dt);
-        if (conf.geek && !minimal) {
+        if (conf.mode != 0 && !minimal) {
             if (geek == null) geek = new Geek(act, faces);
             geek.u = u;
+            geek.mode = conf.mode;
+            geek.wx = now;
+            geek.city = conf.city;
             geek.fps = r.fps;
             geek.frameMs = r.frameMs;
             geek.bgDiv = r.bgDiv;
@@ -1496,9 +1499,11 @@ final class Launcher {
         round(netG, netI, al);
         icon(wifiTex, netI, al);
         round(gearG, gearI, al);
-        if (conf.geek) {
+        if (conf.mode == 1) {
             round(rocketG, rocketI, al);
             icon(rocketTex, rocketI, al);
+        }
+        if (conf.mode != 0) {
             if (geekMask == null || geekMask.epoch != r.epoch) {
                 Bitmap gb = Bitmap.createBitmap(Math.round(Geek.W * u), Math.round(Geek.H * u), Bitmap.Config.ARGB_8888);
                 Canvas gc = new Canvas(gb);
@@ -1541,7 +1546,7 @@ final class Launcher {
         hint.set(dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
         if (zone == DOCK || dock.isEmpty()) {
             prep(hint);
-            text(hint, DW * 0.5f - hint.w * 0.5f, conf.geek ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列
+            text(hint, DW * 0.5f - hint.w * 0.5f, conf.mode != 0 ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列
         }
     }
 

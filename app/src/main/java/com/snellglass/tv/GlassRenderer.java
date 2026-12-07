@@ -399,7 +399,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 blurRegion(grp, q0, srcTex, sigma, stepTexels, g.bx0, g.by0, g.bx1, g.by1, reach);
             }
             // 霧面貼片（沒選中的膠囊、圓鈕、技術宅卡片）蓋到的地方
+            // 貼片都停著不動、背景又動得慢：每塊隔一格才更新一次（輪流），省下一半
             for (int i = 0; i < faN; i++) {
+                if (((frameNo + i) & 1) != 0) continue;
                 if (faGrp[i] == grp) blurRegion(grp, q0, srcTex, sigma, stepTexels, fa[i * 4], fa[i * 4 + 1], fa[i * 4 + 2], fa[i * 4 + 3], sigma * 2.5f + 8f);
             }
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST);

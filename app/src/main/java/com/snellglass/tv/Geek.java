@@ -48,6 +48,13 @@ final class Geek {
     }
     private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF, FAINT = 0x99FFFFFF, GOLD = 0xFFFFD99A;
     private static final int N = 60;
+    /** 資訊列的模式（和 Conf.mode 同號）。 */
+    static final int GEEK = 1, FINANCE = 2, WEATHER = 3;
+    volatile int mode = GEEK;
+    volatile Weather.Now wx;
+    volatile String city = "taipei";
+    private final Feeds feeds = new Feeds();
+    private long infoKey = -1;
 
     private final MainActivity act;
     private final Typeface[] faces;
@@ -103,11 +110,29 @@ final class Geek {
     private void loop() {
         while (true) {
             try {
-                Thread.sleep(1000);
+                int m = mode;
+                Thread.sleep(m == GEEK ? 1000 : 400);
                 // 沒人看（不在前景、不在主畫面）就不取樣；開關抽屜、面板的那一秒也不更新
                 if (!watched() || hold) continue;
-                sample();
-                paint();
+                if (m == GEEK) {
+                    infoKey = -1;
+                    sample();
+                    paint();
+                    continue;
+                }
+                // 其他模式：資料或分鐘變了才重畫
+                int ci = Weather.index(city);
+                feeds.lat = Weather.LAT[ci];
+                feeds.lon = Weather.LON[ci];
+                feeds.cityName = Weather.NAMES[ci];
+                feeds.mode = m;
+                feeds.touch();
+                Weather.Now w = wx;
+                long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + m + Math.round(u * 100f) * 1009L;
+                if (key == infoKey) continue;
+                infoKey = key;
+                if (m == WEATHER) paintWeather(w);
+                else paintSoon();
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable e) {
@@ -120,7 +145,7 @@ final class Geek {
         while (true) {
             try {
                 Thread.sleep(2000);
-                if (!watched()) continue;
+                if (!watched() || mode != GEEK) continue;
                 float p = connectMs("1.1.1.1", 443, 1500);
                 if (p >= 0f) {
                     lastPing[pingN++ % 10] = p;
@@ -304,22 +329,152 @@ final class Geek {
         return String.format(Locale.US, "%.2f", v);
     }
 
-    private void paint() {
+    private final float[] cx = new float[5], cw = new float[5];
+
+    /** 開一張空白的圖準備畫五張卡片的內容（卡片的底由主畫面用霧面貼片畫，和沒選中的訊號源膠囊同一種材質）。 */
+    private Bitmap begin() {
         s = u;
         int bw = Math.round(W * s), bh = Math.round(H * s);
         Bitmap b = back;
         if (b == null || b.getWidth() != bw || b.getHeight() != bh) b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         else b.eraseColor(0);
         c = new Canvas(b);
-        float unit = (W - GAP * 4f) / 5.75f, x = 0f;
-        float[] cx = new float[5], cw = new float[5];
         for (int i = 0; i < 5; i++) {
-            cx[i] = x;
-            cw[i] = unit * WEIGHT[i];
-            x += cw[i] + GAP;
-            // 卡片的底由主畫面用霧面貼片畫（和沒選中的訊號源膠囊同一種材質），這裡只畫內容
-            R.set(cx[i] * s, 0f, (cx[i] + cw[i]) * s, H * s);
+            cx[i] = cardX(i);
+            cw[i] = cardW(i);
         }
+        return b;
+    }
+
+    private void commit(Bitmap b) {
+        synchronized (lock) {
+            back = front;
+            front = b;
+            seq++;
+        }
+    }
+
+    private void line(String str, int i, int color, float rightPad) {
+        t(str, cx[i] + 10f, 46f, 9f, 0, color, Paint.Align.LEFT, cw[i] - 20f - rightPad);
+    }
+
+    private void paintSoon() {
+        Bitmap b = begin();
+        String[] names = {"加權指數", "台指期", "匯率與美股", "開收盤", "加密貨幣"};
+        for (int i = 0; i < 5; i++) {
+            head(cx[i], cw[i], names[i], "", "—", "", false);
+            line("資料尚未接上", i, FAINT, 0f);
+        }
+        commit(b);
+    }
+
+    // ------------------------------------------------------------------ 氣象通
+
+    private static final String[] MOON = {"新月", "眉月", "上弦月", "盈凸月", "滿月", "虧凸月", "下弦月", "殘月"};
+
+    /** 月相：0 新月、0.5 滿月（平均朔望月推算，誤差半天以內）。 */
+    private static float moonPhase(long ms) {
+        double p = ((ms / 86400000.0 - 10962.76) / 29.530588853) % 1.0;
+        return (float) (p < 0 ? p + 1 : p);
+    }
+
+    private void moon(float mx, float my, float r, float p) {
+        P.setStyle(Paint.Style.FILL);
+        P.setColor(0x30FFFFFF);
+        c.drawCircle(mx * s, my * s, r * s, P);
+        boolean wax = p <= 0.5f;
+        float k = (float) Math.cos(Math.PI * 2 * (wax ? p : 1f - p)), sx = wax ? 1f : -1f;
+        path.reset();
+        for (int i = 0; i <= 24; i++) {
+            double th = -Math.PI / 2 + Math.PI * i / 24;
+            float x = (mx + sx * r * (float) Math.cos(th)) * s, y = (my + r * (float) Math.sin(th)) * s;
+            if (i == 0) path.moveTo(x, y);
+            else path.lineTo(x, y);
+        }
+        for (int i = 24; i >= 0; i--) {
+            double th = -Math.PI / 2 + Math.PI * i / 24;
+            path.lineTo((mx + sx * k * r * (float) Math.cos(th)) * s, (my + r * (float) Math.sin(th)) * s);
+        }
+        path.close();
+        P.setColor(0xF0FFFFFF);
+        c.drawPath(path, P);
+    }
+
+    private void paintWeather(Weather.Now w) {
+        Bitmap b = begin();
+        if (w == null || w.hours < 24 || w.days < 1) {
+            String[] names = {"降雨", "紫外線", "日出日落", "體感", "特報"};
+            for (int i = 0; i < 5; i++) {
+                head(cx[i], cw[i], names[i], "", "—", "", false);
+                line("等待天氣資料", i, FAINT, 0f);
+            }
+            commit(b);
+            return;
+        }
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int hr = cal.get(java.util.Calendar.HOUR_OF_DAY), i0 = Math.min(hr, w.hours - 1);
+        String nowStr = String.format(Locale.US, "%02d:%02d", hr, cal.get(java.util.Calendar.MINUTE));
+        // 1. 逐時降雨：現在的機率、未來十二小時每小時一根
+        int n = Math.min(12, w.hours - i0), first = -1, mx = 0;
+        for (int k = 0; k < n; k++) {
+            int pr = w.hProb[i0 + k];
+            if (pr >= 40 && first < 0) first = k;
+            mx = Math.max(mx, pr);
+        }
+        head(cx[0], cw[0], "降雨", "未來 12 小時", String.valueOf(w.hProb[i0]), "%", w.hProb[i0] >= 60);
+        line(first < 0 ? "暫時不太會下雨" : first == 0 ? "現在可能下雨・最高 " + mx + "%" : (hr + first) % 24 + " 點起可能下雨", 0, first < 0 ? FAINT : GOLD, 80f);
+        for (int k = 0; k < n; k++) {
+            int pr = w.hProb[i0 + k];
+            float bx = cx[0] + cw[0] - 10f - (12 - k) * 6f, hgt = 26f * Math.max(0.06f, pr / 100f);
+            P.setColor(0x33FFFFFF);
+            R.set(bx * s, 26f * s, (bx + 4f) * s, 52f * s);
+            c.drawRoundRect(R, 2f * s, 2f * s, P);
+            P.setColor(pr >= 60 ? GOLD : 0xE6FFFFFF);
+            R.set(bx * s, (52f - hgt) * s, (bx + 4f) * s, 52f * s);
+            c.drawRoundRect(R, 2f * s, 2f * s, P);
+        }
+        // 2. 紫外線與空氣品質
+        float uv = w.hUv[i0];
+        head(cx[1], cw[1], "紫外線", Weather.uvLevel(uv), String.format(Locale.US, "%.1f", uv), "", uv >= 8f);
+        int aq = feeds.aqi;
+        if (aq >= 0) {
+            line("空品 " + aq + "・" + Feeds.aqiLevel(aq), 1, aq > 100 ? GOLD : FAINT, 0f);
+            if (feeds.pm25 >= 0f) {
+                t("PM2.5", cx[1] + cw[1] - 10f, 22f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                t(String.valueOf(Math.round(feeds.pm25)), cx[1] + cw[1] - 10f, 32f, 11f, 1, SOFT, Paint.Align.RIGHT, 0f);
+            }
+        } else line("空氣品質讀取中", 1, FAINT, 0f);
+        // 3. 日出日落與月相：大字是下一個（日出或日落）
+        String rise = w.dRise[0], set = w.dSet[0], label, at;
+        if (nowStr.compareTo(rise) < 0) { label = "日出"; at = rise; }
+        else if (nowStr.compareTo(set) < 0) { label = "日落"; at = set; }
+        else { label = "明天日出"; at = w.days > 1 ? w.dRise[1] : rise; }
+        float ph = moonPhase(System.currentTimeMillis());
+        head(cx[2], cw[2], label, MOON[Math.round(ph * 8f) % 8], at, "", false);
+        line("日出 " + rise + "・日落 " + set, 2, FAINT, 0f);
+        moon(cx[2] + cw[2] - 22f, 33f, 10f, ph);
+        // 4. 體感與風
+        head(cx[3], cw[3], "體感", "濕度 " + w.hum + "%", String.valueOf(w.feels), "°", w.feels >= 36 || w.feels <= 10);
+        t(Weather.windDir(w.hDir[i0]) + " " + w.wind + " km/h", cx[3] + cw[3] - 10f, 22f, 9.5f, 0, SOFT, Paint.Align.RIGHT, 0f);
+        t("氣溫 " + w.temp + "°", cx[3] + cw[3] - 10f, 35f, 9.5f, 0, SOFT, Paint.Align.RIGHT, 0f);
+        line("今天 " + w.hi + "° / " + w.lo + "°", 3, FAINT, 0f);
+        // 5. 特報（颱風、豪雨、地震等，來自 NCDR 民生示警）
+        String[] al = feeds.alerts;
+        boolean stale = feeds.alertsAt > 0 && SystemClock.elapsedRealtime() - feeds.alertsAt > 20 * 60_000L;
+        t("特報", cx[4] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+        t(al == null ? "讀取中" : stale ? "資料過期" : al.length > 1 ? "共 " + al.length + " 則" : "防災示警", cx[4] + cw[4] - 10f, 6.5f, 9f, 0, stale ? GOLD : FAINT, Paint.Align.RIGHT, 0f);
+        if (al == null || al.length == 0) {
+            t(al == null ? "—" : "目前沒有特報", cx[4] + 10f, 22f, 11f, 0, al == null ? FAINT : WHITE, Paint.Align.LEFT, cw[4] - 20f);
+            t("颱風、豪雨、地震等警特報會顯示在這裡", cx[4] + 10f, 40f, 9f, 0, FAINT, Paint.Align.LEFT, cw[4] - 20f);
+        } else {
+            t(al[0], cx[4] + 10f, 22f, 11f, 0, GOLD, Paint.Align.LEFT, cw[4] - 20f);
+            if (al.length > 1) t(al[1], cx[4] + 10f, 40f, 9f, 0, SOFT, Paint.Align.LEFT, cw[4] - 20f);
+        }
+        commit(b);
+    }
+
+    private void paint() {
+        Bitmap b = begin();
         // 1. CPU
         spark(cx[0], cw[0], hCpu, 0f, 100f);
         head(cx[0], cw[0], "CPU", Build.HARDWARE + "・" + cores + " 核", String.valueOf(Math.round(cpu)), "%", cpu > 85f);
@@ -410,11 +565,7 @@ final class Geek {
         P.setColor(totGb > 0f && usedGb / totGb > 0.9f ? GOLD : 0xE6FFFFFF);
         R.right = (cx[4] + 10f + (cw[4] - 20f) * (totGb > 0f ? usedGb / totGb : 0f)) * s;
         c.drawRoundRect(R, 1.5f * s, 1.5f * s, P);
-        synchronized (lock) {
-            back = front;
-            front = b;
-            seq++;
-        }
+        commit(b);
     }
 
     // ------------------------------------------------------------------ 火箭清理的結果

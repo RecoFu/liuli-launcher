@@ -97,9 +97,10 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode")) return;
         glView.queueEvent(() -> {
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
+            if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
             if ("home".equals(what)) {
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);

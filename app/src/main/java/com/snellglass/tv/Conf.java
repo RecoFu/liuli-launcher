@@ -133,7 +133,9 @@ final class Conf {
     int idle = 60, dim = 1;
     boolean drift = true;
     // 技術宅模式：主畫面多一列系統儀表和火箭（清理背景程式）
-    boolean geek;
+    /** 主畫面模式：0 正常人、1 技術宅、2 金融圈、3 氣象通（1 以上主畫面下方多一列資訊卡）。 */
+    int mode;
+    static final String[] MODES = {"正常人模式", "技術宅模式", "金融圈模式", "氣象通模式"};
     // 背景隨機：每次冷啟動從 pool 裡換一個
     boolean bgRandom;
     final Set<Integer> pool = new HashSet<>();
@@ -179,7 +181,7 @@ final class Conf {
         idle = sp.getInt("idle", idle);
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
-        geek = sp.getBoolean("geek", false);
+        mode = Math.max(0, Math.min(MODES.length - 1, sp.getInt("mode", sp.getBoolean("geek", false) ? 1 : 0)));
         frameT = sp.getInt("frameT", 0);
         frameR = sp.getInt("frameR", 0);
         timeFixed = sp.getInt("timeFixed", -1);
@@ -218,7 +220,7 @@ final class Conf {
         e.putInt("bg", bg).putFloat("hue", hue).putFloat("sat", sat).putFloat("flow", flow).putBoolean("follow", follow)
                 .putInt("quality", quality).putString("city", city);
         e.putString("dock", join(dock)).putString("hidden", join(hidden));
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putBoolean("geek", geek).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);
