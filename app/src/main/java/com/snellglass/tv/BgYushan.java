@@ -279,7 +279,7 @@ final class BgYushan {
         colors();
         invVigR = 1f / (LW * 0.75f * b.k);
         float pk = Math.max(0f, Math.min(parMax, param(3, 1f)));
-        float par = -(b.fx - 0.5f) * pk, parY = -(b.fy - 0.5f) * pk;
+        float par = -(b.sfx - 0.5f) * pk, parY = -(b.sfy - 0.5f) * pk;   // 慢半拍的焦點：玉山每秒只重畫三十格，視差走得慢才不會一頓一頓
 
         // 山的頂點放在最前面（編號固定，索引可以整塊複製）；天空、星軌、霧的頂點接在後面
         if (loaded) mountains(par, parY);

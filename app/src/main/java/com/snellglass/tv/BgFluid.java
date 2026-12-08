@@ -95,6 +95,8 @@ final class BgFluid {
      * 玻璃撞到邊界時，在那裡滴下一滴目前主色的顏料，在水裡慢慢暈開；平常每隔幾秒在附近自己滴一滴鄰近色。
      * 顏料是濾光片（紙色 × 顏料的透光色），兩滴重疊的地方自然變深；邊緣有一圈乾掉後較深的水痕。
      */
+    private float wcPx, wcPy, wcDropX, wcDropY;
+
     private void watercolor() {
         final float W = b.W, H = b.H;
         double d = Double.isNaN(wcLast) ? 0.0 : b.at - wcLast;
@@ -109,17 +111,28 @@ final class BgFluid {
         }
         float at = (float) wcClk;
         final float size = b.par(0), AMBIENT_EVERY = Math.max(1f, b.par(1)), thick = b.par(2), rim = b.par(3), hueRange = b.par(4);
+        // 位置也決定顏色：畫面左右、上下各偏一點色相，滴在不同地方的顏料顏色不一樣
+        final float posHue = ((b.fx - 0.5f) * 1.2f + (b.fy - 0.5f) * 0.6f) * hueRange;
+        // 焦點移到新的地方、停下來了：在那裡滴一滴（等停下來才滴，連續經過好幾格不會一路滴）
+        boolean still = Math.abs(b.fx - wcPx) + Math.abs(b.fy - wcPy) < 0.0015f;
+        wcPx = b.fx;
+        wcPy = b.fy;
+        boolean arrived = still && Math.abs(b.fx - wcDropX) + Math.abs(b.fy - wcDropY) > 0.07f && at - lastSpawn >= 1.2f;
         if (!wcStarted) {
             wcStarted = true;
-            spawn(at, b.fx, b.fy, b.hue, true);
+            spawn(at, b.fx, b.fy, b.hue + posHue, true);
+            wcDropX = b.fx;
+            wcDropY = b.fy;
             nextAmbient = at + AMBIENT_EVERY;
-        } else if (b.bounced && at - lastSpawn >= MIN_GAP) {
-            spawn(at, b.fx, b.fy, b.hue, true);
+        } else if ((b.bounced && at - lastSpawn >= MIN_GAP) || arrived) {
+            spawn(at, b.fx, b.fy, b.hue + posHue, true);
+            wcDropX = b.fx;
+            wcDropY = b.fy;
             nextAmbient = at + AMBIENT_EVERY + rnd.nextFloat() * 4f;
         } else if (at >= nextAmbient) {
             float ang = rnd.nextFloat() * 6.2832f, dist = 0.12f + rnd.nextFloat() * 0.22f;
             spawn(at, Math.max(0.05f, Math.min(0.95f, b.fx + (float) Math.cos(ang) * dist * 0.7f)),
-                    Math.max(0.05f, Math.min(0.95f, b.fy + (float) Math.sin(ang) * dist)), b.hue + (rnd.nextFloat() - 0.5f) * hueRange, false);
+                    Math.max(0.05f, Math.min(0.95f, b.fy + (float) Math.sin(ang) * dist)), b.hue + posHue + (rnd.nextFloat() - 0.5f) * hueRange, false);
             nextAmbient = at + AMBIENT_EVERY + rnd.nextFloat() * 4f;
         }
 
@@ -148,8 +161,8 @@ final class BgFluid {
             float dens = density(i, at);
             if (dens <= 0f || !b.room(WC_ANG * rows, WC_ANG * (rows - 1) * 6)) continue;
             float age = at - dBirth[i];
-            // 半徑：先快後慢長大，之後每秒再蔓延一點點；剛滴下時跟著脈動多鼓起一點
-            float az = Math.max(0.001f, dRmax[i] * size * (1f - (float) Math.exp(-age / GROW_TAU)) + 0.0025f * age + (age < 3f ? 0.02f * b.pulse : 0f));
+            // 半徑：先快後慢長大，之後每秒再蔓延一點點（不跟脈動鼓起：鼓完縮回去像突然縮小）
+            float az = Math.max(0.001f, dRmax[i] * size * (1f - (float) Math.exp(-age / GROW_TAU)) + 0.0025f * age);
             Backdrop.hsl(dHue[i], Math.min(0.95f, 0.55f + 0.8f * b.sat), 0.5f, c1);
             int seed = (int) dSeed[i];
             // 邊緣：水彩的邊是乾掉時顏料聚在邊上形成的，本來就清楚（柔邊至少 1.5 個像素）；往裡一圈寬而柔的水痕

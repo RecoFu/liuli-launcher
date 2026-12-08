@@ -171,17 +171,17 @@ final class BgPaper {
                 ready = fFront;
                 rw = jW;
                 rh = jH;
-                // 換級：這一張花的時間超過 60 ms（每秒不到 17 張）或畫面本身掉到 52 格以下就降一級；
-                // 推算下一級仍在 45 ms 以內、連續八張都如此才升一級。因畫面掉格而降級後先停一陣子再試
+                // 換級：這一張花的時間超過 95 ms（每秒不到 11 張；兩張之間有內插，網紋動得慢，看不出來）或畫面本身掉到 52 格以下就降一級；
+                // 推算下一級仍在 70 ms 以內、連續八張都如此才升一級。因畫面掉格而降級後先停一陣子再試
                 float ms = fNs / 1e6f;
                 slowN = b.hostFps > 0f && b.hostFps < 52f ? slowN + 1 : 0;
                 if (hold > 0) hold--;
-                if (lvl > 0 && (ms > 60f || slowN >= 20)) {
+                if (lvl > 0 && (ms > 95f || slowN >= 20)) {
                     if (slowN >= 20) hold = 300;
                     lvl--;
                     upN = slowN = 0;
                 } else if (lvl + 1 < LVW.length && hold == 0 && slowN == 0
-                        && ms * (LVW[lvl + 1] * LVH[lvl + 1]) / (float) (LVW[lvl] * LVH[lvl]) < 45f) {
+                        && ms * (LVW[lvl + 1] * LVH[lvl + 1]) / (float) (LVW[lvl] * LVH[lvl]) < 70f) {
                     if (++upN >= 8) { lvl++; upN = 0; }
                 } else upN = 0;
             }
