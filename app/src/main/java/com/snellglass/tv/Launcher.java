@@ -230,9 +230,18 @@ final class Launcher {
     private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item(), rocketI = new Item();
     private final Item[] topItems = {clockI, weatherI, netI, gearI, rocketI};
 
-    /** 上排可以對焦的有幾個：火箭只有技術宅模式才有。 */
+    /** 上排可以對焦的有幾個：時鐘、天氣、網路、設定、火箭（每個模式都有）。 */
     private int nTop() {
-        return conf.mode == 1 ? 5 : 4;
+        return 5;
+    }
+
+    // 資訊列（技術宅／金融圈／氣象通）：換模式時舊的往下淡出，新的那一張畫好了才淡入
+    private int barTexMode, carIdx;
+    private float barA, carT;
+
+    /** 資訊列現在該顯示哪個模式（0＝不顯示）。輪播模式下每隔幾秒換下一個。 */
+    private int barMode() {
+        return conf.mode == Conf.CAROUSEL ? 1 + carIdx % 3 : conf.mode;
     }
 
     // 技術宅模式
@@ -332,6 +341,8 @@ final class Launcher {
     // 主畫面
     private final Txt time = new Txt(84f, 3), date = new Txt(17f, 0), temp = new Txt(48f, 2, "—°"), cond = new Txt(16f, 0),
             city = new Txt(13f, 0), appName = new Txt(16f, 0), hint = new Txt(13f, 0, "︾　所有 App");
+    /** 12 小時制的「上午／下午」：接在大時間的右邊（不放到日期那一行）。 */
+    private final Txt ampm = new Txt(22f, 0);
     private final Txt sTime = new Txt(40f, 2), sDate = new Txt(15f, 0), sWeather = new Txt(15f, 0);
     private final Txt drTitle = new Txt(20f, 1, "所有 App"), drCount = new Txt(13f, 0), drHint = new Txt(12f, 0, "長按確定鍵：更多選項　　返回：收合");
     private final Txt fpsTxt = new Txt(10f, 0), lunarTxt = new Txt(13f, 0);
@@ -405,7 +416,7 @@ final class Launcher {
             u = nu;
             bakedEpoch = -1;
             panelDirty = true;
-            for (Txt t : new Txt[]{time, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt, tagTxt, qClock, hintTxt, srcLabel}) t.dirty = true;
+            for (Txt t : new Txt[]{time, ampm, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt, tagTxt, qClock, hintTxt, srcLabel}) t.dirty = true;
             for (Apps.App a : apps) if (a.name != null) a.name.dirty = true;
             for (Txt t : srcName) t.dirty = true;
             for (Txt t : srcTag) t.dirty = true;
@@ -1240,7 +1251,8 @@ final class Launcher {
             boolean h24 = android.text.format.DateFormat.is24HourFormat(act);
             String t = new SimpleDateFormat(h24 ? "H:mm" : "h:mm", Locale.TAIWAN).format(now);
             String d = new SimpleDateFormat("M月d日 EEEE", Locale.TAIWAN).format(now);
-            if (!h24) d = new SimpleDateFormat("a", Locale.TAIWAN).format(now) + "　" + d;
+            final String ap = h24 ? "" : new SimpleDateFormat("a", Locale.TAIWAN).format(now);
+            ampm.set(ap);
             alm = Almanac.now(java.util.Calendar.getInstance());
             if (!alm.date.isEmpty()) d += "・農曆" + alm.date + "・" + alm.shichen;
             tagTxt.set(alm.tag);
@@ -1251,7 +1263,7 @@ final class Launcher {
             time.set(t);
             date.set(d);
             sTime.set(t);
-            sDate.set(d);
+            sDate.set(ap.isEmpty() ? d : ap + "　" + d);
         }
         // 地震：時鐘這一塊暫時換成實測震度／氣象署報告（只顯示觀測與報告，不推算、不倒數）
         quake.on = conf.quake > 0;
@@ -1317,7 +1329,6 @@ final class Launcher {
         gridScroll.step(dt);
         contentA = Math.min(1f, contentA + dt / 0.17f);
 
-        if (conf.mode != 1 && zone == TOP && topSel == 4) topSel = 3;
         for (int i = 0; i < 5; i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
         for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
         boolean drawerVisible = drawerS.x > 0.01f;
@@ -1325,6 +1336,7 @@ final class Launcher {
 
         // 排版：主畫面上方
         prep(time);
+        prep(ampm);
         prep(date);
         prep(temp);
         prep(cond);
@@ -1333,7 +1345,7 @@ final class Launcher {
         prep(tagTxt);
         prep(qClock);
         prep(hintTxt);
-        clockI.w = Math.max(time.w + (qClock.w > 0f ? qClock.w + 22f : 0f), Math.max(date.w + (tagTxt.w > 0f ? tagTxt.w + 16f : 0f), lunarTxt.w)) + 40f;
+        clockI.w = Math.max(time.w + (qClock.w > 0f ? qClock.w + 22f : ampm.w > 0f ? ampm.w + 12f : 0f), Math.max(date.w + (tagTxt.w > 0f ? tagTxt.w + 16f : 0f), lunarTxt.w)) + 40f;
         clockI.h = lunarTxt.w > 0f ? 164f : 142f;
         clockI.x = 30f;
         clockI.y = 24f;
@@ -1363,7 +1375,7 @@ final class Launcher {
         gearI.y = 84f;
         rocketI.x = 888f;
         rocketI.y = 134f;
-        rocketI.w = rocketI.h = conf.mode == 1 ? 44f : 0f;
+        rocketI.w = rocketI.h = 44f;
         // 常用列：焦點那一張要整張在畫面裡
         if (zone == DOCK && dockSel < dock.size()) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
@@ -1449,9 +1461,7 @@ final class Launcher {
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
-        place(rocketG, rocketI, 22f, home * rocketI.fa);
-        if (conf.mode != 1 || rocketI.fa < 0.02f) rocketG.visible = false;
-        rocketG.haze = 0.14f * rocketI.fa;
+        place(rocketG, rocketI, 22f, home);
         // 技術宅儀表：取樣和畫圖在它自己的執行緒，這裡只在有新的一張時上傳
         boolean busy = drawerOpen || panel || full != null;
         if (busy != geekWas) {
@@ -1459,10 +1469,31 @@ final class Launcher {
             geekHold = 1f;                 // 開關抽屜、面板的那一秒不更新
         }
         geekHold = Math.max(0f, geekHold - dt);
-        if (conf.mode != 0 && !minimal) {
+        // 輪播：主畫面看得到資訊列的時候才計時
+        if (conf.mode == Conf.CAROUSEL && !busy && !minimal) {
+            carT += dt;
+            if (carT >= conf.carousel) {
+                carT = 0f;
+                carIdx = (carIdx + 1) % 3;
+            }
+        }
+        final int want = barMode();
+        if (geekTex != null && geekTex.epoch != r.epoch) {
+            geekTex = null;
+            geekSeq = -1;
+            barTexMode = 0;
+            barA = 0f;
+        }
+        boolean barOk = want != 0 && geekTex != null && barTexMode == want;
+        barA = barOk ? Math.min(1f, barA + dt / 0.32f) : Math.max(0f, barA - dt / 0.26f);
+        if (want != 0 && !minimal) {
             if (geek == null) geek = new Geek(act, faces);
             geek.u = u;
-            geek.mode = conf.mode;
+            geek.warmAll = conf.mode == Conf.CAROUSEL;
+            if (geek.mode != want) {
+                geek.mode = want;
+                geek.poke();
+            }
             geek.wx = now;
             geek.city = conf.city;
             geek.fps = r.fps;
@@ -1471,19 +1502,22 @@ final class Launcher {
             geek.gpuName = r.gpuName() == null ? "" : r.gpuName();
             geek.hold = busy || geekHold > 0f;
             geek.touch();
-            if (geekTex != null && geekTex.epoch != r.epoch) {
-                geekTex = null;
-                geekSeq = -1;
-            }
-            if (geek.seq != geekSeq && !geek.hold) {
+            if (geek.seq != geekSeq) {
                 synchronized (geek.lock) {
-                    if (geek.front != null) {
+                    // 同一個模式的新資料：平常就換（開關抽屜、面板時先不換）。
+                    // 換了模式：等舊的淡出完、而且新模式那一張畫好了才換上去，框和內容一起出現
+                    boolean same = geek.frontMode == barTexMode && geek.frontMode == want && !geek.hold;
+                    boolean swap = geek.frontMode == want && barTexMode != want && barA <= 0f;
+                    if (geek.front != null && (same || swap)) {
                         if (geekTex == null) geekTex = r.tex(geek.front);
                         else r.upload(geekTex, geek.front);
                         geekSeq = geek.seq;
+                        barTexMode = geek.frontMode;
                     }
                 }
             }
+        }
+        {
             if (rocketTex == null || rocketTex.epoch != r.epoch) {
                 int rn = Math.round(44f * u);
                 Bitmap rb = Bitmap.createBitmap(rn, rn, Bitmap.Config.ARGB_8888);
@@ -1711,6 +1745,7 @@ final class Launcher {
         float up = (1f - v) * 24f;
         float x = 80f + k * 24f * (float) Math.sin(w1), base = DH - 58f + up + k * 14f * (float) Math.sin(w2);
         text(time, x, base - 128f, v);
+        if (!quakeUp) text(ampm, x + time.w + 12f, base - 71f, v * 0.86f);
         text(date, x + 3f, base - 26f, v * 0.86f);
         if (quakeUp) {      // 地震資訊：小時間、狀態與資料來源
             text(qClock, x + time.w + 22f, base - 70f, v * 0.8f);
@@ -1903,6 +1938,7 @@ final class Launcher {
         r.glass(clockG);
         float ox = clockI.cx() - clockI.w * 0.5f, oy = clockI.cy() - clockI.h * 0.5f;
         text(time, ox + 18f, oy + 2f, al);
+        if (!quakeUp) text(ampm, ox + 18f + time.w + 12f, oy + 59f, al * 0.86f);
         text(qClock, ox + 18f + time.w + 22f, oy + 60f, al * 0.8f);
         text(date, ox + 21f, oy + 104f, al * 0.86f);
         textC(tagTxt, ox + 21f + date.w + 16f, oy + 107f, al, 1f, 0.85f, 0.6f);
@@ -1939,11 +1975,9 @@ final class Launcher {
         round(netG, netI, al);
         icon(wifiTex, netI, al);
         round(gearG, gearI, al);
-        if (conf.mode == 1) {
-            round(rocketG, rocketI, al);
-            icon(rocketTex, rocketI, al);
-        }
-        if (conf.mode != 0) {
+        round(rocketG, rocketI, al);
+        icon(rocketTex, rocketI, al);
+        if (barA > 0.003f && geekTex != null) {
             if (geekMask == null || geekMask.epoch != r.epoch) {
                 Bitmap gb = Bitmap.createBitmap(Math.round(Geek.W * u), Math.round(Geek.H * u), Bitmap.Config.ARGB_8888);
                 Canvas gc = new Canvas(gb);
@@ -1962,8 +1996,10 @@ final class Launcher {
                 geekMask = r.tex(gb);
                 gb.recycle();
             }
-            frost(geekMask, Geek.X, Geek.Y, Geek.W, Geek.H, al);
-            spr(geekTex, Geek.X, Geek.Y, Geek.W, Geek.H, al);
+            // 換模式：舊的往下沉 14dp 淡出，新的在原位淡入
+            float ba = barA * barA * (3f - 2f * barA), by = barTexMode != barMode() ? (1f - ba) * 14f : 0f;
+            frost(geekMask, Geek.X, Geek.Y + by, Geek.W, Geek.H, al * ba);
+            spr(geekTex, Geek.X, Geek.Y + by, Geek.W, Geek.H, al * ba);
         }
         icon(gearTex, gearI, al);
         if (zone == DOCK && dockSel < dock.size()) {
@@ -1976,7 +2012,7 @@ final class Launcher {
         hint.set(dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
         if (zone == DOCK || dock.isEmpty()) {
             prep(hint);
-            text(hint, DW * 0.5f - hint.w * 0.5f, conf.mode != 0 ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列
+            text(hint, DW * 0.5f - hint.w * 0.5f, barMode() != 0 ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列
         }
     }
 

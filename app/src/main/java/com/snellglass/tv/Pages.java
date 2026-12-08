@@ -14,32 +14,49 @@ final class Pages {
 
     Launcher.Page root() {
         return new Launcher.Page("設定", null, p -> {
-            p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
-            Launcher.Row gk = p.add("主畫面模式", "技術宅：系統儀表與火箭／金融圈：行情／氣象通：天氣細節");
+            // 主畫面上看得到的東西
+            p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
+            Launcher.Row gk = p.add("主畫面模式", "儀表／行情／天氣細節，或三個輪播");
             gk.val = () -> Conf.MODES[conf.mode];
             gk.adj = (dir, rep) -> {
                 conf.mode = (conf.mode + (dir < 0 ? Conf.MODES.length - 1 : 1)) % Conf.MODES.length;
+                ui.refresh();
             };
-            Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依天氣地點）／TREM 為非官方資訊，以中央氣象署發布為準");
+            if (conf.mode == Conf.CAROUSEL) {
+                final Conf.Def cd = new Conf.Def(null, null, "10 秒", "20 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
+                final int[] cs = {10, 20, 30, 60, 120, 300};
+                Launcher.Row cr = p.add("輪播間隔", "每隔多久換下一個");
+                cr.val = () -> cd.text(carouselIndex(cs));
+                cr.adj = (dir, rep) -> conf.carousel = cs[Math.round(cd.step(carouselIndex(cs), dir, rep))];
+            }
+            p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
+            p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
+            p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
+            // 樣子
+            p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
+            p.nav("螢幕小時鐘", "看其他 App 時角落的時間", () -> ui.open(clock())).val = () -> conf.clockOn ? Conf.CORNERS[conf.clockCorner] + "・" + conf.clockSize + " sp" : "關";
+            // 資訊
+            p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
+            p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
+            Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依地點）／TREM 為非官方資訊，以中央氣象署發布為準");
             qk.val = () -> Conf.QUAKES[conf.quake];
             qk.adj = (dir, rep) -> conf.quake = (conf.quake + (dir < 0 ? 2 : 1)) % 3;
-            p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
-            p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
-            p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
-            p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
             p.nav("系統資訊", "記憶體、畫面、網路", () -> ui.open(system()));
-            p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
-            p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
-            p.nav("螢幕小時鐘", "看其他 App 時角落的時間", () -> ui.open(clock())).val = () -> conf.clockOn ? Conf.CORNERS[conf.clockCorner] + "・" + conf.clockSize + " sp" : "關";
+            // 遙控器與系統
             p.nav("遙控器按鍵", !Keys.enabled(ui.act) ? "按鍵服務未啟用" : "改綁、防誤入原廠主畫面", () -> ui.open(keys())).val = () -> {
                 int n = Keys.load(ui.act).size();
                 return n == 0 ? "" : "已綁定 " + n + " 個";
             };
             p.nav("網路", null, () -> ui.act.openSettings(Settings.ACTION_WIFI_SETTINGS));
             p.nav("系統設定", null, () -> ui.act.openSettings(Settings.ACTION_SETTINGS));
-            p.nav("進階", "預設主畫面、重新整理 App 清單", () -> ui.open(advanced()));
+            p.nav("進階", "效能、渲染解析度、預設主畫面", () -> ui.open(advanced()));
             p.nav("關於琉璃", null, () -> ui.open(about())).val = () -> ui.act.version();
         });
+    }
+
+    private int carouselIndex(int[] cs) {
+        for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
+        return 1;
     }
 
     // ---------------------------------------------------------------- 螢幕小時鐘
@@ -349,6 +366,13 @@ final class Pages {
     private Launcher.Page advanced() {
         return new Launcher.Page("進階", "不常用、偏技術的項目", p -> {
             p.nav("效能最佳化", "預先編譯成機器碼，操作更順", () -> ui.open(perf()));
+            Conf.Def q = new Conf.Def(null, null, "100%", "75%", "50%");
+            Launcher.Row r = p.add("渲染解析度", "電視跑不順時調低");
+            r.val = () -> q.text(conf.quality);
+            r.adj = (dir, rep) -> {
+                conf.quality = Math.round(q.step(conf.quality, dir, rep));
+                ui.act.applyQuality(conf.quality);
+            };
             p.add("預設主畫面", "開啟系統的主畫面應用程式設定").ok = () -> {
                 ui.closePanel();
                 ui.act.homeSettings();
@@ -471,8 +495,16 @@ final class Pages {
     private Launcher.Page appearance() {
         return new Launcher.Page("外觀", null, p -> {
             p.bright = true;
+            // 背景：樣式、它的參數與時刻、流動、質感
             p.nav("背景樣式", null, () -> ui.open(bgStyle())).val = () -> (conf.bgRandom ? "隨機・" : "") + Backdrop.NAMES[conf.bg];
             if (BgParams.PARS[conf.bg].length > 0) p.nav("背景參數", Backdrop.NAMES[conf.bg] + " 的細部調整", () -> ui.open(bgParams(conf.bg)));
+            p.nav("時光", "會隨時間變化的背景用的時刻", () -> ui.open(timeOfDay())).val = () -> conf.timeFixed < 0 ? "實時" : clock(conf.timeFixed);
+            slider(p, "背景流動", "0 = 靜止", new Conf.Def(null, null, 0f, 4f, 0.25f, 2), () -> conf.flow, v -> conf.flow = v);
+            p.nav("背景質感", "背景模糊、細緻噪點", () -> ui.open(texture())).val = () -> {
+                String t = (conf.bgBlur > 0 ? "模糊 " + conf.bgBlur : "") + (conf.bgBlur > 0 && conf.grain > 0 ? "・" : "") + (conf.grain > 0 ? "噪點 " + Conf.GRAINS[conf.grain] : "");
+                return t.isEmpty() ? "關" : t;
+            };
+            // 顏色
             toggle(p, "自動色彩", "背景顏色跟著焦點上的 App", () -> conf.follow, () -> conf.follow = !conf.follow);
             p.nav("背景顏色", conf.follow ? "選了就固定用這個顏色（自動色彩會關掉）" : "色盤：色相與鮮豔度", () -> {
                 final boolean was = conf.follow;
@@ -489,22 +521,10 @@ final class Pages {
                 };
                 ui.open(pk);
             }).val = () -> "色相 " + Math.round(conf.hue) + "°";
-            slider(p, "背景流動", "0 = 靜止", new Conf.Def(null, null, 0f, 4f, 0.25f, 2), () -> conf.flow, v -> conf.flow = v);
-            p.nav("背景質感", "背景模糊、細緻噪點", () -> ui.open(texture())).val = () -> {
-                String t = (conf.bgBlur > 0 ? "模糊 " + conf.bgBlur : "") + (conf.bgBlur > 0 && conf.grain > 0 ? "・" : "") + (conf.grain > 0 ? "噪點 " + Conf.GRAINS[conf.grain] : "");
-                return t.isEmpty() ? "關" : t;
-            };
+            // 玻璃與邊框
+            p.nav("玻璃樣式", "抽屜、按鈕、側邊設定各自一組", () -> ui.open(glassGroups()));
             p.nav("邊框", "畫面黑框、圓角、往內漸變", () -> ui.open(frame())).val = () ->
                     conf.frameT == 0 && conf.frameR == 0 && conf.frameF == 0 ? "關" : "粗 " + conf.frameT + "・圓 " + conf.frameR + "・漸 " + conf.frameF;
-            p.nav("時光", "會隨時間變化的背景用的時刻", () -> ui.open(timeOfDay())).val = () -> conf.timeFixed < 0 ? "實時" : clock(conf.timeFixed);
-            p.nav("玻璃樣式", "抽屜、按鈕、側邊設定各自一組", () -> ui.open(glassGroups()));
-            Conf.Def q = new Conf.Def(null, null, "100%", "75%", "50%");
-            Launcher.Row r = p.add("渲染解析度", "電視跑不順時調低");
-            r.val = () -> q.text(conf.quality);
-            r.adj = (dir, rep) -> {
-                conf.quality = Math.round(q.step(conf.quality, dir, rep));
-                ui.act.applyQuality(conf.quality);
-            };
         });
     }
 

@@ -61,14 +61,19 @@ final class Geek {
     private final Typeface[] faces;
     // 繪圖執行緒寫、取樣執行緒讀
     volatile long touched;
-    volatile boolean hold;
+    volatile boolean hold, warmAll;
     volatile int fps, bgDiv = 1;
     volatile float frameMs, u = 2f;
     volatile String gpuName = "";
     // 取樣執行緒寫、繪圖執行緒讀（換圖要拿 lock）
     final Object lock = new Object();
     Bitmap front;
+    /** front 畫的是哪個模式（拿 lock 讀）：換模式時主畫面等到對的那一張才換上去。 */
+    int frontMode;
     volatile int seq;
+    private final Object wake = new Object();
+    private boolean poked;
+    private int painted, painting;
     private Bitmap back;
     private Thread sampler, pinger;
 
@@ -108,17 +113,38 @@ final class Geek {
         return SystemClock.uptimeMillis() - touched < 1500;
     }
 
+    /** 換模式時叫醒取樣執行緒：不等它睡完那一輪，新模式的第一張馬上畫。 */
+    void poke() {
+        synchronized (wake) {
+            poked = true;
+            wake.notifyAll();
+        }
+    }
+
     private void loop() {
         while (true) {
             try {
                 int m = mode;
-                Thread.sleep(m == GEEK ? 1000 : 400);
+                synchronized (wake) {
+                    if (!poked && m == painted) wake.wait(m == GEEK ? 1000 : 400);
+                    poked = false;
+                }
+                m = mode;
+                // 剛換模式：這一張一定要畫（即使面板開著、資料還沒變），否則主畫面只剩卡片的框
+                boolean fresh = m != painted;
                 // 沒人看（不在前景、不在主畫面）就不取樣；開關抽屜、面板的那一秒也不更新
-                if (!watched() || hold) continue;
+                if (!watched()) {
+                    Thread.sleep(300);
+                    continue;
+                }
+                if (hold && !fresh) continue;
+                if (warmAll) fin.touch();      // 輪播：行情先抓著，輪到金融圈時不用從「讀取中」開始
+                painting = m;
                 if (m == GEEK) {
                     infoKey = -1;
                     sample();
                     paint();
+                    painted = m;
                     continue;
                 }
                 // 其他模式：資料或分鐘變了才重畫
@@ -131,10 +157,11 @@ final class Geek {
                 if (m == FINANCE) fin.touch();
                 Weather.Now w = wx;
                 long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L;
-                if (key == infoKey) continue;
+                if (key == infoKey && !fresh) continue;
                 infoKey = key;
                 if (m == WEATHER) paintWeather(w);
                 else paintFinance();
+                painted = m;
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable e) {
@@ -373,6 +400,7 @@ final class Geek {
         synchronized (lock) {
             back = front;
             front = b;
+            frontMode = painting;
             seq++;
         }
     }

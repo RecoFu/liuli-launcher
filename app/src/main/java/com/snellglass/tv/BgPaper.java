@@ -424,7 +424,7 @@ final class BgPaper {
 
     // ---------------------------------------------------------------- 融球
 
-    private static final int MB = 13;
+    private static final int MB = 14;
     private final float[] bx = new float[MB], by = new float[MB], bR2 = new float[MB], bc = new float[MB * 3];
     private int bn;
     private float fF, fR, fG, fB, fGx, fGy;
@@ -486,7 +486,7 @@ final class BgPaper {
      */
     private void metaballs() {
         final float W = b.W, H = b.H;
-        final int count = Math.max(1, Math.min(MB - 1, Math.round(b.par(0))));
+        final int count = Math.max(1, Math.min(MB - 2, Math.round(b.par(0))));
         final float size = b.par(1), follow = b.par(2), spread = b.par(3);
         final double t = b.at * 0.12 + 500.0;
         final float grow = 1f + 0.06f * b.pulse;
@@ -504,13 +504,30 @@ final class BgPaper {
             bn++;
         }
         if (follow > 0.01f) {
-            bx[bn] = b.fx * W;
-            by[bn] = b.fy * H;
-            float rad = H * 0.13f * follow * grow / 0.606f;
+            // 焦點的球：自己會呼吸、在焦點附近慢慢晃、顏色隨位置與時間偏移；旁邊帶一顆小球繞著它，時而融進去時而分開
+            final double ft = b.at;
+            float breathe = 1f + 0.10f * (float) Math.sin(ft * 0.55) + 0.05f * (float) Math.sin(ft * 0.93 + 1.7);
+            float fxp = b.fx * W + H * 0.022f * (float) Math.sin(ft * 0.41 + 0.6);
+            float fyp = b.fy * H + H * 0.022f * (float) Math.sin(ft * 0.33 + 2.1);
+            float rad = H * 0.13f * follow * grow * breathe / 0.606f;
+            float fh = (b.fx - 0.5f) * 70f * spread + 18f * (float) Math.sin(ft * 0.21);
+            bx[bn] = fxp;
+            by[bn] = fyp;
             bR2[bn] = rad * rad;
-            gl(c1, 0f, 0.6f, 0.72f);
+            gl(c1, fh, 0.6f, 0.72f);
             System.arraycopy(c1, 0, bc, bn * 3, 3);
             bn++;
+            if (bn < MB) {
+                double oa = ft * 0.36;
+                float od = rad * 0.606f * (1.15f + 0.55f * (float) Math.sin(ft * 0.27 + 0.9));
+                float orad = rad * (0.42f + 0.08f * (float) Math.sin(ft * 0.7));
+                bx[bn] = fxp + od * (float) Math.cos(oa);
+                by[bn] = fyp + od * 0.8f * (float) Math.sin(oa);
+                bR2[bn] = orad * orad;
+                gl(c1, fh + 34f * spread, 0.7f, 0.66f);
+                System.arraycopy(c1, 0, bc, bn * 3, 3);
+                bn++;
+            }
         }
         b.mode(Backdrop.BLEND);
         final float g = H / 45f;
