@@ -330,7 +330,8 @@ final class Launcher {
     private final Txt fpsTxt = new Txt(10f, 0), lunarTxt = new Txt(13f, 0);
     Almanac alm = new Almanac();
     // 簡潔模式：介面收起來只剩時間與天氣；一個看不見的點像待機標誌慢慢彈來彈去，背景跟著它流動、撞到邊緣換色
-    private static final float[] SCRIM = {0f, 0.25f, 0.45f, 0.65f};
+    private static final float FULL_DIM = 0.55f, SIDE_DIM = 0.50f;      // 全頁（農民曆、天氣）與設定面板的玻璃壓暗：字優先
+    private static final float[] SCRIM ={0f, 0.25f, 0.45f, 0.65f};
     private boolean minimal, bounced;
     private float minT, idleT, driftT, bpx, bpy, bvx, bvy, revealT = -1f;
     private int swallow;
@@ -1484,6 +1485,9 @@ final class Launcher {
         fullG.cx = W * 0.5f;
         fullG.cy = H * 0.5f;
         fullG.alpha = Math.min(1f, fo * 2.5f);
+        // 壓暗乘進那一組模糊圖的調色矩陣：GPU 不多做事。抽屜和全頁同一組，全頁開著才壓
+        r.groupGain[Conf.DRAWER] = 1f - FULL_DIM * (full != null ? fo : 0f);
+        r.groupGain[Conf.SIDE] = 1f - SIDE_DIM;
         if (fullG.visible && fo > 0.995f && conf.glass[Conf.DRAWER][Conf.G_FROST] > 0.999f) {
             r.opaque[0] = 0f;
             r.opaque[1] = 0f;

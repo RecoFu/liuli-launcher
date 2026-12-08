@@ -116,6 +116,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private boolean skipBg;
     /** 背景貼到螢幕時的亮度（面板後面的壓暗、簡潔模式的微光都併在這一趟，不另外蓋一層半透明的黑）。 */
     float bgGain = 1f;
+    /** 每組玻璃的亮度倍率（1 不變）：併進調色矩陣。 */
+    final float[] groupGain = {1f, 1f, 1f, 1f, 1f, 1f};
     private float wallGain = 1f;
     int bgDiv = 1;
     private int bgPhase, bigFrames;
@@ -754,6 +756,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             float rc = keep * (1f - sat) + ta * (0.4f * tintC[row] - 0.12f);
             for (int col = 0; col < 3; col++) colorM[col * 3 + row] = rc * lumaW[col] + (row == col ? keep * sat : 0f);
             colorOff[row] = 0.72f * ta * tintC[row];
+        }
+        float gk = groupGain[group];
+        if (gk != 1f) {
+            for (int i = 0; i < 9; i++) colorM[i] *= gk;
+            for (int i = 0; i < 3; i++) colorOff[i] *= gk;
         }
     }
 
