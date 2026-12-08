@@ -125,6 +125,7 @@ final class Launcher {
         }
 
         void kick(int dx, int dy, float amount) {
+            kx.set(300f, 0.5f);
             kx.v += dx * amount;
             ky.v += dy * amount;
         }
@@ -726,6 +727,16 @@ final class Launcher {
             }
             return;
         }
+        if (moving) {             // 移動常用 App：左右鍵直接搬，其他任何鍵＝放好
+            if (!down) return;
+            int mdx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
+            if (mdx != 0) moveDock(mdx);
+            else if (repeat == 0) {
+                moving = false;
+                swallow = code;
+            }
+            return;
+        }
         boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
         if (ok) {
             if (down && repeat == 0) {
@@ -1050,6 +1061,53 @@ final class Launcher {
         }
     }
 
+    /** 正在主畫面上搬常用 App 的位置（選單關掉，看得到整排）。 */
+    private boolean moving;
+
+    /** 從長按選單的「移動位置」進來：關掉選單，焦點留在那張磚上，左右鍵搬、確定或返回放好。 */
+    void startMove(Apps.App a) {
+        closePanel();
+        int i = dock.indexOf(a);
+        if (i < 0) return;
+        zone = DOCK;
+        dockSel = i;
+        moving = true;
+    }
+
+    /** 把焦點上的常用 App 往左（-1）或往右（+1）搬一格：兩張磚互換，各自從原來的位置滑過去。 */
+    private void moveDock(int dir) {
+        int di = dockSel, dj = di + dir;
+        if (zone != DOCK || di < 0 || di >= dock.size()) {
+            moving = false;
+            return;
+        }
+        if (dj < 0 || dj >= dock.size()) {       // 已經在最邊上：彈一下
+            dockItems.get(di).kick(dir, 0, 90f);
+            return;
+        }
+        int ci = conf.dock.indexOf(dock.get(di).pkg), cj = conf.dock.indexOf(dock.get(dj).pkg);
+        if (ci < 0 || cj < 0) return;
+        java.util.Collections.swap(conf.dock, ci, cj);
+        java.util.Collections.swap(dockItems, di, dj);      // 焦點的放大、亮度跟著那張磚走
+        conf.save();
+        rebuildLists();
+        Item a = dockItems.get(dj), b = dockItems.get(di);
+        a.kx.set(300f, 1f);
+        b.kx.set(300f, 1f);
+        a.kx.x += (di - dj) * DOCK_PITCH;
+        b.kx.x += (dj - di) * DOCK_PITCH;
+    }
+
+    /** 除錯：直接開焦點那個常用 App 的長按選單／直接進入移動（不經按鍵，免得誤開 App）。 */
+    void dbgAppMenu(boolean move) {
+        closePanel();
+        if (dock.isEmpty()) return;
+        zone = DOCK;
+        dockSel = Math.max(0, Math.min(dock.size() - 1, dockSel));
+        if (move) startMove(dock.get(dockSel));
+        else longPress();
+    }
+
     private void longPress() {
         if (!stack.isEmpty()) return;
         if (zone == SRC) {               // 長按訊號源：選要顯示哪幾個
@@ -1294,6 +1352,7 @@ final class Launcher {
             minute = -1;          // 下一格把時間、日期寫回來
         }
         boolean panel = !stack.isEmpty();
+        if (moving && (zone != DOCK || panel || minimal || drawerOpen || full != null)) moving = false;
         // 簡潔模式：閒置夠久自動進入
         if (!minimal && conf.idle > 0 && !panel && !drawerOpen && full == null) {
             idleT += dt;
@@ -2009,7 +2068,7 @@ final class Launcher {
             text(appName, cx - appName.w * 0.5f, 398f, al * it.fa);
         }
         // 底下的提示：常用列是空的時候說明怎麼加
-        hint.set(dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
+        hint.set(moving ? "◀ ▶　移動位置　　確定：放好" : dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
         if (zone == DOCK || dock.isEmpty()) {
             prep(hint);
             text(hint, DW * 0.5f - hint.w * 0.5f, barMode() != 0 ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列

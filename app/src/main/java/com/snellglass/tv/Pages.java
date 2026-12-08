@@ -964,16 +964,7 @@ final class Pages {
             final int at = conf.dock.indexOf(a.pkg);
             if (at >= 0) {
                 if (fromDock) {
-                    Launcher.Row mv = p.add("移動位置", "左右鍵移動");
-                    mv.val = () -> (conf.dock.indexOf(a.pkg) + 1) + " / " + conf.dock.size();
-                    mv.adj = (dir, rep) -> {
-                        int i = conf.dock.indexOf(a.pkg), j = i + dir;
-                        if (i < 0 || j < 0 || j >= conf.dock.size()) return;
-                        conf.dock.set(i, conf.dock.get(j));
-                        conf.dock.set(j, a.pkg);
-                        conf.save();
-                        ui.rebuildLists();
-                    };
+                    p.add("移動位置", "回到主畫面用左右鍵搬，確定放好").ok = () -> ui.startMove(a);
                 }
                 p.add("從常用移除", null).ok = () -> {
                     conf.dock.remove(a.pkg);
