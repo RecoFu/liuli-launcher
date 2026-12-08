@@ -32,6 +32,7 @@ final class Backdrop {
     static final double TAU = Math.PI * 2;
     static final int VSZ = 8;                 // x, y, r, g, b, a（預乘）, u, v
     static final int MAXV = 60000, MAXI = 200000;
+    private static final int DRAW_MAX = 21000;      // 一個繪圖呼叫最多幾個索引（3 的倍數）
     static final int CIRC = 256;
     static final float[] COS = new float[CIRC], SIN = new float[CIRC];
 
@@ -524,8 +525,11 @@ final class Backdrop {
                     GLES20.glUniform3f(p.u("uAdd"), auxTint[0], auxTint[1], auxTint[2]);
                 }
             }
-            ib.position(start);
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES, end - start, GLES20.GL_UNSIGNED_SHORT, ib);
+            // 一次不要送太多：PowerVR 的驅動（Realtek 的電視）一個呼叫超過幾萬個索引會在驅動裡當掉（特魯謝緞帶一批十萬個）
+            for (int at = start; at < end; at += DRAW_MAX) {
+                ib.position(at);
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, Math.min(DRAW_MAX, end - at), GLES20.GL_UNSIGNED_SHORT, ib);
+            }
         }
         GLES20.glDisableVertexAttribArray(2);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
