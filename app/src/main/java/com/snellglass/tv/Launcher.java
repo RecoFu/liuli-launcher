@@ -1129,6 +1129,8 @@ final class Launcher {
     private void homeMove(int dx, int dy) {
         if (zone == DOCK && dy > 0) { openDrawer(); return; }
         Item cur = focusItem();
+        // 最上面那一排（時間、天氣、網路）按上：進入簡潔模式。時間和天氣比網路鈕低一點點，照位置找會跳到網路鈕上
+        if (dy < 0 && zone == TOP && (cur == clockI || cur == weatherI || cur == netI)) { enterMinimal(); return; }
         if (cur == null) {
             zone = TOP;
             topSel = 0;
@@ -1856,8 +1858,10 @@ final class Launcher {
         // 跟訊號源膠囊同一個道理：沒選中的圓鈕不用真玻璃，畫一張烘好的霧面圓片
         if (netI.fa < 0.02f) netG.visible = false;
         if (gearI.fa < 0.02f) gearG.visible = false;
+        if (rocketI.fa < 0.02f) rocketG.visible = false;
         netG.alpha = home * netI.fa;
         gearG.alpha = home * gearI.fa;
+        rocketG.alpha = home * rocketI.fa;
         if (roundTex == null || roundTex.epoch != r.epoch) {
             int rn = Math.round(44f * u);
             Bitmap rb = Bitmap.createBitmap(rn, rn, Bitmap.Config.ARGB_8888);
@@ -1874,6 +1878,7 @@ final class Launcher {
         }
         netG.haze = 0.14f * netI.fa;
         gearG.haze = 0.14f * gearI.fa;
+        rocketG.haze = 0.14f * rocketI.fa;
         clockG.haze = weatherG.haze = 0.04f;
         float rd = conf.glass[Conf.DRAWER][Conf.G_RADIUS] * r.dpr, rs = conf.glass[Conf.SIDE][Conf.G_RADIUS] * r.dpr;
         drawerG.visible = drawerVisible;
