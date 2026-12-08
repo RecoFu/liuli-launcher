@@ -1,8 +1,10 @@
-# 琉璃 Launcher — next
+# 琉璃 Launcher
 
-琉璃重構用的新引擎分支。這個分支和 `main` 沒有共同歷史：不沿用舊程式碼，只參考舊版，把要的功能慢慢移植進來。
+給 Google TV／Android TV 的主畫面。這是 2.x：新引擎（純 Java ＋ OpenGL ES 2.0，畫面上只有一個 GL 圖層），最低 Android 5.0。
 
-目前是一個測試用的 Android TV app（`com.snellglass.tv`，可以和琉璃並存）：一塊液態玻璃在背景上像 DVD 待機畫面一樣彈跳，右邊的設定面板用遙控器上下選項目、左右改數值。
+- 正式版（GitHub Releases 的 `v2.x`）套件名稱是 `tw.liuli.launcher`，和 1.x 同一把簽章、版本號接著數，可以直接蓋過 1.3.1 更新。
+- 1.x（Kotlin／Compose，最後一版 1.3.1）留在 [`legacy-1.x`](https://github.com/candy999/liuli-launcher/tree/legacy-1.x) 分支，不再更新；Android 5–7 的舊版在 `android5` 分支。
+- 2.x 沒有沿用 1.x 的程式碼，只把功能照著重新寫進新引擎。本機沒有簽章金鑰時建出來的是測試版（`com.snellglass.tv`），可以和正式版並存。
 
 ## 做法
 
@@ -20,4 +22,4 @@
 
 - 玻璃的折射、色散、打光模型移植自 [snell-glass](https://www.npmjs.com/package/snell-glass)（MIT License）。
 - 網格漸層的做法出自 [Paper Shaders](https://shaders.paper.design) 的 mesh-gradient（Apache License 2.0）。
-- 背景樣式的外觀參照琉璃 Launcher `main` 分支的同名背景重新寫成。
+- 背景樣式的外觀參照琉璃 Launcher 1.x（`legacy-1.x` 分支）的同名背景重新寫成。
