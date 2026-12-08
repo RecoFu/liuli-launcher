@@ -108,7 +108,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private Tex white;
     private Target q1, scene;
     // 換背景樣式時的交叉淡化：舊樣式的最後一格留在 sceneOld（凍結），淡出在新樣式上面
-    private Target sceneOld;
+    private Target sceneOld, sceneBack;
+    private int backBands;
     private int lastBg = -1;
     private float xf;
     private boolean captureWall;
@@ -215,6 +216,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         q1 = scene = null;
         d4 = d8 = d16 = bbTmp = bb = null;
         sceneOld = null;
+        sceneBack = null;
         xf = 0f;
         for (int i = 0; i < qb.length; i++) qb[i] = null;
         backdrop.init(this);
@@ -365,6 +367,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 if (ui.takePulse()) backdrop.pulseRaw = 1f;
                 backdrop.palette(ui.tHue, ui.tSat, bgDt);
                 backdrop.hostFps = fps;
+                backdrop.forceFull = xf > 0f;
                 backdrop.update(bgStyle, bgDt, ws, ui.bgHue, ui.bgX, ui.bgY, ui.takeBounce());
                 bgDt = 0f;
             }
@@ -417,7 +420,25 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             drawWall(-1f);
             identMatrix();
         }
-        if (!wallBg && !skipBg) {
+        final boolean banded = !wallBg && !skipBg && !wallStyle && backdrop.warpBanded() && sceneStyle == bgStyle && sceneEpoch == epoch;
+        if (!banded) {
+            backBands = 0;
+            backdrop.warpBand = 0;
+        }
+        if (banded) {
+            // 扭曲色帶的細網格一格只算得完一條橫帶：畫在背後那一張，五條都齊了才跟 scene 對調。
+            // 畫面上永遠是完整的一張（每秒更新十二次；色帶本身動得很慢），顏色在變也不會出現接縫
+            sceneBack = target(sceneBack, W, H);
+            bind(sceneBack);
+            backdrop.draw(-1f);
+            backBands++;
+            if (backdrop.warpCycleDone()) {
+                if (backBands >= 5) {
+                    Target t = scene; scene = sceneBack; sceneBack = t;
+                }
+                backBands = 5;
+            }
+        } else if (!wallBg && !skipBg) {
             bind(scene);
             if (wallStyle) {
                 wallMatrix();

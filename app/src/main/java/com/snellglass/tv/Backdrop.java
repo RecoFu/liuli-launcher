@@ -131,9 +131,22 @@ final class Backdrop {
     private static final int FGX = 320, FGY = 180, BANDS = 5;
     private FloatBuffer fgVb;
     private ShortBuffer fgIb;
-    private final byte[] warpPrev = new byte[256 * 3];
     private float warpP2 = Float.NaN, warpP3;
-    private int warpStable, warpBand;
+    private int warpStable;
+    int warpBand;
+    /** 這一格一定要整張重畫（樣式交叉淡化中：舊畫面每格疊在新畫面上，新畫面不能只更新一條）。 */
+    boolean forceFull;
+
+    /** 扭曲色帶這一格是不是只畫一條橫帶（要畫在背後那一張上）。 */
+    boolean warpBanded() {
+        return style == WARP && warpStable > 0 && !forceFull;
+    }
+
+    /** 剛畫完的是不是一輪的最後一條。 */
+    boolean warpCycleDone() {
+        return warpBand % BANDS == 0;
+    }
+
 
     private static final float[] EXPN = new float[2049];
 
@@ -407,13 +420,14 @@ final class Backdrop {
                 toned(o, o);
                 for (int c = 0; c < 3; c++) warpLut[i * 3 + c] = (byte) Math.round(255f * Math.max(0f, Math.min(1f, o[c])));
             }
-            setLut(warpLut, 256, 1);
             // 顏色或扭曲的強度還在變：整張一起更新（粗網格）；都不變了才換成細網格分帶更新
-            boolean same = mgT[2] == warpP2 && mgT[3] == warpP3 && java.util.Arrays.equals(warpLut, warpPrev);
+            // 只有扭曲的強度在變（拉滑桿）才整張用粗網格重畫。顏色在變不算：細網格分帶畫在背後那一張，
+            // 五條都畫完才換上來（見 GlassRenderer），色表一輪只換一次，所以畫面上不會有帶與帶顏色不同的接縫
+            boolean same = mgT[2] == warpP2 && mgT[3] == warpP3;
             warpStable = same ? warpStable + 1 : 0;
+            if (!warpBanded() || warpBand % BANDS == 0) setLut(warpLut, 256, 1);
             warpP2 = mgT[2];
             warpP3 = mgT[3];
-            System.arraycopy(warpLut, 0, warpPrev, 0, warpLut.length);
         } else {
             vn = 0;
             in = 0;
@@ -460,7 +474,7 @@ final class Backdrop {
                 GLES20.glUniform2fv(gp.u("uP"), 5, mgP, 0);
                 GLES20.glUniform3fv(gp.u("uC"), 5, mgC, 0);
             }
-            if (warp && warpStable > 0) {
+            if (warp && warpBanded()) {
                 // 細網格：這一格只重畫一條橫帶，其餘沿用貼圖裡上一次畫的（色帶動得很慢，帶與帶之間差不到一個像素）
                 int rows = FGY / BANDS, band = warpBand++ % BANDS;
                 fgVb.position(0);
