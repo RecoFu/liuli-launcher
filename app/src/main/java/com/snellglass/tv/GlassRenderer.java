@@ -94,7 +94,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     // 細緻噪點：一張 256×256 的雜訊貼圖平鋪，在背景貼到螢幕的同一趟加上去
     private int grainTex, grainLevel = -1, grainEpoch = -1;
     private boolean wallGrain;
-    private Prog texProg, meshProg, meshFrostProg, innerProg, innerFrostProg, innerMixProg, innerFastProg, blurProg, sprProg, frostProg;
+    private Prog texMixProg, texProg, meshProg, meshFrostProg, innerProg, innerFrostProg, innerMixProg, innerFastProg, blurProg, sprProg, frostProg;
     private static final float[] IDENT = {1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f};
     private final float[] colorOff = new float[3];
     /** 介面每格填：一塊完全不透明的矩形（像素，x y w h；w ≤ 0 表示沒有），背景不必貼到那裡。 */
@@ -160,6 +160,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         String meshVert = asset("mesh.vert"), meshFrag = asset("mesh.frag");
         String[] meshAttrs = {"aPos", "aUvR", "aUvG", "aUvB", "aUvS", "aOv", "aFc"};
         texProg = program(asset("tex.vert"), asset("tex.frag"), "aPos", "aUv");
+        texMixProg = program(asset("tex.vert"), "#define MIX\n" + asset("tex.frag"), "aPos", "aUv");
         texGrainProg = program("#define GRAIN\n" + asset("tex.vert"), "#define GRAIN\n" + asset("tex.frag"), "aPos", "aUv");
         shadeProg = program(asset("shade.vert"), asset("shade.frag"), "aPos", "aA");
         meshProg = program(meshVert, meshFrag, meshAttrs);
@@ -198,7 +199,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         wallHue = ui.tHue;
         wallSat = ui.tSat;
         wallJob = null;
-        wallSwap = 0;
+        wallOldTex = 0;
+        wallFade = 0f;
         Bitmap wall = WallBitmap.make(wallSize, wallHue, wallSat);
         wallTex = texture(wall, true);
         wall.recycle();
@@ -299,7 +301,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         final boolean wallStyle = bgStyle == Backdrop.WALL;
         final int blurLv = conf.bgBlur;
         // 海報牆平常直接從那張大貼圖取樣；開了背景模糊就跟其他樣式一樣先畫進 scene
-        final boolean wallBg = wallStyle && blurLv == 0;
+        if (wallStyle) wallColor(dt);
+        else if (!wallBusy) wallBufs = null;
+        // 換色淡化途中也走 scene：新舊兩張先在 scene 裡混好，玻璃取樣到的才會跟背景一起漸變
+        final boolean wallBg = wallStyle && blurLv == 0 && wallFade <= 0f;
         if (bgStyle != lastBg) {
             xf = 0f;
             captureWall = false;
@@ -321,8 +326,6 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         } else if (xf > 0f) {
             xf = Math.max(0f, xf - dt / 0.7f);
         }
-        if (wallStyle) wallColor();
-        else if (!wallBusy) wallBufs = null;
         if (wallBg) {
             wallMatrix();
         } else {
@@ -404,17 +407,14 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             drawWall(-1f);
             identMatrix();
         }
-        if (wallSwap != 0) {       // 海報牆換色：舊的拍完了（或剛好換了樣式不必拍），換上新貼圖
-            GLES20.glDeleteTextures(1, new int[]{wallTex}, 0);
-            wallTex = wallSwap;
-            wallSwap = 0;
-        }
         if (!wallBg && !skipBg) {
             bind(scene);
             if (wallStyle) {
                 wallMatrix();
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex);
+                wallMix = wallFade > 0f && wallOldTex != 0;      // 換色途中：新舊兩張在同一趟裡混（兩次取樣、一次填色）
                 drawWall(-1f);
+                wallMix = false;
                 identMatrix();
             } else {
                 backdrop.draw(-1f);
@@ -536,7 +536,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private boolean wallBusy;
     private volatile WallJob wallReady;
     private WallJob wallJob;
-    private int wallSwap;
+    private int wallOldTex;
+    private float wallFade;
+    private static final float WALL_FADE_S = 1.8f;
+
+    private boolean wallMix;
     private java.nio.ByteBuffer[] wallBufs;       // 留著重複用（一次約 21MB）；離開海報牆時放掉
 
     private static final class WallJob {
@@ -545,7 +549,14 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         int epoch, tex, level, row;
     }
 
-    private void wallColor() {
+    private void wallColor(float dt) {
+        if (wallFade > 0f) {
+            wallFade -= dt / WALL_FADE_S;
+            if (wallFade <= 0f && wallOldTex != 0) {
+                GLES20.glDeleteTextures(1, new int[]{wallOldTex}, 0);
+                wallOldTex = 0;
+            }
+        }
         WallJob j = wallReady;
         if (j != null) {
             wallReady = null;
@@ -586,11 +597,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                     }
                 }
                 if (j.level >= j.sz.length) {
-                    // 傳完了：這一格稍後把舊的海報牆拍進 sceneOld（淡出用），拍完才換貼圖
-                    sceneOld = target(sceneOld, W, H);
-                    captureWall = true;
-                    wallSwap = j.tex;
-                    xf = 1f;
+                    // 傳完了：換上新貼圖，舊的那張留著，用同一個位置疊在上面慢慢淡出（兩張圖案一樣、只差顏色，對齊了就不會有疊影）
+                    if (wallOldTex != 0) GLES20.glDeleteTextures(1, new int[]{wallOldTex}, 0);
+                    wallOldTex = wallTex;
+                    wallTex = j.tex;
+                    wallFade = 1f;
                     wallJob = null;
                     wallBusy = false;
                 }
@@ -1223,8 +1234,15 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         wallPos.put(wallPosA).position(0);
         wallUv.position(0);
         wallUv.put(wallUvA).position(0);
-        Prog tp = wallGrain ? texGrainProg : texProg;
+        Prog tp = wallMix ? texMixProg : wallGrain ? texGrainProg : texProg;
         GLES20.glUseProgram(tp.id);
+        if (wallMix) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallOldTex);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glUniform1i(tp.u("uOld"), 2);
+            GLES20.glUniform1f(tp.u("uMix"), wallFade * wallFade * (3f - 2f * wallFade));
+        }
         GLES20.glUniform1i(tp.u("uWall"), 0);
         GLES20.glUniform1f(tp.u("uGain"), wallGain);
         if (wallGrain) {
