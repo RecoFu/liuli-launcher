@@ -156,7 +156,8 @@ final class Geek {
                 feeds.touch();
                 if (m == FINANCE) fin.touch();
                 Weather.Now w = wx;
-                long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L;
+                long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L
+                        + (m == WEATHER && alertRoll ? System.currentTimeMillis() / ROLL_MS * 13L : 0L);
                 if (key == infoKey && !fresh) continue;
                 infoKey = key;
                 if (m == WEATHER) paintWeather(w);
@@ -433,6 +434,11 @@ final class Geek {
         t(name, cx[i] + cw[i] - 14f - w, top, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
     }
 
+    /** 「6 小時 46 分」這種寫法（不用 6:46，會被看成幾點幾分）。 */
+    private static String words(long min) {
+        return min >= 48 * 60 ? min / 1440 + " 天" : min >= 60 ? min / 60 + " 小時 " + min % 60 + " 分" : min + " 分";
+    }
+
     private static String left(long min) {
         return min >= 48 * 60 ? min / 1440 + " 天" : min / 60 + ":" + String.format(Locale.US, "%02d", min % 60);
     }
@@ -498,13 +504,26 @@ final class Geek {
         long[] us = session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60, false);
         String[] dv = fin.exDiv;
         boolean hasDv = dv != null && dv.length > 0;
-        head(cx[3], cw[3], "台股", hasDv ? "除息" : tw[0] == 1 ? "開盤中" : "休市", left(tw[1]), tw[0] == 1 ? "後收盤" : "後開盤", false);
-        line("美股 " + left(us[1]) + (us[0] == 1 ? " 後收盤" : " 後開盤"), 3, us[0] == 1 ? SOFT : FAINT, 0f);
-        if (hasDv) {
-            float mw = cw[3] * 0.5f;
-            t(dv[0], cx[3] + cw[3] - 10f, 20f, 9f, 0, SOFT, Paint.Align.RIGHT, mw);
-            if (dv.length > 1) t(dv[1], cx[3] + cw[3] - 10f, 32f, 9f, 0, FAINT, Paint.Align.RIGHT, mw);
+        // 抬頭直接寫現在開著還是休市；大字是「還有多久」，數字大、單位小，後面接「後開盤／後收盤」
+        float hx = cx[3] + 10f + t("台股", cx[3] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+        t(tw[0] == 1 ? "開盤中" : "休市", hx + 6f, 6.5f, 9f, 0, tw[0] == 1 ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+        // 最近一筆除息放右上角，前面標明「除息」
+        if (hasDv) t("除息 " + dv[0] + " 元", cx[3] + cw[3] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[3] - (hx - cx[3]) - 38f);
+        float px = cx[3] + 10f;
+        long mins = tw[1];
+        if (mins >= 48 * 60) {
+            px += t(String.valueOf(mins / 1440), px, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f) + 2f;
+            px += t("天", px, 30f, 10f, 0, SOFT, Paint.Align.LEFT, 0f) + 3f;
+        } else {
+            if (mins >= 60) {
+                px += t(String.valueOf(mins / 60), px, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f) + 2f;
+                px += t("小時", px, 30f, 10f, 0, SOFT, Paint.Align.LEFT, 0f) + 3f;
+            }
+            px += t(String.valueOf(mins % 60), px, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f) + 2f;
+            px += t("分", px, 30f, 10f, 0, SOFT, Paint.Align.LEFT, 0f) + 3f;
         }
+        t(tw[0] == 1 ? "後收盤" : "後開盤", px + 2f, 30f, 10f, 0, FAINT, Paint.Align.LEFT, 0f);
+        line("美股 " + words(us[1]) + (us[0] == 1 ? "後收盤" : "後開盤"), 3, us[0] == 1 ? SOFT : FAINT, 0f);
         // 5. 加密貨幣
         q = fin.btc;
         head(cx[4], cw[4], "比特幣", "24 小時", q == null ? "—" : String.format(Locale.US, "%,.0f", q.last), "USD", false);
@@ -549,6 +568,12 @@ final class Geek {
         P.setColor(0xF0FFFFFF);
         c.drawPath(path, P);
     }
+
+    private static final long ROLL_MS = 3500L;
+    private final java.util.ArrayList<String> alLines = new java.util.ArrayList<>();
+    private final java.util.ArrayList<Boolean> alHead = new java.util.ArrayList<>();
+    /** 特報超過兩行：資訊列要每 3.5 秒重畫一次來捲動。 */
+    private volatile boolean alertRoll;
 
     private void paintWeather(Weather.Now w) {
         Bitmap b = begin();
@@ -613,12 +638,36 @@ final class Geek {
         boolean stale = feeds.alertsAt > 0 && SystemClock.elapsedRealtime() - feeds.alertsAt > 20 * 60_000L;
         t("特報", cx[4] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
         t(al == null ? "讀取中" : stale ? "資料過期" : al.length > 1 ? "共 " + al.length + " 則" : "防災示警", cx[4] + cw[4] - 10f, 6.5f, 9f, 0, stale ? GOLD : FAINT, Paint.Align.RIGHT, 0f);
+        if (al == null || al.length == 0) alertRoll = false;
         if (al == null || al.length == 0) {
             t(al == null ? "—" : "目前沒有特報", cx[4] + 10f, 22f, 11f, 0, al == null ? FAINT : WHITE, Paint.Align.LEFT, cw[4] - 20f);
             t("颱風、豪雨、地震等警特報會顯示在這裡", cx[4] + 10f, 40f, 9f, 0, FAINT, Paint.Align.LEFT, cw[4] - 20f);
         } else {
-            t(al[0], cx[4] + 10f, 22f, 11f, 0, GOLD, Paint.Align.LEFT, cw[4] - 20f);
-            if (al.length > 1) t(al[1], cx[4] + 10f, 40f, 9f, 0, SOFT, Paint.Align.LEFT, cw[4] - 20f);
+            // 每則依卡片寬度折行；超過兩行就每 3.5 秒往下捲一行、循環（每則的第一行金色，續行白色）
+            TP.setTypeface(faces[0]);
+            TP.setTextSize(10.5f * s);
+            final float maxW = (cw[4] - 20f) * s;
+            alLines.clear();
+            alHead.clear();
+            for (String a : al) {
+                if (a == null) continue;
+                a = a.trim();
+                boolean lead = true;
+                while (!a.isEmpty() && alLines.size() < 60) {
+                    int k = Math.max(1, TP.breakText(a, true, maxW, null));
+                    alLines.add(a.substring(0, k));
+                    alHead.add(lead);
+                    lead = false;
+                    a = a.substring(k).trim();
+                }
+            }
+            int ln = alLines.size();
+            alertRoll = ln > 2;
+            int off = alertRoll ? (int) (System.currentTimeMillis() / ROLL_MS % ln) : 0;
+            for (int k = 0; k < Math.min(2, ln); k++) {
+                int q = (off + k) % ln;
+                t(alLines.get(q), cx[4] + 10f, 22f + k * 15f, 10.5f, 0, alHead.get(q) ? GOLD : SOFT, Paint.Align.LEFT, 0f);
+            }
         }
         commit(b);
     }

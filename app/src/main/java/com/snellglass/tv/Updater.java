@@ -66,7 +66,7 @@ final class Updater {
             case AVAILABLE: return highlight != null ? highlight : "目前 " + current + "・更新後設定都會保留";
             case INSTALLING: return stalled ? "系統畫面沒有出現？按確定重新開啟" : !canInstall(c) ? "第一次會先請你允許琉璃安裝 App，允許後按返回，再按「安裝」" : "安裝完成後琉璃會自動重新開啟，設定都會保留";
             case ERROR: return message;
-            default: return official(c) ? "目前 " + current + "・只在你按下時檢查正式版，不會自動更新" : "目前 " + current + "・本機測試版，不能從這裡更新";
+            default: return official(c) ? "目前 " + current + "・只在你按下時檢查正式版，不會自動更新" : "目前 " + current + "・本機建置，不能從這裡更新";
         }
     }
 
@@ -95,7 +95,7 @@ final class Updater {
         if (!official(c)) {
             state = ERROR;
             canRetry = false;
-            message = "這是本機測試版（" + c.getPackageName() + "），簽章與正式版不同，不能從這裡更新";
+            message = "這是本機建置的版本（" + c.getPackageName() + "），簽章與正式版不同，不能從這裡更新";
             return;
         }
         if (state == CHECKING) return;

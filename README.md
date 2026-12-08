@@ -4,7 +4,7 @@
 
 - 正式版（GitHub Releases 的 `v2.x`）套件名稱是 `tw.liuli.launcher`，和 1.x 同一把簽章、版本號接著數，可以直接蓋過 1.3.1 更新。
 - 1.x（Kotlin／Compose，最後一版 1.3.1）留在 [`legacy-1.x`](https://github.com/candy999/liuli-launcher/tree/legacy-1.x) 分支，不再更新；Android 5–7 的舊版在 `android5` 分支。
-- 2.x 沒有沿用 1.x 的程式碼，只把功能照著重新寫進新引擎。本機沒有簽章金鑰時建出來的是測試版（`com.snellglass.tv`），可以和正式版並存。
+- 2.x 沒有沿用 1.x 的程式碼，只把功能照著重新寫進新引擎。本機沒有簽章金鑰時建出來的套件名稱是 `com.snellglass.tv`，可以和正式版並存。
 
 ## 做法
 
