@@ -194,7 +194,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
         int[] max = new int[1];
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, max, 0);
-        Bitmap wall = WallBitmap.make(max[0] >= 2048 ? 2048 : 1024);
+        wallSize = max[0] >= 2048 ? 2048 : 1024;
+        wallHue = conf.hue;
+        wallSat = conf.sat;
+        Bitmap wall = WallBitmap.make(wallSize, wallHue, wallSat);
         wallTex = texture(wall, true);
         wall.recycle();
         Bitmap one = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
@@ -317,6 +320,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             xf = Math.max(0f, xf - dt / 0.7f);
         }
         if (wallBg) {
+            wallColor();
             wallMatrix();
         } else {
             // 其他背景先畫進一張和螢幕一樣大的貼圖，玻璃從那張取樣，貼圖座標就是螢幕座標
@@ -514,6 +518,38 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     }
 
     private int srcTex;
+
+    // 海報牆跟著設定的色相、鮮豔度：顏色變了就在另一條執行緒重畫整張圖，畫好這裡只換貼圖內容（平常每格零成本）
+    private int wallSize;
+    private float wallHue, wallSat;
+    private boolean wallBusy;
+    private volatile Bitmap wallReady;
+    private volatile int wallReadyEpoch;
+
+    private void wallColor() {
+        Bitmap b = wallReady;
+        if (b != null) {
+            wallReady = null;
+            wallBusy = false;
+            if (wallReadyEpoch == epoch) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex);
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
+                GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            }       // 換過 GL 環境的舊圖不用：新環境建立時已經照當時的設定畫過一張
+            b.recycle();
+        }
+        if (wallBusy || (Math.abs(conf.hue - wallHue) < 0.25f && Math.abs(conf.sat - wallSat) < 0.004f)) return;
+        wallBusy = true;
+        final float h = wallHue = conf.hue, sv = wallSat = conf.sat;
+        final int ep = epoch, size = wallSize;
+        Thread t = new Thread(() -> {
+            Bitmap nb = WallBitmap.make(size, h, sv);
+            wallReadyEpoch = ep;
+            wallReady = nb;
+        }, "wall");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.start();
+    }
 
     // 除錯：把接下來 traceN 格畫面的上半部各縮一半，排成一張圖存檔（用來逐格看一瞬間的過場）
     int traceN, traceI;

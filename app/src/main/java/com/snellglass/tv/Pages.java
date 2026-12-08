@@ -839,13 +839,20 @@ final class Pages {
                 if (!Conf.glassVisible(grp, v, i)) continue;
                 final int k = i;
                 Conf.Def d = Conf.GLASS[i];
-                slider(p, d.label, d.hint, d, () -> v[k], x -> v[k] = x);
-                if (i == Conf.G_TINT && Math.round(v[Conf.G_TINT]) == Conf.TINT_CUSTOM) {
-                    p.nav("染色顏色", "色盤：色相與鮮豔度", () -> ui.open(picker("染色顏色", 0f, 1f, false, () -> v[Conf.G_TINT_HUE], () -> v[Conf.G_TINT_SAT], (h, sv) -> {
-                        v[Conf.G_TINT_HUE] = h;
-                        v[Conf.G_TINT_SAT] = sv;
-                    }))).val = () -> "色相 " + Math.round(v[Conf.G_TINT_HUE]) + "°";
+                if (i == Conf.G_TINT) {       // 染色：開關＋色盤（和背景顏色同一個選擇器），不用固定的幾個顏色
+                    toggle(p, "染色", "玻璃帶一點顏色", () -> v[Conf.G_TINT] > 0.5f, () -> {
+                        v[Conf.G_TINT] = v[Conf.G_TINT] > 0.5f ? 0f : Conf.TINT_CUSTOM;
+                        ui.refresh();
+                    });
+                    if (v[Conf.G_TINT] > 0.5f) {
+                        p.nav("染色顏色", "色盤：色相與鮮豔度", () -> ui.open(picker("染色顏色", 0f, 1f, false, () -> v[Conf.G_TINT_HUE], () -> v[Conf.G_TINT_SAT], (h, sv) -> {
+                            v[Conf.G_TINT_HUE] = h;
+                            v[Conf.G_TINT_SAT] = sv;
+                        }))).val = () -> "色相 " + Math.round(v[Conf.G_TINT_HUE]) + "°";
+                    }
+                    continue;
                 }
+                slider(p, d.label, d.hint, d, () -> v[k], x -> v[k] = x);
             }
             for (int o = 0; o < Conf.GROUPS; o++) {
                 if (o == grp) continue;

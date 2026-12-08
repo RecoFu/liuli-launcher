@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("oq") && !in.hasExtra("bind") && !in.hasExtra("updcheck") && !in.hasExtra("guard") && !in.hasExtra("clockon") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock")) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("oq") && !in.hasExtra("bind") && !in.hasExtra("updcheck") && !in.hasExtra("guard") && !in.hasExtra("clockon") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock") && !in.hasExtra("hue") && !in.hasExtra("sat")) return;
         glView.queueEvent(() -> {
             if (in.hasExtra("cold")) ui.coldAgain();                 // 除錯：重播冷啟動的擴散
             if (in.hasExtra("emptydock")) {                          // 除錯：當成常用列是空的（不動設定）
@@ -119,6 +119,8 @@ public class MainActivity extends Activity {
                 }
             }
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
+            if (in.hasExtra("hue")) conf.hue = in.getFloatExtra("hue", conf.hue);      // 除錯：背景色相、鮮豔度（--ef）
+            if (in.hasExtra("sat")) conf.sat = in.getFloatExtra("sat", conf.sat);
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
             if (in.hasExtra("updcheck")) Updater.debugCheck(this);   // 除錯：軟體更新只檢查與下載
             if (in.hasExtra("bind")) {     // 除錯：直接寫一條按鍵規則「鍵碼:short|long:動作」（動作留空＝刪除）

@@ -184,6 +184,15 @@ final class Conf {
                 Def d = GLASS[i];
                 glass[g][i] = Math.max(d.min, Math.min(d.max, sp.getFloat("g" + g + "_" + i, glass[g][i])));
             }
+            // 以前染色是固定的藍紅綠紫：換成色盤上同一個顏色（之後只有「關」和「色盤選的顏色」）
+            int old = Math.round(glass[g][G_TINT]);
+            if (old > 0 && old < TINT_CUSTOM) {
+                float[] hsv = new float[3];
+                android.graphics.Color.colorToHSV(TINT_COLORS[old], hsv);
+                glass[g][G_TINT_HUE] = hsv[0];
+                glass[g][G_TINT_SAT] = hsv[1];
+                glass[g][G_TINT] = TINT_CUSTOM;
+            }
         }
         for (int s = 0; s < bgPar.length; s++) {
             for (int i = 0; i < bgPar[s].length; i++) {

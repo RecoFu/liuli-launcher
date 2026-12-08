@@ -45,7 +45,36 @@ final class WallBitmap {
             {0.26f, 0.28f, 0.19f, 0.27f},
     };
 
-    static Bitmap make(int size) {
+    /** 原稿配色是在色相 228°、鮮豔度 0.5 下定的：每個顏色記成「相對這個基準的色相差」，換色相時整組一起轉。 */
+    static final float BASE_HUE = 228f, BASE_SAT = 0.5f;
+    private static float dHue, kSat = 1f;
+    private static final float[] HSL = new float[3];
+
+    /** 一個原稿顏色換到目前的色相與鮮豔度（黑白灰沒有彩度，不會變）。 */
+    private static int tone(int argb) {
+        if (dHue == 0f && kSat == 1f) return argb;
+        float r = ((argb >> 16) & 255) / 255f, g = ((argb >> 8) & 255) / 255f, b = (argb & 255) / 255f;
+        float mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b)), l = (mx + mn) * 0.5f, d = mx - mn;
+        if (d < 0.02f) return argb;
+        float sat = d / (1f - Math.abs(2f * l - 1f));
+        float h = mx == r ? ((g - b) / d + 6f) % 6f : mx == g ? (b - r) / d + 2f : (r - g) / d + 4f;
+        h = ((h * 60f + dHue) % 360f + 360f) % 360f;
+        sat = Math.min(1f, sat * kSat);
+        float c = (1f - Math.abs(2f * l - 1f)) * sat, x = c * (1f - Math.abs((h / 60f) % 2f - 1f)), m = l - c * 0.5f;
+        float rr, gg, bb;
+        if (h < 60f) { rr = c; gg = x; bb = 0f; }
+        else if (h < 120f) { rr = x; gg = c; bb = 0f; }
+        else if (h < 180f) { rr = 0f; gg = c; bb = x; }
+        else if (h < 240f) { rr = 0f; gg = x; bb = c; }
+        else if (h < 300f) { rr = x; gg = 0f; bb = c; }
+        else { rr = c; gg = 0f; bb = x; }
+        return (argb & 0xFF000000) | (Math.round((rr + m) * 255f) << 16) | (Math.round((gg + m) * 255f) << 8) | Math.round((bb + m) * 255f);
+    }
+
+    /** hue、sat＝設定裡的背景色相與鮮豔度；基準值（228°、0.5）畫出來就是原稿。 */
+    static synchronized Bitmap make(int size, float hue, float sat) {
+        dHue = hue - BASE_HUE;
+        kSat = Math.max(0f, sat / BASE_SAT);
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(0xFF17171C);
@@ -77,7 +106,7 @@ final class WallBitmap {
         float gap = size * 0.0045f;
         RectF r = new RectF(x + gap, y + gap, x + w - gap, y + h - gap);
         float rad = size * 0.013f;
-        int[] st = STYLES[idx];
+        int[] st = {tone(STYLES[idx][0]), tone(STYLES[idx][1]), tone(STYLES[idx][2]), STYLES[idx][3], STYLES[idx][4]};
         Random rnd = new Random(seed);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
