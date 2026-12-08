@@ -88,6 +88,11 @@ final class Screens {
         void swipe(int dx, int dy) {
             move(dx, dy);
         }
+
+        /** true＝按住上下拖的時候整頁跟著手走，放開才用 [wheel] 換頁（農民曆換月）；false＝每滑一段叫一次 [swipe]。 */
+        boolean slides() {
+            return false;
+        }
     }
 
     static void set(float[] o, float x, float y, float w, float h, float rad) {
@@ -143,6 +148,36 @@ final class Screens {
         private int selN, seq;
         private float readyA;
         private Full last;
+        // 跟手滑動：第 0 層和選取框一起上下位移（dp），離原位越遠越淡。放開後舊的一頁繼續滑出去，新的一頁畫好了才從另一邊滑進來
+        private final Launcher.Spring slide = new Launcher.Spring(240f, 0.92f);
+        private boolean slideHeld, slideWait;
+        private int slideSeq;
+        private float slideIn, slideT;
+
+        /** 按住拖曳中：位移直接跟著手指（dp）。 */
+        void slideDrag(float dy) {
+            slideHeld = true;
+            slideWait = false;
+            slide.snap(dy);
+        }
+
+        /** 放開：拖得夠遠或甩得夠快就換頁，不然彈回原位。[vel] dp／秒。 */
+        void slideEnd(Full full, float dy, float vel) {
+            if (!slideHeld) return;
+            slideHeld = false;
+            int dir = dy < -48f || (dy < -10f && vel < -500f) ? 1 : dy > 48f || (dy > 10f && vel > 500f) ? -1 : 0;
+            slide.v = vel;
+            if (dir == 0) {
+                slide.to = 0f;
+                return;
+            }
+            full.wheel(dir);
+            slideWait = true;
+            slideSeq = seq;
+            slideT = 0f;
+            slideIn = dir * 110f;
+            slide.to = -dir * 190f;
+        }
         private Handler h;
 
         Host() {
@@ -208,6 +243,8 @@ final class Screens {
             if (full != last) {
                 last = full;
                 readyA = 0f;
+                slide.snap(0f);
+                slideHeld = slideWait = false;
                 selLive[0] = selLive[1] = false;
             }
             if (full.stale) {
@@ -233,6 +270,15 @@ final class Screens {
                     shownSeq[i] = readySeq[i];
                     shownRect[i] = readyRect[i];
                     break;                                              // 一格只上傳一張
+                }
+            }
+            if (!slideHeld) slide.step(dt);
+            if (slideWait) {
+                slideT += dt;
+                if ((shownFor[0] == full && shownSeq[0] > slideSeq) || slideT > 0.8f) {      // 新的一頁上傳好了：從另一邊滑進來
+                    slideWait = false;
+                    slide.snap(slideIn);
+                    slide.to = 0f;
                 }
             }
             boolean have = shownFor[0] == full && shownFor[1] == full;
@@ -271,16 +317,17 @@ final class Screens {
         /** 繪圖執行緒：fo＝進場進度，kick＝撞牆的位移（px）。 */
         void draw(Full full, GlassRenderer r, float fo, float kick, float u) {
             float e = fo * fo * (3f - 2f * fo), a = e * readyA, oy = (1f - e) * 20f * u;
+            float sl = slide.x * u, sa = a * Math.max(0f, 1f - Math.abs(slide.x) / 150f);
             for (int i = 0; i < selN; i++) {
                 if (selTex[i] == null) continue;
                 // 布丁：順著移動的方向拉長、另一個方向變瘦
                 float kx = Math.min(0.22f, Math.abs(sx[i].v) * 0.00045f), ky = Math.min(0.22f, Math.abs(sy[i].v) * 0.00045f);
                 float w = selW[i] * (1f + kx - ky * 0.5f), hh = selH[i] * (1f + ky - kx * 0.5f);
-                r.sprite(selTex[i], sx[i].x * u + kick + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (selH[i] - hh) * 0.5f, w, hh, a);
+                r.sprite(selTex[i], sx[i].x * u + kick + (selW[i] - w) * 0.5f, sy[i].x * u + oy + sl + (selH[i] - hh) * 0.5f, w, hh, sa);
             }
             for (int i = 0; i < 2; i++) {
                 if (tex[i] == null || shownFor[i] != full || shownRect[i] == null) continue;
-                r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy, tex[i].w, tex[i].h, a);
+                r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy + (i == 0 ? sl : 0f), tex[i].w, tex[i].h, i == 0 ? sa : a);
             }
         }
     }
@@ -660,8 +707,8 @@ final class Screens {
         }
 
         @Override
-        void swipe(int dx, int dy) {             // 跟滾輪一樣：往上滑＝下個月，往下滑＝上個月；左右不換
-            if (dy != 0) wheel(dy);
+        boolean slides() {                       // 按住上下拖：月曆跟著手走，放開才換月（往上＝下個月，跟滾輪同方向）；左右不換
+            return true;
         }
 
         @Override

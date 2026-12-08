@@ -937,6 +937,10 @@ final class Launcher {
             }
         } else if (dragKind == DG_FULL) {
             if (full == null) return;
+            if (full.slides()) {                 // 農民曆：整個月曆跟著手指上下走，放開才換月
+                host.slideDrag(dy - Math.signum(dy) * 12f);
+                return;
+            }
             boolean horiz = Math.abs(dx) > Math.abs(dy);
             float d = horiz ? dx : dy;
             int n = (int) ((-d - dragAcc) / 90f);
@@ -970,6 +974,8 @@ final class Launcher {
             gridSel = Math.max(0, Math.min(grid.size() - 1, sr * COLS + col));
             focusChanged(0, 0);
             gridScroll.to = gridRow * PITCH_Y;
+        } else if (dragKind == DG_FULL && full != null && full.slides()) {
+            host.slideEnd(full, lastY - downY, velY);
         }
         dragKind = DG_NONE;
     }
@@ -1596,9 +1602,10 @@ final class Launcher {
         hlY.step(dt);
         if (ptrDown && !ptrDrag && !ptrLong) {        // 按住不動半秒＝長按
             downT += dt;
-            if (downT > 0.5f) {
+            // 只有按在能長按的東西上才算長按；農民曆、天氣、面板這些地方按住再拖照樣是拖曳
+            if (downT > 0.5f && ptrHit && full == null && !moving && stack.isEmpty()) {
                 ptrLong = true;
-                if (ptrHit && full == null && !moving && stack.isEmpty()) longPress();
+                longPress();
             }
         }
         dockScroll.step(dt);
