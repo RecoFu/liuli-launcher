@@ -87,7 +87,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     final Conf conf;
     Launcher ui;
 
-    private Prog texGrainProg, shadeProg;
+    private Prog texGrainProg, texBoxProg, shadeProg;
+    /** drawWall 這一次是縮成 1/4：用四點取樣，把 4×4 個來源像素都平均進去（單點會漏掉細線、斜線變階梯） */
+    private boolean wallBox;
     // 背景模糊：背景那張圖縮成 1/4、1/8 或 1/16 再做兩趟高斯，之後整個畫面（含玻璃）都從這張小圖取樣
     private Target d4, d8, d16, bbTmp, bb;
     private int bbLevel = -1, bbEpoch = -1;
@@ -164,6 +166,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         texProg = program(asset("tex.vert"), asset("tex.frag"), "aPos", "aUv");
         texMixProg = program(asset("tex.vert"), "#define MIX\n" + asset("tex.frag"), "aPos", "aUv");
         texGrainProg = program("#define GRAIN\n" + asset("tex.vert"), "#define GRAIN\n" + asset("tex.frag"), "aPos", "aUv");
+        texBoxProg = program("#define BOX\n" + asset("tex.vert"), "#define BOX\n" + asset("tex.frag"), "aPos", "aUv");
         shadeProg = program(asset("shade.vert"), asset("shade.frag"), "aPos", "aA");
         meshProg = program(meshVert, meshFrag, meshAttrs);
         meshFrostProg = program(meshVert, "#define FROST\n" + meshFrag, meshAttrs);
@@ -1009,7 +1012,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         bind(q0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex);
         GLES20.glEnableVertexAttribArray(1);
+        wallBox = true;
         drawWall(-1f);
+        wallBox = false;
         GLES20.glDisableVertexAttribArray(1);
         GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad);
         GLES20.glUseProgram(blurProg.id);
@@ -1283,8 +1288,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         wallPos.put(wallPosA).position(0);
         wallUv.position(0);
         wallUv.put(wallUvA).position(0);
-        Prog tp = wallMix ? texMixProg : wallGrain ? texGrainProg : texProg;
+        boolean box = wallBox && !wallMix && !wallGrain;
+        Prog tp = wallMix ? texMixProg : wallGrain ? texGrainProg : box ? texBoxProg : texProg;
         GLES20.glUseProgram(tp.id);
+        if (box) GLES20.glUniform2f(tp.u("uTexel"), Math.abs(nx[0]), Math.abs(ny[1]));
         if (wallMix) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallOldTex);
