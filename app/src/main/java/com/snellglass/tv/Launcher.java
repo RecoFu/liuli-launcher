@@ -212,6 +212,8 @@ final class Launcher {
     final Conf conf;
     final Pages pages;
     int W, H;
+    /** 介面區域外面多出來的邊（像素）：畫面比 16:9 寬時左右各 [mx]，比 16:9 高時上下各 [my]。整個畫面＝(-mx, -my)～(W+mx, H+my)。 */
+    int mx, my;
     float u = 2f;
     final ArrayList<GlassRenderer.Glass> glasses = new ArrayList<>();
 
@@ -417,6 +419,9 @@ final class Launcher {
     void resize(int w, int h) {
         W = w;
         H = h;
+        mx = r.OX;
+        my = r.OY;
+        frameKey = -1;
         float nu = W / DW;
         if (nu != u) {
             u = nu;
@@ -810,7 +815,7 @@ final class Launcher {
      * [what]：0 移動（沒按著）、1 按下、2 滾輪往上、3 滾輪往下、4 按著移動、5 放開、6 取消。
      */
     void pointer(float sx, float sy, int what) {
-        float x = sx * DW, y = sy * DH;
+        float x = (sx * r.W - r.OX) / u, y = (sy * r.H - r.OY) / u;
         ptrSeen = true;
         if (what == 0 || what == 2 || what == 3) {
             if (!ptrDown) point(x, y, what);
@@ -1870,11 +1875,11 @@ final class Launcher {
         float rd = conf.glass[Conf.DRAWER][Conf.G_RADIUS] * r.dpr, rs = conf.glass[Conf.SIDE][Conf.G_RADIUS] * r.dpr;
         drawerG.visible = drawerVisible;
         drawerG.w = Math.round(DR_W * u);
-        drawerG.h = Math.round((DR_H + 40f) * u);       // 下緣伸到畫面外：看不到底邊
+        drawerG.h = Math.round((DR_H + 40f) * u) + my;  // 下緣伸到畫面外（畫面比 16:9 高時連下面多出來的邊一起）：看不到底邊
         drawerG.r[0] = drawerG.r[1] = rd;
         drawerG.r[2] = drawerG.r[3] = 0f;
         drawerG.cx = Math.round((DR_X + DR_W * 0.5f) * u);
-        drawerG.cy = Math.round((DR_TOP + dy + (DR_H + 40f) * 0.5f) * u);
+        drawerG.cy = Math.round((DR_TOP + dy + (DR_H + 40f) * 0.5f) * u + my * 0.5f);
         drawerG.alpha = Math.min(1f, drawerS.x * 3f);
         float px = (1f - panelS.x) * (PW + 30f);
         panelG.visible = panelS.x > 0.01f;
@@ -1890,15 +1895,15 @@ final class Launcher {
         r.opaque[0] = DR_X * u + 2f;
         r.opaque[1] = (DR_TOP + dy) * u + rd + 2f;
         r.opaque[2] = solid ? DR_W * u - 4f : 0f;
-        r.opaque[3] = H;
+        r.opaque[3] = H + my;
         // 全版面
         fullS.step(dt);
         fullKick.step(dt);
         if (full != null && fullS.to < 0.5f && fullS.x < 0.01f) full = null;
         float fo = Math.max(0f, Math.min(1f, fullS.x));
         fullG.visible = full != null && fo > 0.01f;
-        fullG.w = W + Math.round(520f * u);          // 四邊都伸到畫面外：看不到玻璃的邊
-        fullG.h = H + Math.round(520f * u);
+        fullG.w = W + 2 * mx + Math.round(520f * u);          // 四邊都伸到畫面外：看不到玻璃的邊
+        fullG.h = H + 2 * my + Math.round(520f * u);
         fullG.radius(40f * u);
         fullG.cx = W * 0.5f;
         fullG.cy = H * 0.5f;
@@ -1907,10 +1912,10 @@ final class Launcher {
         r.groupGain[Conf.DRAWER] = 1f - FULL_DIM * (full != null ? fo : 0f);
         r.groupGain[Conf.SIDE] = 1f - SIDE_DIM;
         if (fullG.visible && fo > 0.995f && conf.glass[Conf.DRAWER][Conf.G_FROST] > 0.999f) {
-            r.opaque[0] = 0f;
-            r.opaque[1] = 0f;
-            r.opaque[2] = W;
-            r.opaque[3] = H;
+            r.opaque[0] = -mx;
+            r.opaque[1] = -my;
+            r.opaque[2] = W + 2 * mx;
+            r.opaque[3] = H + 2 * my;
         }
         for (int i = 0; i < MAX_SRC; i++) {
             if (i < sources.size()) {
@@ -2082,7 +2087,7 @@ final class Launcher {
     private void drawCold() {
         if (coldDone) return;
         if (coldT < 0f) {                    // 還沒就緒：整片黑
-            r.fill(0, 0, W, H, 0f, 0f, 0f, 1f);
+            r.fill(-mx, -my, W + 2 * mx, H + 2 * my, 0f, 0f, 0f, 1f);
             return;
         }
         float t = Math.min(1f, coldT / 1.4f);
@@ -2095,7 +2100,7 @@ final class Launcher {
         // 緩起緩停（先快後慢）
         float e = t < 0.5f ? 4f * t * t * t : 1f - (float) Math.pow(-2f * t + 2f, 3) * 0.5f;
         float cx = coldX * u, cy = coldY * u;
-        float far = (float) Math.max(Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy)), Math.max(Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy)));
+        float far = (float) Math.max(Math.max(Math.hypot(cx + mx, cy + my), Math.hypot(W + mx - cx, cy + my)), Math.max(Math.hypot(cx + mx, H + my - cy), Math.hypot(W + mx - cx, H + my - cy)));
         final float feather = 0.45f;
         float rad = Math.max(1f, far / (1f - feather) * e), r0 = rad * (1f - feather), r2 = rad + far * 2f + 8f;
         int per = COLD_SEG;
@@ -2143,7 +2148,7 @@ final class Launcher {
 
     private void buildFrame() {
         final float t = conf.frameT * u, f = conf.frameF * u, cx = W * 0.5f, cy = H * 0.5f;
-        final float hw = Math.max(1f, cx - t), hh = Math.max(1f, cy - t), rr = Math.min(conf.frameR * u, Math.min(hw, hh));
+        final float hw = Math.max(1f, cx + mx - t), hh = Math.max(1f, cy + my - t), rr = Math.min(conf.frameR * u, Math.min(hw, hh));
         final boolean soft = f >= 1.5f;
         final int rings = soft ? FR_RINGS : 1, per = 4 * (FR_SEG + 1), nv = (rings + 2) * per;
         if (frameV == null) {
@@ -2164,8 +2169,8 @@ final class Launcher {
                 float sx = q == 0 || q == 3 ? -1f : 1f, sy = q < 2 ? -1f : 1f;
                 for (int i = 0; i <= FR_SEG; i++) {
                     if (ring < 0) {                       // 最外一圈：畫面的角
-                        v[o++] = sx < 0f ? 0f : W;
-                        v[o++] = sy < 0f ? 0f : H;
+                        v[o++] = sx < 0f ? -mx : W + mx;
+                        v[o++] = sy < 0f ? -my : H + my;
                         v[o++] = 1f;
                         continue;
                     }
@@ -2204,7 +2209,7 @@ final class Launcher {
                 boolean foc = zone == DOCK && i == dockSel;
                 if (foc != (pass == 1)) continue;
                 Item it = dockItems.get(i);
-                if (it.x > DW || it.x + it.w < 0f) continue;
+                if (it.x > DW + mx / u || it.x + it.w < -mx / u) continue;      // 比 16:9 寬的畫面：排到真正的畫面邊緣才不畫
                 tile(dock.get(i), it, al * reveal(i));
             }
         }
@@ -2355,7 +2360,7 @@ final class Launcher {
         if (dimK < 0.995f) {      // 抽屜開著又開面板（App 的選單）：抽屜的玻璃補上壓暗，圓角的兩個小方塊不補
             float rd = drawerG.r[0], x0 = DR_X * u, y0 = (DR_TOP + dy) * u, w0 = DR_W * u;
             r.fill(x0 + rd, y0, w0 - 2f * rd, rd, 0f, 0f, 0f, (1f - dimK) * al);
-            r.fill(x0, y0 + rd, w0, H - y0 - rd, 0f, 0f, 0f, (1f - dimK) * al);
+            r.fill(x0, y0 + rd, w0, H + my - y0 - rd, 0f, 0f, 0f, (1f - dimK) * al);
         }
         prep(drTitle);
         prep(drCount);
@@ -2365,13 +2370,13 @@ final class Launcher {
         text(drHint, DW - GRID_X - drHint.w, DR_TOP + 28f + dy, al * 0.5f);
 
         float clipTop = DR_TOP + 54f + dy;
-        r.clip(DR_X * u, clipTop * u, DR_W * u, (DH - clipTop) * u);
+        r.clip(DR_X * u, clipTop * u, DR_W * u, (DH - clipTop) * u + my);
         for (int pass = 0; pass < 2; pass++) {
             for (int i = 0; i < grid.size(); i++) {
                 boolean foc = zone == DRAWER && i == gridSel;
                 if (foc != (pass == 1)) continue;
                 Item it = gridItems.get(i);
-                if (it.y + PITCH_Y < clipTop || it.y > DH) continue;
+                if (it.y + PITCH_Y < clipTop || it.y > DH + my / u) continue;
                 // 捲到上緣的那一列淡出
                 float fade = Math.max(0f, Math.min(1f, (it.y - (GRID_Y + dy - PITCH_Y * 0.45f)) / (PITCH_Y * 0.45f)));
                 Apps.App a = grid.get(i);

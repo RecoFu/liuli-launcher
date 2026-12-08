@@ -810,7 +810,7 @@ final class Pages {
                 freed = "多出 " + f + " MB";
                 ui.refresh();
             };
-            p.add("畫面", ui.W + " × " + ui.H + "　背景：" + Backdrop.NAMES[conf.bg]).val = () -> ui.r.fps + " fps";
+            p.add("畫面", ui.r.W + " × " + ui.r.H + "　背景：" + Backdrop.NAMES[conf.bg]).val = () -> ui.r.fps + " fps";
             p.add("繪圖晶片", ui.r.gpuName());
             String t = temp();
             if (t != null) p.add("溫度", null).val = () -> t;

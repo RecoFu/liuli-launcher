@@ -140,6 +140,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private final float[] nx = new float[3], ny = new float[3], wc = new float[3];
 
     int W, H;
+    /** 介面用的 16:9 區域（置中）：寬高與左上角的位移。背景鋪滿整個畫面，介面傳進來的座標一律以這塊區域的左上角為原點。 */
+    int UW, UH, OX, OY;
     float dpr = 1f;
     int fps;
     float frameMs;
@@ -235,14 +237,17 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     public void onSurfaceChanged(GL10 unused, int width, int height) {
         W = width;
         H = height;
-        dpr = H / 720f;
+        if (W * 9 >= H * 16) { UH = H; UW = Math.round(H * 16f / 9f); } else { UW = W; UH = Math.round(W * 9f / 16f); }
+        OX = (W - UW) / 2;
+        OY = (H - UH) / 2;
+        dpr = UH / 720f;
         int qw = Math.max(1, W / 4), qh = Math.max(1, H / 4);
         q1 = target(q1, qw, qh);
         for (int i = 0; i < qb.length; i++) qb[i] = target(qb[i], qw, qh);
         scene = target(scene, W, H);
         sceneStyle = -1;
         backdrop.resize(W, H);
-        ui.resize(W, H);
+        ui.resize(UW, UH);
     }
 
     // ---------------------------------------------------------------- frame
@@ -464,7 +469,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         if (!wallBg && blurLv > 0) {
             // 背景沒重畫的那一格，模糊好的小圖也沿用
             if (!skipBg || bb == null || bbLevel != blurLv || bbEpoch != epoch) {
-                blurBackground(Conf.BLUR_SIGMA[blurLv] * H / 1080f, blurLv <= 2 ? 4 : blurLv <= 4 ? 8 : 16);
+                blurBackground(Conf.BLUR_SIGMA[blurLv] * UH / 1080f, blurLv <= 2 ? 4 : blurLv <= 4 ? 8 : 16);
                 bbLevel = blurLv;
                 bbEpoch = epoch;
             }
@@ -529,8 +534,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         if (wallGrain) grain(conf.grain);
         if (opaque[2] > 0f) {
             // 被不透明玻璃整個蓋住的那一塊不貼：分成上、下、左、右四條
-            int ox = clampI(Math.round(opaque[0]), 0, W), oy = clampI(Math.round(opaque[1]), 0, H);
-            int ox1 = clampI(Math.round(opaque[0] + opaque[2]), 0, W), oy1 = clampI(Math.round(opaque[1] + opaque[3]), 0, H);
+            int ox = clampI(Math.round(opaque[0]) + OX, 0, W), oy = clampI(Math.round(opaque[1]) + OY, 0, H);
+            int ox1 = clampI(Math.round(opaque[0] + opaque[2]) + OX, 0, W), oy1 = clampI(Math.round(opaque[1] + opaque[3]) + OY, 0, H);
             GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
             if (oy > 0) { GLES20.glScissor(0, H - oy, W, oy); drawWall(1f); }
             if (oy1 < H) { GLES20.glScissor(0, 0, W, H - oy1); drawWall(1f); }
@@ -801,16 +806,16 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
         }
         float disp = p[Conf.G_DISP];
-        if (!rebuilt && !wallBg && g.lcx == g.cx && g.lcy == g.cy && g.lscale == g.scale && g.ldisp == disp) return;
-        g.lcx = g.cx;
-        g.lcy = g.cy;
+        if (!rebuilt && !wallBg && g.lcx == g.cx + OX && g.lcy == g.cy + OY && g.lscale == g.scale && g.ldisp == disp) return;
+        g.lcx = g.cx + OX;
+        g.lcy = g.cy + OY;
         g.lscale = g.scale;
         g.ldisp = disp;
         float kr = 1f + disp, kb = 1f - disp, iW = 1f / W, iH = 1f / H, sc = g.scale;
         float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
         final float[] d = g.dyn;
         for (int v = 0, o = 0; v < m.vcount; v++, o += DYN) {
-            float x = g.cx + m.lx[v] * sc, y = g.cy + m.ly[v] * sc, sx = m.sx[v], sy = m.sy[v];
+            float x = g.lcx + m.lx[v] * sc, y = g.lcy + m.ly[v] * sc, sx = m.sx[v], sy = m.sy[v];
             float iw = 1f / (wc[0] * x + wc[1] * y + wc[2]);
             d[o] = (x * iW * 2f - 1f) * iw;
             d[o + 1] = (1f - y * iH * 2f) * iw;
@@ -985,6 +990,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
      */
     void frost(Tex mask, int group, float x, float y, float w, float h, float gain, float a) {
         if (mask == null || mask.epoch != epoch || a <= 0.003f || qb[group] == null) return;
+        x += OX;
+        y += OY;
         frostArea(group, x, y, x + w, y + h);
         if (bound != 3) {
             for (int i = 1; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
@@ -1147,7 +1154,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             for (int i = 2; i < 7; i++) GLES20.glDisableVertexAttribArray(i);
             GLES20.glEnableVertexAttribArray(1);
             GLES20.glUseProgram(shadeProg.id);
-            GLES20.glUniform4f(shadeProg.u("uView"), 0, 0, W, H);
+            GLES20.glUniform4f(shadeProg.u("uView"), -OX, -OY, W, H);
             bound = 4;
         }
         v.position(0);
@@ -1172,7 +1179,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             bound = 1;
         }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t.id);
-        GLES20.glUniform4f(sprProg.u("uQuad"), x, y, w, h);
+        GLES20.glUniform4f(sprProg.u("uQuad"), x + OX, y + OY, w, h);
         GLES20.glUniform4f(sprProg.u("uColor"), r * a, g * a, b * a, a);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -1199,7 +1206,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             return;
         }
         GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
-        GLES20.glScissor(Math.round(x), Math.round(H - y - h), Math.max(0, Math.round(w)), Math.max(0, Math.round(h)));
+        GLES20.glScissor(Math.round(x) + OX, Math.round(H - OY - y - h), Math.max(0, Math.round(w)), Math.max(0, Math.round(h)));
     }
 
     // ---------------------------------------------------------------- 貼圖
@@ -1306,7 +1313,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform1f(tp.u("uGain"), wallGain);
         if (wallGrain) {
             // 噪點一格 2 個像素（1080p），跟著焦點做一點點視差
-            float cell = 256f * Math.max(1f, Math.round(H / 540f));
+            float cell = 256f * Math.max(1f, Math.round(UH / 540f));
             GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, grainTex);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);

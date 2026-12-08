@@ -128,6 +128,9 @@ public class MainActivity extends Activity {
                 }
                 ui.setSources(fs);
             }
+            if (in.hasExtra("vw")) {              // 除錯：把畫面縮成指定的寬高（置中），試 21:9、4:3 這類比例
+                runOnUiThread(() -> glView.setLayoutParams(new FrameLayout.LayoutParams(in.getIntExtra("vw", -1), in.getIntExtra("vh", -1), android.view.Gravity.CENTER)));
+            }
             if (in.hasExtra("nodiv")) renderer.dbgNoDiv = in.getIntExtra("nodiv", 0) != 0;
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
             if (in.hasExtra("updcheck")) Updater.debugCheck(this);   // 除錯：軟體更新只檢查與下載
@@ -208,11 +211,17 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- 給介面呼叫（從 GL 執行緒）
 
+    /** 介面的縮放（每 dp 幾個像素）：介面固定 16:9 置中，比 16:9 寬的畫面看高度。 */
+    private float uiScale() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = root.getWidth() > 0 ? root.getWidth() : dm.widthPixels, h = root.getHeight() > 0 ? root.getHeight() : dm.heightPixels;
+        return Math.min(w / Launcher.DW, h / Launcher.DH);
+    }
+
     void reloadApps() {
         runOnUiThread(() -> {
             if (loading) return;
-            int w = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
-            final float u = w / Launcher.DW;
+            final float u = uiScale();
             loading = true;
             new Thread(() -> {
                 List<Apps.App> list;
@@ -233,8 +242,7 @@ public class MainActivity extends Activity {
     /** 載入系統 App（背景執行緒），好了交給介面。 */
     void loadSystem(final java.util.Set<String> have) {
         runOnUiThread(() -> {
-            int w = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
-            final float u = w / Launcher.DW;
+            final float u = uiScale();
             new Thread(() -> {
                 List<Apps.App> list;
                 try {
@@ -571,7 +579,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
         final int a = e.getActionMasked();
-        final float x = e.getX(), y = e.getY(), sx = glView.getWidth() > 0 ? x / glView.getWidth() : 0f, sy = glView.getHeight() > 0 ? y / glView.getHeight() : 0f;
+        final float x = e.getX() - glView.getLeft(), y = e.getY() - glView.getTop(), sx = glView.getWidth() > 0 ? x / glView.getWidth() : 0f, sy = glView.getHeight() > 0 ? y / glView.getHeight() : 0f;
         if (a == android.view.MotionEvent.ACTION_HOVER_MOVE) {
             glView.queueEvent(() -> ui.pointer(sx, sy, 0));
             return true;
@@ -587,7 +595,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent e) {
         final int a = e.getActionMasked();
-        final float sx = glView.getWidth() > 0 ? e.getX() / glView.getWidth() : 0f, sy = glView.getHeight() > 0 ? e.getY() / glView.getHeight() : 0f;
+        final float sx = glView.getWidth() > 0 ? (e.getX() - glView.getLeft()) / glView.getWidth() : 0f, sy = glView.getHeight() > 0 ? (e.getY() - glView.getTop()) / glView.getHeight() : 0f;
         final boolean right = (e.getButtonState() & android.view.MotionEvent.BUTTON_SECONDARY) != 0;
         if (a == android.view.MotionEvent.ACTION_DOWN) {
             if (right) glView.queueEvent(() -> {
