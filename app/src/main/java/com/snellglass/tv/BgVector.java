@@ -132,10 +132,10 @@ final class BgVector {
     private void bokeh() {
         final float W = b.W, H = b.H, k = b.k, fx = b.fx, fy = b.fy, pulse = b.pulse;
         final float count = b.par(0), size = b.par(1), bright = b.par(2), spread = b.par(3);
-        // 微微的飄動：焦點停下來後光斑也不是完全靜止。每個光斑各自的相位與週期（三十秒到一分鐘繞一圈），
+        // 微微的飄動：焦點停下來後光斑也不是完全靜止。每個光斑各自的相位與週期（二十到四十秒繞一圈），
         // 近的（視差大的）飄得多一點；最快每秒幾個像素，背景降頻時也看不出一格一格
         for (int i = 0; i < NB; i++) {
-            float amp = 2f + 8f * bPar[i], w = 0.10f + 0.10f * hash01(i, 31), ph = i * 2.399f;
+            float amp = 4f + 14f * bPar[i], w = 0.16f + 0.14f * hash01(i, 31), ph = i * 2.399f;
             driftX[i] = amp * sin((b.at * w + ph) % Backdrop.TAU);
             driftY[i] = amp * 0.7f * cos((b.at * w * 0.83 + ph * 1.7) % Backdrop.TAU);
         }
@@ -143,7 +143,7 @@ final class BgVector {
         int nh = 0;
         for (int i = 0; i < NB; i++) {
             if (bR[i] < 84f) continue;
-            float n = bN[i], par = bPar[i], r = bR[i] * (1f + pulse * (0.08f + 0.2f * n));
+            float n = bN[i], par = bPar[i], r = bR[i] * (1f + pulse * (0.03f + 0.07f * n));
             float a = bA[i] * (0.62f / (1f + r * 0.055f)) * bright, soft = 0.55f + 0.4f * n, hh = bH[i] * spread;
             int o = nh * HSZ;
             halo[o] = (bX[i] + driftX[i] - (fx - 0.5f) * LW * par) * k;
@@ -197,7 +197,7 @@ final class BgVector {
             if (bR[i] >= 84f || bRank[i] >= count) continue;
             float n = bN[i], par = bPar[i], hh = bH[i] * spread;
             float cx = (bX[i] + driftX[i] - (fx - 0.5f) * LW * par) * k, cy = (bY[i] + driftY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
-            float r = bR[i] * size * (1f + pulse * (0.08f + 0.2f * n));
+            float r = bR[i] * size * (1f + pulse * (0.03f + 0.07f * n));
             float a = bA[i] * (0.62f / (1f + r * 0.055f)) * bright;   // 單位面積亮度隨大小下降
             float rp = r * k;
             int seg = Math.max(10, Math.min(64, Math.round((float) Math.sqrt(bR[i] * size * 1.3f * k) * 4f) & ~1));
@@ -232,19 +232,22 @@ final class BgVector {
         b.mode(Backdrop.BLEND_DITHER);
         final int n = 160;
         final float high = b.par(0), dens = b.par(1), dip = b.par(2), spread = b.par(3);
-        float cx = b.fx * W, sig = W * 0.16f;
+        float cx = (b.fx + (b.sfx - b.fx) * 0.6f) * W, sig = W * 0.16f;   // 凹陷的位置慢半拍跟上
         for (int i = 0; i < 3; i++) {
-            float y0 = H * (0.56f + i * 0.13f), a = H * (0.07f - i * 0.012f) * (1f + b.pulse * 0.5f) * high;
+            float y0 = H * (0.56f + i * 0.13f), a = H * (0.07f - i * 0.012f) * (1f + b.pulse * 0.18f) * high
+                    * (1f + 0.3f * sin((b.at * 0.07 * (i + 1) + i * 2.3) % Backdrop.TAU));   // 浪高各層自己慢慢起伏
             float fq = TAU * (0.7f + i * 0.25f) * dens;
-            float ph = b.fx * 4f * (i + 1) + (float) ((b.at * 0.22 * (1 + i * 0.45)) % Backdrop.TAU);
+            float ph = b.sfx * 1.4f * (i + 1) + (float) ((b.at * 0.22 * (1 + i * 0.45)) % Backdrop.TAU);
+            // 第二組較短、反方向走的浪疊上去：浪形不再是整齊的正弦，會有大有小、時聚時散
+            float a2 = a * 0.4f, f2 = fq * 2.3f, p2 = i * 1.3f - b.sfx * 2f + (float) ((b.at * 0.31 * (1 + i * 0.3)) % Backdrop.TAU);
             b.colA((-14f + i * 10f) * spread, 0.9f, 0.3f + i * 0.06f, 0.62f, false);
             b.colB((18f + i * 8f) * spread, 0.85f, 0.4f + i * 0.04f, 0.5f, false);
             int first = b.vn;
             for (int j = 0; j <= n; j++) {
                 float t = j / (float) n, x = t * W;
                 float e = exp(-(x - cx) * (x - cx) / (2f * sig * sig));
-                float y = y0 + a * sin(t * fq + ph) - a * dip * e;
-                float slope = a * cos(t * fq + ph) * fq / W + a * dip * e * (x - cx) / (sig * sig);
+                float y = y0 + a * sin(t * fq + ph) + a2 * sin(t * f2 - p2) - a * dip * e;
+                float slope = a * cos(t * fq + ph) * fq / W + a2 * cos(t * f2 - p2) * f2 / W + a * dip * e * (x - cx) / (sig * sig);
                 float f = 0.5f * (float) Math.sqrt(1f + slope * slope);   // 垂直方向量的半個像素邊條
                 b.vab(x, y - f, t, 0f);
                 b.vab(x, y + f, t, 1f);
@@ -391,15 +394,17 @@ final class BgVector {
         final float wide = b.par(1), halo = b.par(2), attract = b.par(3), spread = b.par(4);
         final float gap = count == 14 ? 0.066f : 0.924f / count;   // 左端照數量平均分佈在畫面高度裡
         for (int i = 0; i < count; i++) {
-            float drift = H * 0.012f * sin(b.at * (0.17 + 0.03 * (i % 5)) + i * 1.3);
+            float drift = H * 0.03f * sin(b.at * (0.17 + 0.03 * (i % 5)) + i * 1.3);
+            // 停著的時候中段也各自慢慢起伏
+            float sw1 = H * 0.045f * sin(b.at * (0.11 + 0.02 * (i % 4)) + i * 2.1), sw2 = H * 0.045f * cos(b.at * (0.09 + 0.025 * (i % 3)) + i * 0.7);
             float yl = H * (0.06f + i * gap) + ox * H * 0.38f * sin(i * 1.1f + 0.5f) + oy * H * 0.2f + drift;
             float yr = H * (0.02f + ((i * 7) % 14) * 0.068f) - ox * H * 0.38f * cos(i * 0.9f) + oy * H * 0.12f - drift;
-            float wob = b.pulse * 8f * k * sin(i * 2.7f);
+            float wob = b.pulse * 3f * k * sin(i * 2.7f);
             float pull = (0.28f + 0.18f * sin(i * 1.7f)) * attract;
-            float c1x = W * 0.3f + (lx - W * 0.3f) * pull * 0.6f, c1y = yl + (ly - yl) * pull + wob;
-            float c2x = W * 0.7f + (lx - W * 0.7f) * pull * 0.6f, c2y = yr + (ly - yr) * pull - wob;
+            float c1x = W * 0.3f + (lx - W * 0.3f) * pull * 0.6f, c1y = yl + (ly - yl) * pull + wob + sw1;
+            float c2x = W * 0.7f + (lx - W * 0.7f) * pull * 0.6f, c2y = yr + (ly - yr) * pull - wob + sw2;
             float hOff = sin(i * 1.9f) * 26f * spread, thick = (0.7f + ((i * 5) % 7) * 0.28f) * k * wide;
-            float peak = 0.55f + 0.35f * b.pulse;
+            float peak = 0.55f + 0.2f * b.pulse;
             b.colA(hOff, 0.95f, 0.7f, 1f, true);
             b.colB(hOff + 15f, 0.9f, 0.6f, 1f, true);
             for (int j = 0; j <= TRAIL_SEG; j++) {
@@ -497,12 +502,12 @@ final class BgVector {
         for (int i = 0; i < count; i++) {
             float h1 = hash01(i, 1), h2 = hash01(i, 2), h3 = hash01(i, 3), h4 = hash01(i, 4);
             float base = h1 * W * 1.3f - W * 0.15f;
-            float w = (0.5f + 10f * (float) Math.pow(h2, 3.2)) * k * wide;   // 大多數是細線，少數是寬的光帶
+            float w = (0.75f + 10f * (float) Math.pow(h2, 3.2)) * k * wide;   // 大多數是細線，少數是寬的光帶
             float q = (base - lx) / (W * 0.3f), pull = 0.22f * exp(-q * q);
             float x = base + (lx - base) * pull + 7f * k * sway * sin(t * (0.12 + 0.22 * h3) + i * 1.9) - (b.fx - 0.5f) * W * 0.08f * (1f - h2);
             float breathe = 0.5f + 0.5f * sin(t * (0.25 + 0.55 * h4) + i * 2.1);
             q = (x - lx) / (W * 0.28f);
-            float a = (0.12f + 0.55f * breathe * breathe) * (0.45f + 0.7f * exp(-q * q)) * (0.6f + 0.4f * (1f - h2)) * bright;
+            float a = (0.22f + 0.5f * breathe * breathe) * (0.62f + 0.55f * exp(-q * q)) * (0.6f + 0.4f * (1f - h2)) * bright;
             float yc = H * (0.5f + 0.22f * sin(t * (0.1 + 0.15 * h3) + i));
             float span = H * (0.55f + 0.45f * h4), hOff = (h3 - 0.5f) * 80f * spread;
             b.colA(hOff, 0.93f, 0.59f, 1f, true);

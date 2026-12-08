@@ -137,7 +137,9 @@ final class BgGradient {
         final float W = b.W, H = b.H;
         final float bright = b.par(0), wavy = b.par(1), tall = Math.max(0.1f, b.par(2)), fibre = b.par(3) - 1f;
         final double fine = b.par(4);
-        float act = 0.35f + 0.65f * b.pulse;
+        // 互動不再是「波形放大再縮回去」（像被電到）：簾子的動態固定，焦點底下那一段簾腳慢慢抬高一點、亮一點，
+        // 焦點移走了那塊亮再慢慢跟過去
+        final float act = 0.45f, fpx = (b.sfx - 0.5f) * ASP;
         // 流動的相位逐格累加：速度跟著脈動變，不能用「累計時間 × 速度」（速度一變相位就跳）
         double dt = Double.isNaN(cuLast) ? 0.0 : Math.max(0.0, Math.min(0.25, b.at - cuLast));
         cuLast = b.at;
@@ -178,7 +180,9 @@ final class BgGradient {
                 float u = i / (float) cols, px = (u - 0.5f) * ASP, x = px + li * 0.42f;
                 float bend = (0.15f * sin(x * 2.2f + ph1) + (0.03f + act * 0.08f) * sin(x * 4.8f - ph2 + li)) * wavy;
                 float hem = -0.10f - li * 0.13f + bend + (0.012f + act * 0.028f) * (vn(x * 15.0, tx + li) - 0.5f);
-                float pa = (0.48f + 0.8f * vn(x * 8.0 + li, tw)) * CU_AMT[li] * 1.4f * bright;
+                float near = Backdrop.expn((px - fpx) * (px - fpx) * 5f);
+                hem += 0.035f * near * (1f - li * 0.3f);
+                float pa = (0.48f + 0.8f * vn(x * 8.0 + li, tw)) * CU_AMT[li] * 1.4f * bright * (1f + 0.3f * near);
                 float re = (5.5f + 5f * vn(x * 11.0, li + 4.0) - 1.5f * act) / tall;
                 float grain = vn((x + (0.017f + act * 0.015f) * vn(x * 8.0, ty + li)) * fine, tz + li * 4);
                 float threads = 0.445f + 0.64f * (float) Math.sqrt(grain);
@@ -236,13 +240,13 @@ final class BgGradient {
         // 畫面四個角在葉片座標裡的範圍
         float rx0 = 1e9f, rx1 = -1e9f, ry0 = 1e9f, ry1 = -1e9f;
         for (int q = 0; q < 4; q++) {
-            float px = ((q & 1) - b.fx) * ASP, py = (q >> 1) - b.fy;
+            float px = ((q & 1) - b.sfx) * ASP, py = (q >> 1) - b.sfy;
             float rx = ca * px - sa * py, ry = sa * px + ca * py;
             rx0 = Math.min(rx0, rx); rx1 = Math.max(rx1, rx); ry0 = Math.min(ry0, ry); ry1 = Math.max(ry1, ry);
         }
         b.mode(Backdrop.GRAIN);
         final int na = 20, nf = BL_F.length;
-        float fall = (2.2f - 0.8f * b.pulse) / (reach * reach);
+        float fall = (2.2f - 0.3f * b.pulse) / (reach * reach);
         int k0 = (int) Math.floor(rx0 * per + slide), k1 = (int) Math.floor(rx1 * per + slide);
         for (int kk = k0; kk <= k1; kk++) {
             if (!b.room((na + 1) * nf, na * (nf - 1) * 6)) return;
@@ -257,7 +261,7 @@ final class BgGradient {
                     c3[0] = r + (c2[0] - r) * m2; c3[1] = g + (c2[1] - g) * m2; c3[2] = bl + (c2[2] - bl) * m2;
                     Backdrop.toned(c3, c3);
                     float px = ca * rx + sa * ry, py = -sa * rx + ca * ry;
-                    b.vert((b.fx + px / ASP) * W, (b.fy + py) * H, c3[0], c3[1], c3[2], 1f);
+                    b.vert((b.sfx + px / ASP) * W, (b.sfy + py) * H, c3[0], c3[1], c3[2], 1f);
                 }
             }
             for (int j = 0; j < na; j++) {

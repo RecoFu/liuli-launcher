@@ -48,6 +48,9 @@ final class Backdrop {
     float hue = 228f, sat = 0.5f, fx = 0.5f, fy = 0.5f, pulse, ripple;
     /** 脈動的原始值（一觸發就是 1，之後線性退掉）；[pulse] 是它緩起之後的樣子，樣式用那個。 */
     float pulseRaw;
+    private float pulseMid, sfm = Float.NaN, sfn;
+    /** 慢半拍的焦點位置（0～1）：兩級低通，約一秒多才到位。 */
+    float sfx = Float.NaN, sfy;
     private float hueShift, hueShiftGoal;
     int style = WALL;
 
@@ -95,7 +98,7 @@ final class Backdrop {
     private float spCos = 1f, spSin, spTurns, spWide;   // 幾何是照哪組參數建的（參數變了要重建）
 
     // 網格漸層的格子
-    private static final int GX = 128, GY = 72;
+    private static final int GX = 160, GY = 90;
     private FloatBuffer ggVb;
     private ShortBuffer ggIb;
     private int ggIn;
@@ -352,8 +355,15 @@ final class Backdrop {
             pulseRaw = 1f;
             hueShiftGoal += 47f;
         }
-        pulseRaw = Math.max(0f, pulseRaw - dt / 0.9f);
-        pulse += (pulseRaw - pulse) * (1f - (float) Math.exp(-dt / 0.09f));
+        // 脈動：緩起緩收（兩級低通，起點的斜率是 0）。原本 0.1 秒就衝到頂，樣式跟著「抽」一下
+        pulseRaw = Math.max(0f, pulseRaw - dt / 1.3f);
+        pulseMid += (pulseRaw - pulseMid) * (1f - (float) Math.exp(-dt / 0.22f));
+        pulse += (pulseMid - pulse) * (1f - (float) Math.exp(-dt / 0.16f));
+        // 慢半拍的焦點：大跨距移動（時鐘 ↔ 天氣）時，整片跟著焦點排的樣式用這個，才不會一下子甩過去
+        if (Float.isNaN(sfx)) { sfx = sfm = focusX; sfy = sfn = focusY; }
+        float ks = 1f - (float) Math.exp(-dt / 0.55f);
+        sfm += (focusX - sfm) * ks; sfn += (focusY - sfn) * ks;
+        sfx += (sfm - sfx) * ks; sfy += (sfn - sfy) * ks;
         ripple += pulse * dt * 2f;
         if (ripple > 7853.98f) ripple -= 7853.98f;   // 螺旋相位（ripple × 0.8）的一千圈
         hueShift += (hueShiftGoal - hueShift) * (1f - (float) Math.exp(-dt / 1.1f));
@@ -377,7 +387,7 @@ final class Backdrop {
         } else if (style == WARP) {
             mgT[0] = (float) ((7.375 + at * 0.03125) % 64.0);
             mgT[1] = (float) ((7.375 + at * 0.03125) % TAU);
-            mgT[2] = par(0) + 0.15f * pulse;
+            mgT[2] = par(0);              // 不跟著脈動變：扭曲一變整張都在抽，而且那幾格只能用粗網格
             mgT[3] = par(1);
             final float half = Math.max(0.05f, par(2)) * 0.5f, spread = par(3);   // 色帶交界的半寬（m 的單位）
             System.arraycopy(hslGl(0f, 0.7f, 0.10f), 0, mgC, 0, 3);
@@ -941,7 +951,7 @@ final class Backdrop {
         mgT[0] = (float) phase(1.0);
         mgT[1] = (float) phase(0.2);
         final float spread = par(2), pull = par(3);
-        mgT[2] = par(0) + 0.25f * pulse;
+        mgT[2] = par(0);
         mgT[3] = par(1);
         for (int i = 0; i < 5; i++) {
             double a = i * 0.37, b = 0.6 + ((i / 3.0) % 1.0) * 0.9, c = 0.8 + (((i + 1) / 4.0) % 1.0);
@@ -949,10 +959,10 @@ final class Backdrop {
             mgP[i * 2 + 1] = (float) (0.5 + 0.5 * Math.cos(phase(c) + a * 1.5));
         }
         // 主色那一團被焦點輕輕吸過去
-        mgP[0] += (fx - mgP[0]) * pull;
-        mgP[1] += (fy - mgP[1]) * pull;
+        mgP[0] += (sfx - mgP[0]) * pull;
+        mgP[1] += (sfy - mgP[1]) * pull;
         // 調色盤：主色、深色、鄰近色、淡色、深的互補色
-        System.arraycopy(hslGl(0f, 0.85f, 0.52f + 0.06f * pulse), 0, mgC, 0, 3);
+        System.arraycopy(hslGl(0f, 0.85f, 0.52f + 0.04f * pulse), 0, mgC, 0, 3);
         System.arraycopy(hslGl(25f * spread, 0.7f, 0.13f), 0, mgC, 3, 3);
         System.arraycopy(hslGl(-45f * spread, 0.8f, 0.46f), 0, mgC, 6, 3);
         System.arraycopy(hslGl(15f * spread, 0.55f, 0.74f), 0, mgC, 9, 3);

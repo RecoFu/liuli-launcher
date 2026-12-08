@@ -176,8 +176,9 @@ final class BgLines {
         for (float left = dt; left > 0f; ) {
             float h = Math.min(left, 1f / 120f);
             left -= h;
-            sVx += (25f * (tx - sCx) - 5.5f * sVx) * h;   // ω＝5、ζ＝0.55
-            sVy += (25f * (ty - sCy) - 5.5f * sVy) * h;
+            // ω＝2.6、ζ＝0.9：原本 ω＝5、ζ＝0.55，時鐘 ↔ 天氣這種大跨距會衝過頭，捲紋被擠到破
+            sVx += (6.8f * (tx - sCx) - 4.7f * sVx) * h;
+            sVy += (6.8f * (ty - sCy) - 4.7f * sVy) * h;
             sCx += sVx * h;
             sCy += sVy * h;
         }
