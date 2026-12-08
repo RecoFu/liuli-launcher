@@ -66,7 +66,22 @@ final class Almanac {
 
     /** 只看算過的；還沒算就回 null（不等正在算的那一天）。 */
     static Almanac peek(int y, int m, int d) {
-        return done.get(y * 500 + m * 32 + d);
+        Almanac a = done.get(y * 500 + m * 32 + d);
+        return a != null ? a : lite.get(y * 500 + m * 32 + d);
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Almanac> lite = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 月曆格子用：只算農曆日、節氣、節日；宜忌、沖煞、吉時、下個節氣不算（那些佔掉大半時間，只有選中的那一天要）。 */
+    static synchronized Almanac light(int y, int m, int d) {
+        int key = y * 500 + m * 32 + d;
+        Almanac a = done.get(key);
+        if (a == null) a = lite.get(key);
+        if (a != null) return a;
+        if (lite.size() > 800) lite.clear();
+        a = build(y, m, d, false);
+        lite.put(key, a);
+        return a;
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<Integer, Almanac> done = new java.util.concurrent.ConcurrentHashMap<>();
@@ -80,7 +95,14 @@ final class Almanac {
             cache.clear();
             done.clear();
         }
-        a = new Almanac();
+        a = build(y, m, d, true);
+        cache.put(key, a);
+        done.put(key, a);
+        return a;
+    }
+
+    private static Almanac build(int y, int m, int d, boolean full) {
+        Almanac a = new Almanac();
         a.y = y;
         a.m = m;
         a.d = d;
@@ -95,8 +117,9 @@ final class Almanac {
             a.date = a.month + a.dayText;
             String jq = lu.getJieQi();
             a.term = jq == null || jq.isEmpty() ? null : hant(jq);
-            // 下一個節氣：從明天算起（今天就是節氣時不要再報今天）
             Calendar t = Calendar.getInstance();
+            if (full) {
+            // 下一個節氣：從明天算起（今天就是節氣時不要再報今天）
             t.clear();
             t.set(y, m - 1, d);
             t.add(Calendar.DAY_OF_MONTH, 1);
@@ -112,6 +135,7 @@ final class Almanac {
                 if ("吉".equals(ts.get(i).getTianShenLuck())) h.append(h.length() > 0 ? "　" : "").append(ts.get(i).getZhi());
             }
             a.hours = h.length() == 0 ? "—" : h.toString();
+            }
             int lm = a.lunarMonth, ld = a.day;
             LunarMonth mm = LunarMonth.fromYm(lu.getYear(), lm);
             a.monthEnd = mm != null && ld == mm.getDayCount();
@@ -157,8 +181,6 @@ final class Almanac {
             if (!a.fests.isEmpty()) a.festival = join(a.fests, "・");
         } catch (Throwable ignored) {
         }
-        cache.put(key, a);
-        done.put(key, a);
         return a;
     }
 

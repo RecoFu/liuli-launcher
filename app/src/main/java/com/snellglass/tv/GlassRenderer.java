@@ -1025,7 +1025,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     void upload(Tex t, Bitmap bmp) {
         if (t.epoch == epoch && t.id != 0 && t.w == bmp.getWidth() && t.h == bmp.getHeight()) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t.id);
-            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp);
+            // 整張重新配置，不用 texSubImage2D：後者要等還在用舊內容的那幾格畫完，Mali-470 上一張全畫面的圖卡 175 ms，這樣 25 ms
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
             return;
         }
         if (t.epoch != epoch || t.id == 0) {

@@ -1526,7 +1526,7 @@ final class Launcher {
         // 壓暗：面板後面 35%、簡潔模式的微光。背景在貼到螢幕那一趟直接乘，介面的貼圖畫的時候乘
         boolean bright = !stack.isEmpty() && stack.get(stack.size() - 1).bright;
         brightK += ((bright ? 1f : 0f) - brightK) * Math.min(1f, dt * 8f);
-        panelDim = 1f - 0.35f * (1f - brightK) * Math.max(0f, Math.min(1f, panelS.x));
+        panelDim = 1f;      // 側邊面板只壓它自己的玻璃：整個畫面壓暗會看錯正在選的背景
         r.bgGain = panelDim * (1f - SCRIM[conf.dim] * minT);
         if (r.epoch != bakedEpoch) bake();
         if (panelDirty && shown != null) {

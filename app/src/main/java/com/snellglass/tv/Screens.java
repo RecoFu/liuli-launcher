@@ -56,6 +56,11 @@ final class Screens {
         /** 繪圖執行緒：把目前狀態拍成一份不會再變的快照，交給背景執行緒畫。 */
         abstract Object snap(Launcher l);
 
+        /** 第 0 層的位置（dp）；null＝整個畫面。小一點，上傳貼圖就快一點。 */
+        float[] baseRect() {
+            return null;
+        }
+
         /** 第 1 層的位置（dp：x, y, w, h）。 */
         abstract float[] detailRect();
 
@@ -147,10 +152,10 @@ final class Screens {
             final Object s = full.snap(l);
             final int q = ++seq;
             final Ctx g = new Ctx(u, l.faces);
-            final float[] rc = layer == 0 ? new float[]{0f, 0f, W / u, H / u} : full.detailRect();
+            final float[] rc = layer == 1 ? full.detailRect() : full.baseRect() != null ? full.baseRect() : new float[]{0f, 0f, W / u, H / u};
             h.removeCallbacksAndMessages(token[layer]);       // 還沒畫的舊要求不用畫了
             h.postAtTime(() -> {
-                int bw = layer == 0 ? W : (int) Math.ceil(rc[2] * u), bh = layer == 0 ? H : (int) Math.ceil(rc[3] * u);
+                int bw = (int) Math.ceil(rc[2] * u), bh = (int) Math.ceil(rc[3] * u);
                 Bitmap b = work[layer];
                 if (b == null || b.getWidth() != bw || b.getHeight() != bh) b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
                 else b.eraseColor(0);
@@ -568,22 +573,16 @@ final class Screens {
             final int key = y * 12 + m;
             want = key;
             Thread t = new Thread(() -> {
-                for (int pass = 0; pass < 3 && want == key; pass++) {
+                for (int pass = 0; pass < 5 && want == key; pass++) {
                     Calendar c = Calendar.getInstance();
                     c.clear();
                     c.set(y, m, 1);
-                    c.add(Calendar.MONTH, pass == 0 ? 0 : pass == 1 ? 1 : -1);
+                    c.add(Calendar.MONTH, pass == 0 ? 0 : pass == 1 ? 1 : pass == 2 ? -1 : pass == 3 ? 2 : -2);
                     int n = c.getActualMaximum(Calendar.DAY_OF_MONTH);
                     boolean fresh = false;
                     for (int d = 1; d <= n && want == key; d++) {
                         if (Almanac.peek(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, d) == null) fresh = true;
-                        Almanac.day(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, d);
-                        if (pass == 0 && fresh && d % 8 == 0) stale = true;      // 邊算邊補上
-                        try {
-                            Thread.sleep(3);        // 讓出鎖：選中的那一天（另一條執行緒在等）要先算
-                        } catch (InterruptedException e) {
-                            return;
-                        }
+                        Almanac.light(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, d);      // 格子只要農曆日、節氣、節日
                     }
                     if (pass == 0 && fresh && want == key) stale = true;
                 }
@@ -600,6 +599,11 @@ final class Screens {
         @Override
         float[] detailRect() {
             return new float[]{RX - 10f, 14f, RW + 36f, 480f};
+        }
+
+        @Override
+        float[] baseRect() {
+            return new float[]{X - 8f, 24f, GW + 16f, 504f};      // 月份標題、星期、格子、底下那行說明
         }
 
         @Override
