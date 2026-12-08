@@ -256,7 +256,7 @@ final class Finance {
     }
 
     static String http(String address, String post) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+        HttpURLConnection c = Net.open(address);
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         c.setRequestProperty("User-Agent", "Mozilla/5.0");

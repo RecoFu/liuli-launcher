@@ -133,7 +133,7 @@ final class Feeds {
     }
 
     static String get(String address) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+        HttpURLConnection c = Net.open(address);
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         try (InputStream in = c.getInputStream()) {

@@ -247,7 +247,7 @@ final class Updater {
     }
 
     private static String text(String url) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection c = Net.open(url);
         c.setConnectTimeout(10_000);
         c.setReadTimeout(15_000);
         c.setRequestProperty("Accept", "application/vnd.github+json");
@@ -267,7 +267,7 @@ final class Updater {
 
     private static void download(String url, File to, long size) throws Exception {
         File tmp = new File(to.getPath() + ".part");
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection c = Net.open(url);
         c.setConnectTimeout(10_000);
         c.setReadTimeout(30_000);
         c.setInstanceFollowRedirects(true);

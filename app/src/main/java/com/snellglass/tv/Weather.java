@@ -152,7 +152,7 @@ final class Weather {
                 + "wind_speed_10m,wind_direction_10m,uv_index,is_day"
                 + "&daily=weather_code,sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,precipitation_sum"
                 + "&timezone=auto&forecast_days=8");
-        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        HttpURLConnection c = Net.open(url.toString());
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         try (InputStream in = c.getInputStream()) {

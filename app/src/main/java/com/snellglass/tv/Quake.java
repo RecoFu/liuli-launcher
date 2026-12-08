@@ -101,7 +101,7 @@ final class Quake {
         HttpURLConnection c = null;
         int code = 0;
         try {
-            c = (HttpURLConnection) new URL("https://api.lb.exptech.dev/api/v1/sse?topics=trem.intensity.v1,eq.report.v1").openConnection();
+            c = Net.open("https://api.lb.exptech.dev/api/v1/sse?topics=trem.intensity.v1,eq.report.v1");
             c.setConnectTimeout(10_000);
             c.setReadTimeout(90_000);      // 90 秒沒收到任何東西＝斷線
             c.setRequestProperty("Accept", "text/event-stream");
