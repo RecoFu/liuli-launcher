@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
                 renderer.traceN = 24;
             }), 2500);
         }
-        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("oq") && !in.hasExtra("bind") && !in.hasExtra("updcheck") && !in.hasExtra("guard") && !in.hasExtra("clockon") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock") && !in.hasExtra("hue") && !in.hasExtra("sat")) return;
+        if (what == null && bg < 0 && keys == null && !in.hasExtra("mode") && !in.hasExtra("quake") && !in.hasExtra("oq") && !in.hasExtra("bind") && !in.hasExtra("updcheck") && !in.hasExtra("guard") && !in.hasExtra("clockon") && !in.hasExtra("blur") && !in.hasExtra("grain") && !in.hasExtra("frame") && !in.hasExtra("cold") && !in.hasExtra("emptydock") && !in.hasExtra("hue") && !in.hasExtra("wall") && !in.hasExtra("sat")) return;
         glView.queueEvent(() -> {
             if (in.hasExtra("cold")) ui.coldAgain();                 // 除錯：重播冷啟動的擴散
             if (in.hasExtra("emptydock")) {                          // 除錯：當成常用列是空的（不動設定）
@@ -176,6 +176,7 @@ public class MainActivity extends Activity {
                 ui.key(KeyEvent.KEYCODE_DPAD_DOWN, true, 0);
             }
             if (in.hasExtra("oldblur")) renderer.dbgOldBlur = in.getBooleanExtra("oldblur", false);
+            if (in.hasExtra("wall")) renderer.dbgWall = in.getBooleanExtra("wall", false);      // 除錯：海報牆換色的紀錄
             int tr = in.getIntExtra("trace", 0);
             if (tr > 0) {             // 接下來 tr 格逐格截圖（存成 trace.png）
                 renderer.traceI = 0;

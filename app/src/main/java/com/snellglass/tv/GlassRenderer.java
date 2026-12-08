@@ -198,6 +198,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         wallSize = max[0] >= 2048 ? 2048 : 1024;
         wallHue = ui.tHue;
         wallSat = ui.tSat;
+        wallShownHue = wallHue;
+        wallShownSat = wallSat;
         wallJob = null;
         wallOldTex = 0;
         wallFade = 0f;
@@ -541,12 +543,15 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     private static final float WALL_FADE_S = 1.8f;
 
     private boolean wallMix;
+    private float wallShownHue, wallShownSat;     // 畫面上那張貼圖的顏色
+    boolean dbgWall;
     private java.nio.ByteBuffer[] wallBufs;       // 留著重複用（一次約 21MB）；離開海報牆時放掉
 
     private static final class WallJob {
         java.nio.ByteBuffer[] lv;
         int[] sz;
         int epoch, tex, level, row;
+        float hue, sat;
     }
 
     private void wallColor(float dt) {
@@ -578,9 +583,18 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         }
         if (wallJob != null) {
             j = wallJob;
+            boolean stale = frameNo - wallWantSince >= 12 && (Math.abs(wallWantHue - j.hue) >= 0.25f || Math.abs(wallWantSat - j.sat) >= 0.004f);
             if (j.epoch != epoch) {
                 wallJob = null;
                 wallBusy = false;
+            } else if (stale) {
+                // 還沒換上去，目標又變了（焦點連續移動）：這張不要了，下面照最新的目標重畫。畫面上那張和正在進行的淡化都不動
+                GLES20.glDeleteTextures(1, new int[]{j.tex}, 0);
+                wallJob = null;
+                wallBusy = false;
+                wallHue = wallShownHue;
+                wallSat = wallShownSat;
+                if (dbgWall) Log.d(TAG, "WALL drop hue=" + j.hue);
             } else {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, j.tex);
                 int budget = 1 << 20;
@@ -596,12 +610,16 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                         j.level++;
                     }
                 }
-                if (j.level >= j.sz.length) {
+                // 上一次的淡化還沒結束就先等著：中途換會從「混到一半的顏色」跳成純色
+                if (j.level >= j.sz.length && wallFade <= 0f) {
                     // 傳完了：換上新貼圖，舊的那張留著，用同一個位置疊在上面慢慢淡出（兩張圖案一樣、只差顏色，對齊了就不會有疊影）
                     if (wallOldTex != 0) GLES20.glDeleteTextures(1, new int[]{wallOldTex}, 0);
                     wallOldTex = wallTex;
                     wallTex = j.tex;
                     wallFade = 1f;
+                    wallShownHue = j.hue;
+                    wallShownSat = j.sat;
+                    if (dbgWall) Log.d(TAG, "WALL swap hue=" + j.hue);
                     wallJob = null;
                     wallBusy = false;
                 }
@@ -629,6 +647,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             job.lv = bufs;
             job.sz = new int[bufs.length];
             job.epoch = ep;
+            job.hue = h;
+            job.sat = sv;
             Bitmap bm = WallBitmap.make(size, h, sv);
             for (int l = 0; l < bufs.length; l++) {
                 job.sz[l] = bm.getWidth();
