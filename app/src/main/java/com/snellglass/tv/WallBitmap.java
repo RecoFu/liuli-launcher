@@ -64,7 +64,7 @@ final class WallBitmap {
 
     /** hue、sat＝設定裡的背景色相與鮮豔度（鮮豔度 0.5 是角色表原本的彩度）。 */
     static Bitmap make(int size, float hue, float sat) {
-        float k = Math.max(0f, sat / 0.5f);
+        float k = Math.max(0f, Math.min(1.3f, sat / 0.5f));      // 自動色彩抽到的 App 顏色可能很鮮豔：封頂
         int[] pal = new int[ROLE.length];
         for (int i = 0; i < pal.length; i++) pal[i] = hsl(hue + ROLE[i][0], ROLE[i][1] * k, ROLE[i][2]);
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);

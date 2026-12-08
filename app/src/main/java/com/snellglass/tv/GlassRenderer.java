@@ -195,8 +195,10 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         int[] max = new int[1];
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, max, 0);
         wallSize = max[0] >= 2048 ? 2048 : 1024;
-        wallHue = conf.hue;
-        wallSat = conf.sat;
+        wallHue = ui.tHue;
+        wallSat = ui.tSat;
+        wallJob = null;
+        wallSwap = 0;
         Bitmap wall = WallBitmap.make(wallSize, wallHue, wallSat);
         wallTex = texture(wall, true);
         wall.recycle();
@@ -319,8 +321,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         } else if (xf > 0f) {
             xf = Math.max(0f, xf - dt / 0.7f);
         }
+        if (wallStyle) wallColor();
+        else if (!wallBusy) wallBufs = null;
         if (wallBg) {
-            wallColor();
             wallMatrix();
         } else {
             // 其他背景先畫進一張和螢幕一樣大的貼圖，玻璃從那張取樣，貼圖座標就是螢幕座標
@@ -400,6 +403,11 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex);
             drawWall(-1f);
             identMatrix();
+        }
+        if (wallSwap != 0) {       // 海報牆換色：舊的拍完了（或剛好換了樣式不必拍），換上新貼圖
+            GLES20.glDeleteTextures(1, new int[]{wallTex}, 0);
+            wallTex = wallSwap;
+            wallSwap = 0;
         }
         if (!wallBg && !skipBg) {
             bind(scene);
@@ -519,33 +527,111 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
     private int srcTex;
 
-    // 海報牆跟著設定的色相、鮮豔度：顏色變了就在另一條執行緒重畫整張圖，畫好這裡只換貼圖內容（平常每格零成本）
+    // 海報牆跟著主題色（設定的色相；自動色彩時是焦點上那個 App 的顏色）：
+    // 顏色變了 → 另一條執行緒重畫整張圖和每一層縮圖 → 這裡每格只上傳約 1MB 到一張備用貼圖（不碰正在用的那張，所以不卡）
+    // → 傳完把舊畫面拍一張留在上面淡出、底下換成新貼圖。平常每格零成本
     private int wallSize;
-    private float wallHue, wallSat;
+    private float wallHue, wallSat, wallWantHue, wallWantSat;
+    private int wallWantSince;
     private boolean wallBusy;
-    private volatile Bitmap wallReady;
-    private volatile int wallReadyEpoch;
+    private volatile WallJob wallReady;
+    private WallJob wallJob;
+    private int wallSwap;
+    private java.nio.ByteBuffer[] wallBufs;       // 留著重複用（一次約 21MB）；離開海報牆時放掉
+
+    private static final class WallJob {
+        java.nio.ByteBuffer[] lv;
+        int[] sz;
+        int epoch, tex, level, row;
+    }
 
     private void wallColor() {
-        Bitmap b = wallReady;
-        if (b != null) {
+        WallJob j = wallReady;
+        if (j != null) {
             wallReady = null;
-            wallBusy = false;
-            if (wallReadyEpoch == epoch) {
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex);
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
-                GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
-            }       // 換過 GL 環境的舊圖不用：新環境建立時已經照當時的設定畫過一張
-            b.recycle();
+            if (j.epoch == epoch) {
+                int[] id = new int[1];
+                GLES20.glGenTextures(1, id, 0);
+                j.tex = id[0];
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, j.tex);
+                for (int l = 0; l < j.sz.length; l++)
+                    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, l, GLES20.GL_RGBA, j.sz[l], j.sz[l], 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_NEAREST);
+                wallJob = j;
+            } else {
+                wallBusy = false;      // 換過 GL 環境：新環境建立時已經照當時的顏色畫過一張
+            }
         }
-        if (wallBusy || (Math.abs(conf.hue - wallHue) < 0.25f && Math.abs(conf.sat - wallSat) < 0.004f)) return;
+        if (wallJob != null) {
+            j = wallJob;
+            if (j.epoch != epoch) {
+                wallJob = null;
+                wallBusy = false;
+            } else {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, j.tex);
+                int budget = 1 << 20;
+                while (budget > 0 && j.level < j.sz.length) {
+                    int sz = j.sz[j.level], rows = Math.max(1, Math.min(sz - j.row, budget / (sz * 4)));
+                    java.nio.ByteBuffer b = j.lv[j.level];
+                    b.position(j.row * sz * 4);
+                    GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, j.level, 0, j.row, sz, rows, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, b);
+                    budget -= rows * sz * 4;
+                    j.row += rows;
+                    if (j.row >= sz) {
+                        j.row = 0;
+                        j.level++;
+                    }
+                }
+                if (j.level >= j.sz.length) {
+                    // 傳完了：這一格稍後把舊的海報牆拍進 sceneOld（淡出用），拍完才換貼圖
+                    sceneOld = target(sceneOld, W, H);
+                    captureWall = true;
+                    wallSwap = j.tex;
+                    xf = 1f;
+                    wallJob = null;
+                    wallBusy = false;
+                }
+            }
+        }
+        // 看目標色，不看漸變途中的值；目標停住 0.2 秒才動工（焦點一路滑過去時不必每一格都重畫）
+        if (ui.tHue != wallWantHue || ui.tSat != wallWantSat) {
+            wallWantHue = ui.tHue;
+            wallWantSat = ui.tSat;
+            wallWantSince = frameNo;
+        }
+        if (wallBusy || frameNo - wallWantSince < 12 || (Math.abs(wallWantHue - wallHue) < 0.25f && Math.abs(wallWantSat - wallSat) < 0.004f)) return;
         wallBusy = true;
-        final float h = wallHue = conf.hue, sv = wallSat = conf.sat;
+        final float h = wallHue = wallWantHue, sv = wallSat = wallWantSat;
         final int ep = epoch, size = wallSize;
+        int n = 1;
+        while ((size >> (n - 1)) > 1) n++;
+        if (wallBufs == null || wallBufs.length != n || wallBufs[0].capacity() != size * size * 4) {
+            wallBufs = new java.nio.ByteBuffer[n];
+            for (int l = 0; l < n; l++) wallBufs[l] = java.nio.ByteBuffer.allocateDirect((size >> l) * (size >> l) * 4);
+        }
+        final java.nio.ByteBuffer[] bufs = wallBufs;
         Thread t = new Thread(() -> {
-            Bitmap nb = WallBitmap.make(size, h, sv);
-            wallReadyEpoch = ep;
-            wallReady = nb;
+            WallJob job = new WallJob();
+            job.lv = bufs;
+            job.sz = new int[bufs.length];
+            job.epoch = ep;
+            Bitmap bm = WallBitmap.make(size, h, sv);
+            for (int l = 0; l < bufs.length; l++) {
+                job.sz[l] = bm.getWidth();
+                bufs[l].clear();
+                bm.copyPixelsToBuffer(bufs[l]);       // ARGB_8888 在記憶體裡就是 RGBA 的順序；整張不透明，不必管預乘
+                bufs[l].position(0);
+                if (l + 1 < bufs.length) {
+                    Bitmap half = Bitmap.createScaledBitmap(bm, Math.max(1, bm.getWidth() / 2), Math.max(1, bm.getHeight() / 2), true);
+                    bm.recycle();
+                    bm = half;
+                }
+            }
+            bm.recycle();
+            wallReady = job;
         }, "wall");
         t.setPriority(Thread.NORM_PRIORITY - 1);
         t.start();
