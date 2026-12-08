@@ -145,6 +145,10 @@ final class Conf {
     String city = "taipei";
     final List<String> dock = new ArrayList<>();
     final Set<String> hidden = new HashSet<>();
+    /** 不顯示在主畫面的訊號源（訊號源的 id）。 */
+    final Set<String> srcHidden = new HashSet<>();
+    /** 系統設定裡隱藏、但使用者要它顯示在主畫面的訊號源。 */
+    final Set<String> srcShown = new HashSet<>();
     boolean dockSet;
     // 簡潔模式：閒置幾秒後自動進入（0＝只能手動）、微光（0 關 1 輕 2 中 3 深）、微飄移
     int idle = 60, dim = 1;
@@ -216,6 +220,10 @@ final class Conf {
         for (String s : sp.getString("dock", "").split(",")) if (!s.isEmpty()) dock.add(s);
         hidden.clear();
         for (String s : sp.getString("hidden", "").split(",")) if (!s.isEmpty()) hidden.add(s);
+        srcHidden.clear();
+        for (String s : sp.getString("srcHidden", "").split(",")) if (!s.isEmpty()) srcHidden.add(s);
+        srcShown.clear();
+        for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
@@ -268,7 +276,7 @@ final class Conf {
         for (int s = 0; s < bgPar.length; s++) for (int i = 0; i < bgPar[s].length; i++) e.putFloat("bg" + s + "_" + i, bgPar[s][i]);
         e.putInt("bg", bg).putFloat("hue", hue).putFloat("sat", sat).putFloat("flow", flow).putBoolean("follow", follow)
                 .putInt("quality", quality).putString("city", city);
-        e.putString("dock", join(dock)).putString("hidden", join(hidden));
+        e.putString("dock", join(dock)).putString("hidden", join(hidden)).putString("srcHidden", join(srcHidden)).putString("srcShown", join(srcShown));
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);

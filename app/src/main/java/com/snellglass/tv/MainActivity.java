@@ -155,7 +155,7 @@ public class MainActivity extends Activity {
                 ui.openFull(ui.calScreen);
             } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
                     || "texture".equals(what) || "frame".equals(what) || "glass".equals(what) || "clock".equals(what) || "keys".equals(what)
-                    || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
+                    || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {
@@ -349,21 +349,57 @@ public class MainActivity extends Activity {
             if (m == null) return out;
             for (android.media.tv.TvInputInfo in : m.getTvInputList()) {
                 if (in.getParentId() != null) continue;
-                if (android.os.Build.VERSION.SDK_INT >= 24 && in.isHidden(this)) continue;
+                // 在系統設定裡被隱藏的也列進來（預設不顯示在主畫面，使用者可以在「顯示哪些訊號源」打開）
+                boolean sysHidden = android.os.Build.VERSION.SDK_INT >= 24 && in.isHidden(this);
                 CharSequence label = android.os.Build.VERSION.SDK_INT >= 24 ? in.loadCustomLabel(this) : null;
                 if (label == null) label = in.loadLabel(this);
                 int t = in.getType();
-                String tag = t == android.media.tv.TvInputInfo.TYPE_HDMI ? "HDMI" : t == android.media.tv.TvInputInfo.TYPE_COMPOSITE ? "AV"
-                        : t == android.media.tv.TvInputInfo.TYPE_COMPONENT ? "色差" : t == android.media.tv.TvInputInfo.TYPE_VGA ? "VGA"
-                        : t == android.media.tv.TvInputInfo.TYPE_DVI ? "DVI" : t == android.media.tv.TvInputInfo.TYPE_DISPLAY_PORT ? "DP"
-                        : t == android.media.tv.TvInputInfo.TYPE_TUNER ? "電視" : "輸入";
+                String kind = sourceKind(t, in.getId(), String.valueOf(label));
+                String tag = "hdmi".equals(kind) ? "HDMI" : "av".equals(kind) ? "AV" : "comp".equals(kind) ? "色差" : "vga".equals(kind) ? "VGA"
+                        : "dvi".equals(kind) ? "DVI" : "dp".equals(kind) ? "DP" : "tv".equals(kind) ? "電視" : "svideo".equals(kind) ? "S 端子"
+                        : "scart".equals(kind) ? "SCART" : "usb".equals(kind) ? "多媒體" : "輸入";
                 out.add(new String[]{in.getId(), String.valueOf(label), tag, in.isPassthroughInput() ? "1" : "0", in.getServiceInfo().packageName,
-                        t == android.media.tv.TvInputInfo.TYPE_TUNER ? "0" : t == android.media.tv.TvInputInfo.TYPE_HDMI ? "1" : "2"});
+                        "tv".equals(kind) ? "0" : "hdmi".equals(kind) ? "1" : "2", kind, sysHidden ? "1" : "0"});
             }
             java.util.Collections.sort(out, (a, b) -> a[5].equals(b[5]) ? a[1].compareTo(b[1]) : a[5].compareTo(b[5]));
         } catch (Throwable ignored) {
         }
         return out;
+    }
+
+    /**
+     * 訊號源的種類（決定圖示與標籤）。先看系統回報的類型；回報「其他」或根本亂填的（早期電視廠自己寫的輸入服務常這樣）
+     * 再從 id 和名稱裡找關鍵字。
+     */
+    static String sourceKind(int type, String id, String label) {
+        switch (type) {
+            case android.media.tv.TvInputInfo.TYPE_HDMI: return "hdmi";
+            case android.media.tv.TvInputInfo.TYPE_COMPOSITE: return "av";
+            case android.media.tv.TvInputInfo.TYPE_SVIDEO: return "svideo";
+            case android.media.tv.TvInputInfo.TYPE_SCART: return "scart";
+            case android.media.tv.TvInputInfo.TYPE_COMPONENT: return "comp";
+            case android.media.tv.TvInputInfo.TYPE_VGA: return "vga";
+            case android.media.tv.TvInputInfo.TYPE_DVI: return "dvi";
+            case android.media.tv.TvInputInfo.TYPE_DISPLAY_PORT: return "dp";
+            case android.media.tv.TvInputInfo.TYPE_TUNER: return "tv";
+            default: break;
+        }
+        // s：id＋名稱，找夠長、不會誤中的字；w：只有名稱，找 tv、av、pc 這種短字（套件名稱裡到處都是 .tv.、media）
+        String w = label.toLowerCase(java.util.Locale.ROOT), s = id.toLowerCase(java.util.Locale.ROOT) + " " + w;
+        if (s.contains("hdmi") || s.contains("mhl")) return "hdmi";
+        if (s.contains("ypbpr") || s.contains("component") || s.contains("色差") || s.contains("分量")) return "comp";
+        if (s.contains("composite") || s.contains("cvbs") || s.contains("avinput") || s.contains("視訊") || s.contains("视频")
+                || w.matches(".*(^|[^a-z])av\\s*\\d*([^a-z].*|$)")) return "av";
+        if (s.contains("svideo") || s.contains("s-video")) return "svideo";
+        if (s.contains("scart")) return "scart";
+        if (s.contains("vga") || s.contains("d-sub") || w.matches(".*(^|[^a-z])(pc|rgb)([^a-z].*|$)")) return "vga";
+        if (s.contains("dvi")) return "dvi";
+        if (s.contains("displayport") || w.matches(".*(^|[^a-z])dp\\s*\\d*([^a-z].*|$)")) return "dp";
+        if (w.contains("usb") || w.contains("storage") || w.contains("media") || w.contains("多媒體") || w.contains("多媒体")) return "usb";
+        if (s.contains("tuner") || s.contains("atv") || s.contains("dtv") || s.contains("dvb")
+                || s.contains("atsc") || s.contains("isdb") || s.contains("dtmb") || s.contains("antenna") || s.contains("cable") || s.contains("電視")
+                || s.contains("电视") || s.contains("天線") || s.contains("數位") || s.contains("類比") || w.matches(".*(^|[^a-z])tv([^a-z].*|$)")) return "tv";
+        return "other";
     }
 
     void openSource(final String[] s) {

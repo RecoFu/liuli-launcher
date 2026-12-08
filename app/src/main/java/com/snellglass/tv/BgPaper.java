@@ -384,7 +384,9 @@ final class BgPaper {
                 gl(c1, step * 90f * spread, 0.75f, lum);
                 gl(c2, step * 90f * spread + 18f, 0.85f, Math.min(0.8f, lum + 0.3f));
                 float ga = Math.min(1f, glow * (0.7f + 0.3f * spot + 0.5f * b.pulse));
-                float er = c1[0] + (c2[0] - c1[0]) * ga, eg = c1[1] + (c2[1] - c1[1]) * ga, eb = c1[2] + (c2[2] - c1[2]) * ga;
+                // 每一塊是純色（不做中心到邊的漸層）：「邊緣發光」改成整塊往亮色靠一點
+                c1[0] += (c2[0] - c1[0]) * ga * 0.3f; c1[1] += (c2[1] - c1[1]) * ga * 0.3f; c1[2] += (c2[2] - c1[2]) * ga * 0.3f;
+                float er = c1[0], eg = c1[1], eb = c1[2];
                 // 種子在多邊形外（間隙很大時）就改用重心當扇形的中心
                 float cx = 0f, cy = 0f;
                 for (int q = 0; q < m; q++) { cx += px[q]; cy += py[q]; }

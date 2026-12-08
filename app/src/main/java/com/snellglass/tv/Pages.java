@@ -340,7 +340,7 @@ final class Pages {
     Launcher.Page byName(String name) {
         return "about".equals(name) ? about() : "advanced".equals(name) ? advanced() : "licenses".equals(name) ? licenses()
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
-                : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "clock".equals(name) ? clock()
+                : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "sourcepick".equals(name) ? sourcePick() : "clock".equals(name) ? clock()
                 : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
                 : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
@@ -741,6 +741,7 @@ final class Pages {
         return new Launcher.Page("訊號源", null, p -> {
             java.util.List<String[]> l = ui.act.sources();
             if (l.isEmpty()) p.add("這台裝置沒有訊號源", "電視盒通常沒有 HDMI 輸入");
+            else p.nav("主畫面要顯示哪些", "在主畫面長按訊號源也可以開這一頁", () -> ui.open(sourcePick()));
             for (final String[] s : l) {
                 Launcher.Row r = p.add(s[1], null);
                 r.val = () -> s[2];
@@ -748,6 +749,21 @@ final class Pages {
                     ui.closePanel();
                     ui.act.openSource(s);
                 };
+            }
+        });
+    }
+
+    /** 選要顯示在主畫面的訊號源：列出全部，左右鍵或確定切換；改了馬上存、主畫面那一排跟著變。 */
+    Launcher.Page sourcePick() {
+        return new Launcher.Page("顯示哪些訊號源", "「顯示」的才會出現在主畫面（最多 6 個）。按返回儲存", p -> {
+            java.util.List<String[]> l = ui.allSources;
+            if (l.isEmpty()) p.add("這台裝置沒有訊號源", "電視盒通常沒有 HDMI 輸入");
+            for (final String[] s : l) {
+                Launcher.Row r = p.add(s[1], s.length > 7 && "1".equals(s[7]) ? s[2] + "・系統設定裡是隱藏的" : s[2]);
+                r.val = () -> ui.sourceVisible(s) ? "顯示" : "隱藏";
+                final Runnable flip = () -> ui.flipSource(s);
+                r.adj = (dir, rep) -> flip.run();
+                r.ok = flip;
             }
         });
     }

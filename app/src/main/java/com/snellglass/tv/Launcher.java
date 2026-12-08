@@ -518,6 +518,10 @@ final class Launcher {
 
     // 訊號源：主畫面常用列上面的一排玻璃膠囊
     List<String[]> sources = new ArrayList<>();
+    /** 這台電視全部的訊號源（含使用者選擇不顯示的）。 */
+    List<String[]> allSources = new ArrayList<>();
+    private final GlassRenderer.Tex[] srcIcon = new GlassRenderer.Tex[MAX_SRC];
+    private final String[] srcIconKind = new String[MAX_SRC];
     private final ArrayList<Item> srcItems = new ArrayList<>();
     private final ArrayList<Txt> srcName = new ArrayList<>(), srcTag = new ArrayList<>();
     private final GlassRenderer.Glass[] srcG = new GlassRenderer.Glass[MAX_SRC];
@@ -554,7 +558,10 @@ final class Launcher {
             warmed = true;
             calScreen.warm();
         }
-        sources = list.size() > MAX_SRC ? list.subList(0, MAX_SRC) : list;
+        allSources = list;
+        ArrayList<String[]> shown = new ArrayList<>();
+        for (String[] s : list) if (sourceVisible(s) && shown.size() < MAX_SRC) shown.add(s);
+        sources = shown;
         for (int i = 0; i < sources.size(); i++) {
             String[] s = sources.get(i);
             srcName.get(i).set(s[1]);
@@ -564,6 +571,82 @@ final class Launcher {
         }
         srcSel = Math.max(0, Math.min(sources.size() - 1, srcSel));
         if (zone == SRC && sources.isEmpty()) zone = dock.isEmpty() ? TOP : DOCK;
+    }
+
+    /** 這個訊號源要不要顯示在主畫面：系統設定裡隱藏的預設不顯示，其餘預設顯示；使用者選過的照使用者的。 */
+    boolean sourceVisible(String[] s) {
+        if (conf.srcHidden.contains(s[0])) return false;
+        return !(s.length > 7 && "1".equals(s[7])) || conf.srcShown.contains(s[0]);
+    }
+
+    void flipSource(String[] s) {
+        if (sourceVisible(s)) {
+            conf.srcShown.remove(s[0]);
+            conf.srcHidden.add(s[0]);
+        } else {
+            conf.srcHidden.remove(s[0]);
+            conf.srcShown.add(s[0]);
+        }
+        conf.save();
+        applySources();
+    }
+
+    /** 使用者改了要顯示哪些訊號源。 */
+    void applySources() {
+        setSources(allSources);
+    }
+
+    /** 訊號源種類的小圖示（18dp，白色線條）。 */
+    private Bitmap sourceIcon(String kind) {
+        int n = Math.round(18f * u);
+        float k = n / 18f;
+        Bitmap bm = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bm);
+        c.scale(k, k);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.5f);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        Paint f = new Paint(Paint.ANTI_ALIAS_FLAG);
+        f.setColor(0xFFFFFFFF);
+        android.graphics.Path ph = new android.graphics.Path();
+        if ("hdmi".equals(kind)) {                    // HDMI 接頭：上寬下窄、下面兩個角削掉
+            ph.moveTo(2f, 5.5f); ph.lineTo(16f, 5.5f); ph.lineTo(16f, 9.5f); ph.lineTo(13f, 12.5f); ph.lineTo(5f, 12.5f); ph.lineTo(2f, 9.5f); ph.close();
+            c.drawPath(ph, p);
+            c.drawLine(5.5f, 8.5f, 12.5f, 8.5f, p);
+        } else if ("tv".equals(kind)) {               // 電視機和天線
+            c.drawRoundRect(new RectF(2f, 6.5f, 16f, 15.5f), 2f, 2f, p);
+            c.drawLine(6f, 2.5f, 9f, 6.5f, p);
+            c.drawLine(12f, 2.5f, 9f, 6.5f, p);
+        } else if ("av".equals(kind) || "svideo".equals(kind)) {      // 梅花端子：一個圓孔
+            c.drawCircle(9f, 9f, 6f, p);
+            c.drawCircle(9f, 9f, 2f, f);
+        } else if ("comp".equals(kind)) {             // 色差：三個端子
+            c.drawCircle(3.8f, 9f, 2.3f, p);
+            c.drawCircle(9f, 9f, 2.3f, p);
+            c.drawCircle(14.2f, 9f, 2.3f, p);
+        } else if ("vga".equals(kind) || "dvi".equals(kind) || "scart".equals(kind)) {      // D 型接頭和針腳
+            ph.moveTo(1.5f, 5f); ph.lineTo(16.5f, 5f); ph.lineTo(14.5f, 13f); ph.lineTo(3.5f, 13f); ph.close();
+            c.drawPath(ph, p);
+            c.drawCircle(6f, 9f, 0.9f, f);
+            c.drawCircle(9f, 9f, 0.9f, f);
+            c.drawCircle(12f, 9f, 0.9f, f);
+        } else if ("dp".equals(kind)) {               // DisplayPort：缺一個角
+            ph.moveTo(2f, 5.5f); ph.lineTo(16f, 5.5f); ph.lineTo(16f, 12.5f); ph.lineTo(5f, 12.5f); ph.lineTo(2f, 9.5f); ph.close();
+            c.drawPath(ph, p);
+        } else if ("usb".equals(kind)) {              // 多媒體：播放
+            c.drawRoundRect(new RectF(2f, 4f, 16f, 14f), 2.5f, 2.5f, p);
+            ph.moveTo(7.5f, 6.5f); ph.lineTo(11.5f, 9f); ph.lineTo(7.5f, 11.5f); ph.close();
+            c.drawPath(ph, f);
+        } else {                                      // 其他：往螢幕裡送的箭頭
+            c.drawRoundRect(new RectF(6f, 3.5f, 16f, 14.5f), 2f, 2f, p);
+            c.drawLine(1.5f, 9f, 10.5f, 9f, p);
+            c.drawLine(7.5f, 6f, 10.5f, 9f, p);
+            c.drawLine(7.5f, 12f, 10.5f, 9f, p);
+        }
+        return bm;
     }
 
     void openFull(Screens.Full f) {
@@ -958,6 +1041,10 @@ final class Launcher {
 
     private void longPress() {
         if (!stack.isEmpty()) return;
+        if (zone == SRC) {               // 長按訊號源：選要顯示哪幾個
+            open(pages.sourcePick());
+            return;
+        }
         Apps.App a = focusedApp();
         if (a == null || a == addApp || a == sysToggle) return;
         // 系統 App 不在一般清單裡（重開就不見）：不提供加入常用／隱藏，只有開啟與應用程式資訊
@@ -1265,7 +1352,7 @@ final class Launcher {
             it.fs = 1.08f;
             it.x = sx;
             it.y = 232f;
-            it.w = nm.w + (tg.w > 0f ? tg.w + 8f : 0f) + 30f;
+            it.w = 24f + nm.w + (tg.w > 0f ? tg.w + 8f : 0f) + 32f;      // 圖示 18 ＋ 間距 6 ＋ 文字
             it.h = 40f;
             sx += it.w + 10f;
             it.step(dt, !panel && full == null && zone == SRC && srcSel == i);
@@ -1517,7 +1604,7 @@ final class Launcher {
         }
         for (int i = 0; i < MAX_SRC; i++) {
             if (i < sources.size()) {
-                place(srcG[i], srcItems.get(i), 18f, home);
+                place(srcG[i], srcItems.get(i), 20f, home);      // 高 40、圓角 20：兩端是完整的半圓（膠囊）
                 // 真玻璃只給選中的那一顆：149 上每多一小片玻璃每格多 3ms，兩顆就從 60 掉到 50
                 Item si = srcItems.get(i);
                 if (si.fa < 0.02f) srcG[i].visible = false;
@@ -1540,6 +1627,14 @@ final class Launcher {
                     pb.recycle();
                 }
                 srcG[i].haze = 0.05f + 0.14f * srcItems.get(i).fa;
+                String kind = sources.get(i).length > 6 ? sources.get(i)[6] : "other";
+                if (srcIcon[i] == null || srcIcon[i].epoch != r.epoch || !kind.equals(srcIconKind[i])) {
+                    r.free(srcIcon[i]);
+                    Bitmap ib = sourceIcon(kind);
+                    srcIcon[i] = r.tex(ib);
+                    ib.recycle();
+                    srcIconKind[i] = kind;
+                }
             } else srcG[i].visible = false;
         }
         if (wxDirty || (wxTex != null && wxTex.epoch != r.epoch)) bakeWx();
@@ -1657,7 +1752,7 @@ final class Launcher {
         else if ("weather".equals(what)) openFull(wxScreen);
         else if (what.startsWith("source:")) {
             String id = what.substring(7);
-            for (String[] src : sources) if (src[0].equals(id)) act.openSource(src);
+            for (String[] src : allSources) if (src[0].equals(id)) act.openSource(src);
         } else back();
     }
 
@@ -1833,7 +1928,9 @@ final class Launcher {
                     shade(it, 0f);
                 }
                 Txt nm = srcName.get(i), tg = srcTag.get(i);
-                float x0 = it.cx() - (nm.w + (tg.w > 0f ? tg.w + 8f : 0f)) * 0.5f, cy = it.cy();
+                float x0 = it.cx() - (24f + nm.w + (tg.w > 0f ? tg.w + 8f : 0f)) * 0.5f, cy = it.cy();
+                if (srcIcon[i] != null && srcIcon[i].epoch == r.epoch) spr(srcIcon[i], x0, cy - 9f, 18f, 18f, al * (0.7f + 0.3f * it.fa));
+                x0 += 24f;
                 text(nm, x0, cy - nm.h * 0.5f, al * (0.82f + 0.18f * it.fa));
                 text(tg, x0 + nm.w + 8f, cy - tg.h * 0.5f + 1f, al * 0.55f);
             }
