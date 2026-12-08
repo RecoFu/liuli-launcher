@@ -127,9 +127,18 @@ final class BgVector {
         }
     }
 
+    private final float[] driftX = new float[NB], driftY = new float[NB];
+
     private void bokeh() {
         final float W = b.W, H = b.H, k = b.k, fx = b.fx, fy = b.fy, pulse = b.pulse;
         final float count = b.par(0), size = b.par(1), bright = b.par(2), spread = b.par(3);
+        // 微微的飄動：焦點停下來後光斑也不是完全靜止。每個光斑各自的相位與週期（三十秒到一分鐘繞一圈），
+        // 近的（視差大的）飄得多一點；最快每秒幾個像素，背景降頻時也看不出一格一格
+        for (int i = 0; i < NB; i++) {
+            float amp = 2f + 8f * bPar[i], w = 0.10f + 0.10f * hash01(i, 31), ph = i * 2.399f;
+            driftX[i] = amp * sin((b.at * w + ph) % Backdrop.TAU);
+            driftY[i] = amp * 0.7f * cos((b.at * w * 0.83 + ph * 1.7) % Backdrop.TAU);
+        }
         // 極大、極淡的光暈（半徑三百像素以上、沒有光圈邊）直接算進底色那一層：疊上去畫的話每個都是大半個螢幕的混色
         int nh = 0;
         for (int i = 0; i < NB; i++) {
@@ -137,8 +146,8 @@ final class BgVector {
             float n = bN[i], par = bPar[i], r = bR[i] * (1f + pulse * (0.08f + 0.2f * n));
             float a = bA[i] * (0.62f / (1f + r * 0.055f)) * bright, soft = 0.55f + 0.4f * n, hh = bH[i] * spread;
             int o = nh * HSZ;
-            halo[o] = (bX[i] - (fx - 0.5f) * LW * par) * k;
-            halo[o + 1] = (bY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
+            halo[o] = (bX[i] + driftX[i] - (fx - 0.5f) * LW * par) * k;
+            halo[o + 1] = (bY[i] + driftY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
             halo[o + 2] = r * k;
             halo[o + 3] = 1f - soft * 0.45f;
             halo[o + 4] = 1f - soft * 0.18f;
@@ -187,7 +196,7 @@ final class BgVector {
         for (int i = 0; i < NB; i++) {
             if (bR[i] >= 84f || bRank[i] >= count) continue;
             float n = bN[i], par = bPar[i], hh = bH[i] * spread;
-            float cx = (bX[i] - (fx - 0.5f) * LW * par) * k, cy = (bY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
+            float cx = (bX[i] + driftX[i] - (fx - 0.5f) * LW * par) * k, cy = (bY[i] + driftY[i] - (fy - 0.5f) * LH * par * 0.45f) * k;
             float r = bR[i] * size * (1f + pulse * (0.08f + 0.2f * n));
             float a = bA[i] * (0.62f / (1f + r * 0.055f)) * bright;   // 單位面積亮度隨大小下降
             float rp = r * k;

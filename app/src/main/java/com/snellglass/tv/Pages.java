@@ -81,7 +81,7 @@ final class Pages {
             };
             p.add("地震資訊", "照「設定 › 地震資訊」：搖晃中顯示實測震度，之後輪播氣象署報告").val = () -> Conf.QUAKES[conf.quake];
             p.add("恢復預設位置與大小", null).ok = () -> {
-                conf.clockCorner = 1;
+                conf.clockCorner = 2;
                 conf.clockSize = 22;
                 conf.clockX = 40;
                 conf.clockY = 28;

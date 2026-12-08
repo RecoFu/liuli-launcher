@@ -72,7 +72,7 @@ final class ClockOverlay implements SharedPreferences.OnSharedPreferenceChangeLi
         @Override
         public void run() {
             if (!shown) return;
-            int mode = sp.getInt("quake", 0);
+            int mode = sp.getInt("quake", 2);
             PowerManager pm = (PowerManager) service.getSystemService(Context.POWER_SERVICE);
             boolean screen = pm == null || pm.isInteractive();
             quake.on = mode > 0 && screen;
@@ -139,7 +139,7 @@ final class ClockOverlay implements SharedPreferences.OnSharedPreferenceChangeLi
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT);
         }
-        int corner = sp.getInt("clockCorner", 1);
+        int corner = sp.getInt("clockCorner", 2);
         lp.gravity = (corner < 2 ? Gravity.TOP : Gravity.BOTTOM) | (corner % 2 == 0 ? Gravity.LEFT : Gravity.RIGHT);
         view.right = corner % 2 == 1;
         // 位移＝從角落往內推多少；加上防烙印微移

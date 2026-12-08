@@ -120,8 +120,9 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     final float[] groupGain = {1f, 1f, 1f, 1f, 1f, 1f};
     private float wallGain = 1f;
     int bgDiv = 1;
+    private int late;
     private int bgPhase, bigFrames;
-    private boolean slowBig, slowFx;
+    private boolean slowBig, slowFx, bigNow;
     private int extraDiv, extraStyle = -1, goodSecs;
     private int lowSecs;
     private int sceneStyle = -1, sceneEpoch = -1;
@@ -244,6 +245,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
         long now = System.nanoTime();
         float dt = lastNs == 0 ? 0.016f : Math.min((now - lastNs) / 1e9f, 0.1f);
         if (traceI < traceN) dt = 1f / 60f;          // 逐格截圖時每格固定走 1/60 秒（截圖本身很慢）
+        if (lastNs != 0 && now - lastNs > 25_000_000L) late++;       // 掉格（超過一格半）：每秒的紀錄裡印出來
         lastNs = now;
         frames++;
         if (now - fpsNs > 1_000_000_000L) {
@@ -252,13 +254,17 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 // 噪點在貼背景那一趟多一次取樣；背景本身就重的樣式會因此跟不上 60 格。連續兩秒跟不上就把背景降到隔格重畫
                 // （介面照樣每格畫，跟抽屜開著時同一條規則），關掉噪點或換樣式再恢復
                 // 同一條規則不只管噪點：任何原因（資訊列、背景本身太重）讓主畫面連續兩秒跟不上，背景就再降一級（最多多降兩級）；
-                // 連續兩分鐘都是滿格再升回一級。介面與玻璃永遠每格畫
+                // 連續二十秒都是滿格再升回一級。介面與玻璃永遠每格畫
                 if (extraStyle != bgStyle) {
                     extraStyle = bgStyle;
                     extraDiv = 0;
                     lowSecs = goodSecs = 0;
                 }
-                if (frameNo > 300 && bgStyle != Backdrop.WALL && fps < 58) {
+                // 抽屜、面板、全頁開著的那幾秒不算（那種情況另有 slowBig 管）：不然開過一次面板，回到主畫面後背景還要慢兩分鐘，
+                // 焦點一動光斑就一格一格的
+                if (bigNow) {
+                    lowSecs = 0;
+                } else if (frameNo > 300 && bgStyle != Backdrop.WALL && fps < 58) {
                     goodSecs = 0;
                     if (++lowSecs >= 2 && extraDiv < 2) {
                         extraDiv++;
@@ -266,7 +272,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                     }
                 } else {
                     lowSecs = 0;
-                    if (fps >= 60 && extraDiv > 0 && ++goodSecs >= 120) {
+                    if (fps >= 60 && extraDiv > 0 && ++goodSecs >= 20) {
                         extraDiv--;
                         goodSecs = 0;
                     }
@@ -274,7 +280,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 frameMs = (cpuNs + drawNs) / Math.max(1, frames) / 1e6f;
                 if (Log.isLoggable(TAG, Log.DEBUG)) {
                     Log.d(TAG, "fps=" + fps + " cpuMs=" + (cpuNs / Math.max(1, frames) / 1e6f) + " drawMs="
-                            + (drawNs / Math.max(1, frames) / 1e6f) + " bg=" + bgStyle);
+                            + (drawNs / Math.max(1, frames) / 1e6f) + " bg=" + bgStyle + " div=" + bgDiv + " late=" + late);
+                    late = 0;
                 }
             }
             cpuNs = drawNs = 0;
@@ -342,6 +349,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 if (g.visible && g.alpha > 0.002f && (float) g.w * g.h > 0.08f * W * H) big = true;
             }
             // 其他背景：抽屜或面板開著、而且實測跟不上 60 格時，背景降到隔格重畫（每秒 30 格），關掉後恢復
+            bigNow = big;
             if (!big) {
                 bigFrames = 0;
                 slowBig = false;

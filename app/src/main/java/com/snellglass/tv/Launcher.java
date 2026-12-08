@@ -239,6 +239,8 @@ final class Launcher {
     private Geek geek;
     private GlassRenderer.Tex geekTex, rocketTex, resTex;
     private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
+    /** 清理結果卡底下的毛玻璃：跟側邊面板同一組（同樣的霧度和壓暗）。 */
+    private final GlassRenderer.Glass resG = new GlassRenderer.Glass(Conf.SIDE, 12000);
     private int geekSeq = -1;
     private float geekHold, resT;
     private boolean geekWas, cleaning;
@@ -259,6 +261,11 @@ final class Launcher {
             resBmp = Geek.result(faces, u, m0[0], Math.max(m0[0], m1[0]), m1[1]);
             cleaning = false;
         }, "rocket").start();
+    }
+
+    /** 除錯：只顯示結果卡（假數字），不真的清背景程式。 */
+    void dbgResult() {
+        resBmp = Geek.result(faces, u, 620, 1180, 2048);
     }
 
     private boolean okDown, longFired;
@@ -374,6 +381,7 @@ final class Launcher {
         glasses.add(drawerG);
         glasses.add(panelG);
         glasses.add(fullG);
+        glasses.add(resG);
         for (int i = 0; i < MAX_SRC; i++) {
             srcG[i] = new GlassRenderer.Glass(Conf.BUTTON, 5000);
             glasses.add(srcG[i]);
@@ -1429,6 +1437,17 @@ final class Launcher {
             resT = 3f;
         }
         resT = Math.max(0f, resT - dt);
+        resG.visible = resT > 0f && resTex != null && resTex.epoch == r.epoch;
+        if (resG.visible) {
+            float in = Math.min(1f, (3f - resT) / 0.24f);
+            resG.w = resTex.w;
+            resG.h = resTex.h;
+            resG.radius(34f * u);
+            resG.cx = Math.round(W * 0.5f);
+            resG.cy = Math.round(H * 0.5f);
+            resG.scale = 0.94f + 0.06f * smooth(in);
+            resG.alpha = Math.min(in, resT / 0.26f);
+        }
         // 跟訊號源膠囊同一個道理：沒選中的圓鈕不用真玻璃，畫一張烘好的霧面圓片
         if (netI.fa < 0.02f) netG.visible = false;
         if (gearI.fa < 0.02f) gearG.visible = false;
@@ -1583,6 +1602,7 @@ final class Launcher {
         if (resT > 0f && resTex != null && resTex.epoch == r.epoch) {      // 清理結果：正中央、蓋在所有介面上面，3 秒
             float a = Math.min(1f, Math.min((3f - resT) / 0.24f, resT / 0.26f)), sc = 0.94f + 0.06f * smooth(Math.min(1f, (3f - resT) / 0.24f));
             float w = resTex.w * sc, h = resTex.h * sc;
+            r.glass(resG);
             r.sprite(resTex, (W - w) * 0.5f, (H - h) * 0.5f, w, h, a);
         }
         drawCold();

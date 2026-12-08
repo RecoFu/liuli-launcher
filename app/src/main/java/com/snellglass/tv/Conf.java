@@ -149,20 +149,20 @@ final class Conf {
     // 簡潔模式：閒置幾秒後自動進入（0＝只能手動）、微光（0 關 1 輕 2 中 3 深）、微飄移
     int idle = 60, dim = 1;
     boolean drift = true;
-    boolean minClean;              // 進入簡潔模式時自動清理背景程式
+    boolean minClean = true;       // 進入簡潔模式時自動清理背景程式
     // 背景質感：細緻噪點（0 關、1 極細、2 細、3 中）、背景模糊（0 關、1～6）；黑框往內漸變的範圍（dp）
     int grain, bgBlur, frameF;
     static final String[] GRAINS = {"關", "極細", "細", "中"};
     static final float[] BLUR_SIGMA = {0f, 8f, 12f, 18f, 24f, 36f, 48f};      // 1080p 的像素
     // 螢幕小時鐘（看其他 App 時角落的時間）：開關、角落（0 左上 1 右上 2 左下 3 右下）、字級、往內位移（dp）、背景（0 陰影 1 半透明底）
     boolean clockOn;
-    int clockCorner = 1, clockSize = 22, clockX = 40, clockY = 28, clockBg;
+    int clockCorner = 2, clockSize = 22, clockX = 40, clockY = 28, clockBg;
     static final String[] CORNERS = {"左上", "右上", "左下", "右下"};
     // 技術宅模式：主畫面多一列系統儀表和火箭（清理背景程式）
     /** 主畫面模式：0 正常人、1 技術宅、2 金融圈、3 氣象通（1 以上主畫面下方多一列資訊卡）。 */
     int mode;
     /** 地震資訊：0 關、1 設定的縣市有感才顯示、2 全臺有感就顯示。 */
-    int quake;
+    int quake = 2;
     static final String[] QUAKES = {"關", "本地有感", "全臺有感"};
     static final String[] MODES = {"正常人模式", "技術宅模式", "金融圈模式", "氣象通模式"};
     // 背景隨機：每次冷啟動從 pool 裡換一個
@@ -219,18 +219,18 @@ final class Conf {
         idle = sp.getInt("idle", idle);
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
-        minClean = sp.getBoolean("minClean", false);
+        minClean = sp.getBoolean("minClean", minClean);
         grain = Math.max(0, Math.min(3, sp.getInt("grain", 0)));
         bgBlur = Math.max(0, Math.min(BLUR_SIGMA.length - 1, sp.getInt("bgBlur", 0)));
         frameF = sp.getInt("frameF", 0);
         clockOn = sp.getBoolean("clockOn", false);
-        clockCorner = Math.max(0, Math.min(3, sp.getInt("clockCorner", 1)));
+        clockCorner = Math.max(0, Math.min(3, sp.getInt("clockCorner", 2)));
         clockSize = sp.getInt("clockSize", 22);
         clockX = sp.getInt("clockX", 40);
         clockY = sp.getInt("clockY", 28);
         clockBg = sp.getInt("clockBg", 0);
         mode = Math.max(0, Math.min(MODES.length - 1, sp.getInt("mode", sp.getBoolean("geek", false) ? 1 : 0)));
-        quake = Math.max(0, Math.min(2, sp.getInt("quake", 0)));
+        quake = Math.max(0, Math.min(2, sp.getInt("quake", 2)));
         frameT = sp.getInt("frameT", 0);
         frameR = sp.getInt("frameR", 0);
         timeFixed = sp.getInt("timeFixed", -1);

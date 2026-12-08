@@ -164,6 +164,8 @@ public class MainActivity extends Activity {
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);
                 ui.key(KeyEvent.KEYCODE_BACK, false, 0);
                 ui.enterMinimal();
+            } else if ("rocket".equals(what)) {         // 除錯：清理結果卡（不真的清）
+                ui.dbgResult();
             } else if ("sysapps".equals(what)) {        // 除錯：打開抽屜並展開系統應用，焦點停在最後一格（不經按鍵，免得誤開 App）
                 ui.closePanel();
                 ui.key(KeyEvent.KEYCODE_BACK, true, 0);

@@ -44,7 +44,9 @@ public class KeyService extends AccessibilityService {
     private Runnable holdTimer;
     private boolean holdFired;
     private int downCode;
-    private long lastJump;
+    private long lastJump, homeAt;
+    /** 正式版的套件名稱。測試版和它並存時兩邊都在搶 Home 鍵，見 onAccessibilityEvent。 */
+    private static final String OFFICIAL = "tw.liuli.launcher";
     ClockOverlay clock;
 
     @Override
@@ -121,7 +123,10 @@ public class KeyService extends AccessibilityService {
             holdTimer = null;
             if (code == downCode && !holdFired) {
                 if (tap != null) perform(tap);
-                else if (guard) perform("home");
+                else if (guard) {
+                    homeAt = SystemClock.elapsedRealtime();
+                    perform("home");
+                }
                 // 只設了「按住」：按一下盡量還原原本的功能（無障礙服務沒辦法把原本的按鍵補送回去，只有這兩顆做得到）
                 else if (code == KeyEvent.KEYCODE_BACK) performGlobalAction(GLOBAL_ACTION_BACK);
                 else if (code == KeyEvent.KEYCODE_HOME) openLiuli(null);
@@ -135,12 +140,19 @@ public class KeyService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent ev) {
         if (ev.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || ev.getPackageName() == null) return;
         String pkg = ev.getPackageName().toString();
+        // 測試版和正式版並存：兩邊的按鍵服務都攔 Home 鍵、都把自己叫到前面，後叫的贏。
+        // 剛按完 Home（或剛從原廠主畫面跳回來）的幾秒內正式版冒出來（系統在按 Home 後會把背景啟動延後五秒），就再把自己叫回前面；平常從抽屜開正式版不受影響。
+        if (OFFICIAL.equals(pkg) && !OFFICIAL.equals(getPackageName()) && Keys.guardHome(this)
+                && SystemClock.elapsedRealtime() - homeAt < 8000) {
+            openLiuli(null);
+            return;
+        }
         boolean stock = false;
         for (String s : STOCK) if (s.equals(pkg)) stock = true;
         if (!stock || !Keys.guardHome(this)) return;
         long now = SystemClock.elapsedRealtime();
         if (now - lastJump > 2000) {          // 兩秒內只跳一次：使用者刻意打開原廠的設定頁時不要來回彈
-            lastJump = now;
+            lastJump = homeAt = now;
             openLiuli(null);
         }
     }

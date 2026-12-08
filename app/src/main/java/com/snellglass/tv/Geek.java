@@ -699,10 +699,7 @@ final class Geek {
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         RectF r = new RectF(0f, 0f, w, h);
-        p.setColor(0xB3141820);
-        c.drawRoundRect(r, 34f * u, 34f * u, p);
-        p.setColor(0x24FFFFFF);
-        c.drawRoundRect(r, 34f * u, 34f * u, p);
+        // 底是一片真的毛玻璃（Launcher 的 resG），這裡只畫內容
         float cx = w * 0.5f, cy = 18f * u + 66f * u, rad = 61.5f * u;
         r.set(cx - rad, cy - rad, cx + rad, cy + rad);
         p.setStyle(Paint.Style.STROKE);
