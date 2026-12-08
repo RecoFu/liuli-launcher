@@ -123,6 +123,8 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     final float[] groupGain = {1f, 1f, 1f, 1f, 1f, 1f};
     private float wallGain = 1f;
     int bgDiv = 1;
+    /** 除錯：背景不降頻（模擬器的顯示層在降頻那條路上會整片變黑）。 */
+    volatile boolean dbgNoDiv;
     private int late;
     private int bgPhase, bigFrames;
     private boolean slowBig, slowFx, bigNow;
@@ -360,6 +362,7 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
                 slowBig = false;
             } else if (++bigFrames > 90 && fps > 0 && fps < 55) slowBig = true;
             bgDiv = wallStyle ? 1 : Math.min(5, (bgStyle == Backdrop.YUSHAN ? (big ? 3 : 2) : slowBig ? 2 : 1) + extraDiv);
+            if (dbgNoDiv) bgDiv = 1;
             bgPhase = frameNo % bgDiv;
             skipBg = bgDiv > 1 && bgPhase != 0 && sceneStyle == bgStyle && sceneEpoch == epoch;
             if (wallStyle) {

@@ -121,6 +121,14 @@ public class MainActivity extends Activity {
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
             if (in.hasExtra("hue")) conf.hue = in.getFloatExtra("hue", conf.hue);      // 除錯：背景色相、鮮豔度（--ef）
             if (in.hasExtra("sat")) conf.sat = in.getFloatExtra("sat", conf.sat);
+            if (in.hasExtra("fakesrc")) {         // 除錯：塞幾個假的訊號源（模擬器沒有電視輸入）
+                java.util.ArrayList<String[]> fs = new java.util.ArrayList<>();
+                for (int i = 1; i <= in.getIntExtra("fakesrc", 6); i++) {
+                    fs.add(new String[]{"fake" + i, "HDMI " + i + " 測試用訊號源", "HDMI", "1", "x", "1", "hdmi", "0"});
+                }
+                ui.setSources(fs);
+            }
+            if (in.hasExtra("nodiv")) renderer.dbgNoDiv = in.getIntExtra("nodiv", 0) != 0;
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
             if (in.hasExtra("updcheck")) Updater.debugCheck(this);   // 除錯：軟體更新只檢查與下載
             if (in.hasExtra("bind")) {     // 除錯：直接寫一條按鍵規則「鍵碼:short|long:動作」（動作留空＝刪除）
@@ -559,7 +567,7 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    // 滑鼠／空中飛鼠／觸控：移到哪裡焦點就到哪裡，按下＝確定，滾輪＝上下，右鍵＝返回
+    // 滑鼠／空中飛鼠／觸控：移到哪裡焦點就到哪裡，點一下＝確定，按住＝長按，拖曳＝捲動，滾輪＝上下，右鍵＝返回
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
         final int a = e.getActionMasked();
@@ -588,7 +596,11 @@ public class MainActivity extends Activity {
             });
             else glView.queueEvent(() -> ui.pointer(sx, sy, 1));
         } else if (a == android.view.MotionEvent.ACTION_MOVE) {
-            glView.queueEvent(() -> ui.pointer(sx, sy, 0));
+            glView.queueEvent(() -> ui.pointer(sx, sy, 4));
+        } else if (a == android.view.MotionEvent.ACTION_UP) {
+            glView.queueEvent(() -> ui.pointer(sx, sy, 5));
+        } else if (a == android.view.MotionEvent.ACTION_CANCEL) {
+            glView.queueEvent(() -> ui.pointer(sx, sy, 6));
         }
         return true;
     }

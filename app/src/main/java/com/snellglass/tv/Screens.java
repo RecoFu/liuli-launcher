@@ -79,6 +79,15 @@ final class Screens {
         void wheel(int dir) {
             move(0, dir);
         }
+
+        /** 指標點在 (x, y)（dp）。 */
+        void tap(Launcher l, float x, float y) {
+        }
+
+        /** 手指滑過一段：往左滑 dx=+1（看後面的）、往上滑 dy=+1。 */
+        void swipe(int dx, int dy) {
+            move(dx, dy);
+        }
     }
 
     static void set(float[] o, float x, float y, float w, float h, float rad) {
@@ -423,6 +432,17 @@ final class Screens {
         }
 
         @Override
+        void tap(Launcher l, float x, float y) {
+            Weather.Now n = l.now;
+            if (n == null || n.days == 0) return;
+            float rh = rowH(n), cw = LW / 8f;
+            if (x >= RX - 14f && x <= RX + RW + 14f && y >= 78f && y < 78f + n.days * rh) day = (int) ((y - 78f) / rh);
+            else if (x >= X && x < X + LW && y >= 356f && y <= 474f) slot = Math.max(0, Math.min(7, (int) ((x - X) / cw)));
+            else return;
+            dirtyDetail = true;
+        }
+
+        @Override
         boolean move(int dx, int dy) {
             int nd = day + dy, ns = slot + dx;
             if (ns < 0 || ns > 7 || nd < 0 || nd > 15) return false;
@@ -637,6 +657,24 @@ final class Screens {
         void wheel(int dir) {
             sel.add(Calendar.MONTH, dir);
             moved(-1);
+        }
+
+        @Override
+        void swipe(int dx, int dy) {             // 跟滾輪一樣：往上滑＝下個月，往下滑＝上個月；左右不換
+            if (dy != 0) wheel(dy);
+        }
+
+        @Override
+        void tap(Launcher l, float x, float y) {
+            Calendar first = (Calendar) sel.clone();
+            first.set(Calendar.DAY_OF_MONTH, 1);
+            int lead = first.get(Calendar.DAY_OF_WEEK) - 1, days = first.getActualMaximum(Calendar.DAY_OF_MONTH), rows = (lead + days + 6) / 7;
+            float cw = GW / 7f, ch = (490f - top) / rows;
+            if (x < X || x >= X + GW || y < top || y >= 490f) return;
+            int d = (int) ((y - top) / ch) * 7 + (int) ((x - X) / cw) - lead + 1;
+            if (d < 1 || d > days) return;
+            sel.set(Calendar.DAY_OF_MONTH, d);
+            dirtyDetail = true;
         }
 
         @Override

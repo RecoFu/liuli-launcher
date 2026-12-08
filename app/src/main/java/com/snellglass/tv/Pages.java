@@ -633,6 +633,13 @@ final class Pages {
             l.ct(c, "色相 " + Math.round(hv) + "°", 200f, 326f, 17f, 0, 0xFFFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
             l.ct(c, "鮮豔度 " + Math.round(k * 100f) + "%", 200f, 354f, 13f, 0, 0x8CFFFFFF, android.graphics.Paint.Align.LEFT, 0f);
         };
+        page.pick = (x, y) -> {                   // 指標：直接點或拖色盤上的位置
+            float w = Launcher.PW - 48f;
+            if (x < 24f - 12f || x > 24f + w + 12f || y < 88f - 12f || y > 88f + 190f + 12f) return false;
+            float k = 1f - Math.max(0f, Math.min(1f, (y - 88f) / 190f));
+            set.set(Math.max(0f, Math.min(359.9f, (x - 24f) / w * 360f)), satMin + k * (satMax - satMin));
+            return true;
+        };
         page.dir = (d, rep) -> {
             if (d == 0) {                         // 確定：完成
                 kept[0] = true;

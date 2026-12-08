@@ -167,6 +167,10 @@ final class Launcher {
     }
 
     /** 設定面板的一頁。[fill] 重新產生每一列（數值變了、可見的項目可能跟著變）。 */
+    interface Pick {
+        boolean at(float x, float y);
+    }
+
     static final class Page {
         String title, sub;
         final ArrayList<Row> rows = new ArrayList<>();
@@ -175,6 +179,7 @@ final class Launcher {
         Runnable onBack, onMove;
         Painter painter;
         Adj dir;                          // 沒有列的頁：方向鍵交給它
+        Pick pick;                        // 沒有列的頁：指標直接點／拖的位置（面板內 dp）；回傳 true＝吃掉了
         float head;                       // 標題下面留給 painter 的高度（dp）：清單往下移、能顯示的列數跟著變少
         boolean previewDrawer, live, bright;   // bright：這一頁在挑背景，後面不壓暗（預覽要跟平常一樣）      // live：每秒重新整理一次（系統資訊）
 
@@ -417,7 +422,7 @@ final class Launcher {
             u = nu;
             bakedEpoch = -1;
             panelDirty = true;
-            for (Txt t : new Txt[]{time, ampm, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt, tagTxt, qClock, hintTxt, srcLabel}) t.dirty = true;
+            for (Txt t : new Txt[]{time, ampm, backTxt, date, temp, cond, city, appName, hint, sTime, sDate, sWeather, drTitle, drCount, drHint, fpsTxt, lunarTxt, tagTxt, qClock, hintTxt, srcLabel}) t.dirty = true;
             for (Apps.App a : apps) if (a.name != null) a.name.dirty = true;
             for (Txt t : srcName) t.dirty = true;
             for (Txt t : srcTag) t.dirty = true;
@@ -697,6 +702,7 @@ final class Launcher {
     void key(int code, boolean down, int repeat) {
         if (down) {
             idleT = 0f;
+            dockFree = srcFree = ptrSeen = false;
             ptrHold = 24f;        // 按過遙控器：游標要移動 24dp 才能再搶回焦點（飛鼠的游標會微抖）
         }
         if (minimal) {            // 簡潔模式中：任何鍵只把介面拉回來，不移動焦點、不觸發任何東西
@@ -773,12 +779,195 @@ final class Launcher {
         else homeMove(dx, dy);
     }
 
+    // 指標手勢：按下先不觸發——放開時沒移動才算點一下，按住不動＝長按，移動超過門檻＝拖曳
+    private boolean ptrDown, ptrDrag, ptrLong, ptrHit, ptrSeen, dockFree, srcFree;
+    private final Spring srcScroll = new Spring(260f, 1f);
+    private float srcEnd;
+    private float downX, downY, downT, lastX, lastY, velX, velY, dragBase, dragAcc;
+    private long lastNs;
+    private int dragKind, dragBaseI;
+    private static final int DG_NONE = 0, DG_DOCK = 1, DG_GRID = 2, DG_PANEL = 3, DG_FULL = 4, DG_MOVE = 5, DG_SRC = 6;
+    private final Txt backTxt = new Txt(17f, 0, "‹ 返回");
+
+    private static float rubber(float v, float lo, float hi) {
+        return v < lo ? lo + (v - lo) * 0.35f : v > hi ? hi + (v - hi) * 0.35f : v;
+    }
+
+    private float dockMax() {
+        return Math.max(0f, DOCK_X + (dock.size() - 1) * DOCK_PITCH + TILE_W - (DW - DOCK_X));
+    }
+
+    private float srcMax() {
+        return Math.max(0f, srcEnd - (DW - DOCK_X));
+    }
+
+    private int gridMaxRow() {
+        return Math.max(0, (grid.size() + COLS - 1) / COLS - VIS_ROWS);
+    }
+
     /**
-     * 指標（滑鼠、空中飛鼠、觸控）。[sx]/[sy]＝畫面上的位置 0～1；[what]：0 移動、1 按下、2 滾輪往上、3 滾輪往下。
-     * 移到哪個項目焦點就到那裡；按下＝在那個項目上按確定（沒有按到東西：面板開著就關面板）。
+     * 指標（滑鼠、空中飛鼠、觸控）。[sx]/[sy]＝畫面上的位置 0～1；
+     * [what]：0 移動（沒按著）、1 按下、2 滾輪往上、3 滾輪往下、4 按著移動、5 放開、6 取消。
      */
     void pointer(float sx, float sy, int what) {
         float x = sx * DW, y = sy * DH;
+        ptrSeen = true;
+        if (what == 0 || what == 2 || what == 3) {
+            if (!ptrDown) point(x, y, what);
+            return;
+        }
+        idleT = 0f;
+        if (what == 1) {
+            ptrDown = false;
+            if (minimal) {            // 簡潔模式：碰一下只把介面拉回來
+                minimal = false;
+                return;
+            }
+            ptrDown = true;
+            ptrDrag = ptrLong = false;
+            downX = lastX = x;
+            downY = lastY = y;
+            downT = velX = velY = 0f;
+            lastNs = System.nanoTime();
+            dragKind = DG_NONE;
+            ptrHold = 0f;
+            if (full == null && !moving) {
+                point(x, y, 0);       // 焦點先到手指底下
+                Item it = ptrHit ? focusItem() : null;
+                if (it != null) it.s.v -= 1.6f;
+            }
+            return;
+        }
+        if (!ptrDown) return;
+        if (what == 4) {
+            long ns = System.nanoTime();
+            float dt = Math.max(0.001f, (ns - lastNs) * 1e-9f);
+            velX += ((x - lastX) / dt - velX) * 0.5f;
+            velY += ((y - lastY) / dt - velY) * 0.5f;
+            lastX = x;
+            lastY = y;
+            lastNs = ns;
+            if (!ptrDrag) {
+                if (ptrLong || Math.hypot(x - downX, y - downY) < 12f) return;
+                ptrDrag = true;
+                startDrag(x - downX, y - downY);
+            }
+            drag(x, y);
+            return;
+        }
+        ptrDown = false;
+        if (ptrDrag) endDrag();
+        else if (!ptrLong && what == 5) point(x, y, 1);
+    }
+
+    private void startDrag(float dx, float dy) {
+        boolean horiz = Math.abs(dx) > Math.abs(dy);
+        dragAcc = 0f;
+        if (moving) {
+            dragKind = DG_MOVE;
+        } else if (full != null) {
+            dragKind = DG_FULL;
+        } else if (!stack.isEmpty()) {
+            Page p = stack.get(stack.size() - 1);
+            if (downX >= PX && downX <= PX + PW && downY >= PY && downY <= PY + PH) {
+                dragKind = DG_PANEL;
+                dragBaseI = p.top;
+            }
+        } else if (zone == DRAWER || drawerOpen) {
+            if (downY >= DR_TOP) {
+                dragKind = DG_GRID;
+                dragBase = gridScroll.x;
+            }
+        } else if (horiz && downY > DOCK_Y - 24f && downY < DOCK_Y + TILE_H + 44f) {
+            dragKind = DG_DOCK;
+            dragBase = dockScroll.x;
+            dockFree = true;
+        } else if (horiz && !sources.isEmpty() && downY > 232f - 18f && downY < 232f + 58f) {
+            dragKind = DG_SRC;
+            dragBase = srcScroll.x;
+            srcFree = true;
+        } else if (!horiz) {          // 主畫面：往上滑＝所有 App，往下滑＝簡潔模式
+            if (dy < 0f) openDrawer();
+            else {
+                enterMinimal();
+                ptrHold = 24f;
+            }
+        }
+    }
+
+    private void drag(float x, float y) {
+        float dx = x - downX, dy = y - downY;
+        if (dragKind == DG_DOCK) {
+            dockScroll.snap(rubber(dragBase - dx, 0f, dockMax()));
+        } else if (dragKind == DG_SRC) {
+            srcScroll.snap(rubber(dragBase - dx, 0f, srcMax()));
+        } else if (dragKind == DG_GRID) {
+            gridScroll.snap(rubber(dragBase - dy, 0f, gridMaxRow() * PITCH_Y));
+        } else if (dragKind == DG_PANEL) {
+            if (stack.isEmpty()) return;
+            Page p = stack.get(stack.size() - 1);
+            if (p.rows.isEmpty()) {
+                if (p.pick != null) {
+                    if (p.pick.at(x - PX, y - PY)) refresh();
+                } else if (p.dir != null) {            // 文字頁：內容跟著手指走，每 48dp 一段
+                    int n = (int) ((downY - y - dragAcc) / 48f);
+                    if (n != 0) {
+                        dragAcc += n * 48f;
+                        for (int i = 0; i < Math.abs(n); i++) p.dir.adjust(n > 0 ? 12 : -12, 1);
+                        refresh();
+                    }
+                }
+                return;
+            }
+            int vis = vis(p), top = Math.max(0, Math.min(Math.max(0, p.rows.size() - vis), dragBaseI - Math.round(dy / ROW_H)));
+            if (top != p.top) {
+                p.top = top;
+                p.sel = Math.max(top, Math.min(top + vis - 1, p.sel));
+                showTop(false);
+                hlY.snap(hlY.to);
+                if (p.onMove != null) p.onMove.run();
+            }
+        } else if (dragKind == DG_FULL) {
+            if (full == null) return;
+            boolean horiz = Math.abs(dx) > Math.abs(dy);
+            float d = horiz ? dx : dy;
+            int n = (int) ((-d - dragAcc) / 90f);
+            if (n != 0) {
+                dragAcc += n * 90f;
+                full.swipe(horiz ? Integer.signum(n) : 0, horiz ? 0 : Integer.signum(n));
+            }
+        } else if (dragKind == DG_MOVE) {
+            int n = (int) ((dx - dragAcc) / (DOCK_PITCH * 0.6f));
+            if (n != 0) {
+                dragAcc += n * DOCK_PITCH * 0.6f;
+                moveDock(Integer.signum(n));
+            }
+        }
+    }
+
+    private void endDrag() {
+        if (dragKind == DG_DOCK) {             // 放開：照速度再滑一小段
+            dockScroll.to = Math.max(0f, Math.min(dockMax(), dockScroll.x - velX * 0.22f));
+        } else if (dragKind == DG_SRC) {
+            srcScroll.to = Math.max(0f, Math.min(srcMax(), srcScroll.x - velX * 0.22f));
+        } else if (dragKind == DG_GRID) {
+            if (gridScroll.x < -60f) {          // 在最上面還往下拉：收起抽屜
+                gridScroll.to = gridRow * PITCH_Y;
+                closeDrawer();
+                return;
+            }
+            int row = Math.max(0, Math.min(gridMaxRow(), Math.round((gridScroll.x - velY * 0.22f) / PITCH_Y)));
+            gridRow = row;
+            int col = gridSel % COLS, sr = Math.max(row, Math.min(row + VIS_ROWS - 1, gridSel / COLS));
+            gridSel = Math.max(0, Math.min(grid.size() - 1, sr * COLS + col));
+            focusChanged(0, 0);
+            gridScroll.to = gridRow * PITCH_Y;
+        }
+        dragKind = DG_NONE;
+    }
+
+    /** 游標移到 (x, y)（dp）：[what] 0 移動、1 點一下、2 滾輪往上、3 滾輪往下。移到哪個項目焦點就到那裡。 */
+    private void point(float x, float y, int what) {
         if (what != 0) {
             ptrHold = what >= 2 ? 24f : 0f;
         } else if (ptrHold > 0f) {
@@ -792,12 +981,21 @@ final class Launcher {
         ptrX = x;
         ptrY = y;
         idleT = 0f;
+        ptrHit = false;
         if (minimal) {            // 移動游標就離開簡潔模式
             minimal = false;
             return;
         }
         if (full != null) {
             if (what >= 2) full.wheel(what == 2 ? -1 : 1);
+            else if (what == 1 && fullS.to > 0.5f) {
+                if (x < 120f && y < 44f) closeFull();            // 左上角的「返回」
+                else full.tap(this, x, y);
+            }
+            return;
+        }
+        if (moving) {             // 移動常用 App 中：點一下＝放好
+            if (what == 1) moving = false;
             return;
         }
         if (what >= 2) {
@@ -809,13 +1007,12 @@ final class Launcher {
             key(code, true, 0);
             return;
         }
-        boolean hit = false;
         if (!stack.isEmpty()) {
             Page p = stack.get(stack.size() - 1);
             if (x >= PX && x <= PX + PW && y >= PY && y <= PY + PH) {
                 int row = (int) Math.floor((y - PY - listTop(p)) / ROW_H) + p.top;
                 if (y >= PY + listTop(p) && row >= 0 && row < p.rows.size() && row < p.top + vis(p)) {
-                    hit = true;
+                    ptrHit = true;
                     if (row != p.sel) {
                         p.sel = row;
                         showTop(false);
@@ -829,7 +1026,10 @@ final class Launcher {
                             refresh();
                         } else click();
                     }
-                } else if (what == 1 && p.rows.isEmpty()) click();
+                } else if (what == 1 && p.rows.isEmpty()) {
+                    if (p.pick != null && p.pick.at(x - PX, y - PY)) refresh();
+                    else click();
+                }
             } else if (what == 1) popPage();
             return;
         }
@@ -837,7 +1037,7 @@ final class Launcher {
             for (int i = 0; i < grid.size(); i++) {
                 Item it = gridItems.get(i);
                 if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h + 24f && y > DR_TOP + 54f) {
-                    hit = true;
+                    ptrHit = true;
                     if (gridSel != i) {
                         gridSel = i;
                         focusChanged(0, 0);
@@ -846,16 +1046,16 @@ final class Launcher {
                 }
             }
             if (what == 1) {
-                if (hit) click();
+                if (ptrHit) click();
                 else if (y < DR_TOP) closeDrawer();
             }
             return;
         }
         if (full != null) return;
-        for (int i = 0; i < sources.size() && !hit; i++) {
+        for (int i = 0; i < sources.size() && !ptrHit; i++) {
             Item it = srcItems.get(i);
             if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
-                hit = true;
+                ptrHit = true;
                 if (zone != SRC || srcSel != i) {
                     zone = SRC;
                     srcSel = i;
@@ -863,10 +1063,10 @@ final class Launcher {
                 }
             }
         }
-        for (int i = 0; i < nTop() && !hit; i++) {
+        for (int i = 0; i < nTop() && !ptrHit; i++) {
             Item it = topItems[i];
             if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
-                hit = true;
+                ptrHit = true;
                 if (zone != TOP || topSel != i) {
                     zone = TOP;
                     topSel = i;
@@ -874,10 +1074,10 @@ final class Launcher {
                 }
             }
         }
-        for (int i = 0; i < dock.size() && !hit; i++) {
+        for (int i = 0; i < dock.size() && !ptrHit; i++) {
             Item it = dockItems.get(i);
             if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
-                hit = true;
+                ptrHit = true;
                 if (zone != DOCK || dockSel != i) {
                     zone = DOCK;
                     dockSel = i;
@@ -886,7 +1086,7 @@ final class Launcher {
             }
         }
         if (what == 1) {
-            if (hit) click();
+            if (ptrHit) click();
             else if (y > 470f) openDrawer();          // 底下的「所有 App」
         }
     }
@@ -1384,7 +1584,15 @@ final class Launcher {
         drawerS.step(dt);
         panelS.step(dt);
         hlY.step(dt);
+        if (ptrDown && !ptrDrag && !ptrLong) {        // 按住不動半秒＝長按
+            downT += dt;
+            if (downT > 0.5f) {
+                ptrLong = true;
+                if (ptrHit && full == null && !moving && stack.isEmpty()) longPress();
+            }
+        }
         dockScroll.step(dt);
+        srcScroll.step(dt);
         gridScroll.step(dt);
         contentA = Math.min(1f, contentA + dt / 0.17f);
 
@@ -1421,13 +1629,22 @@ final class Launcher {
             prep(nm);
             prep(tg);
             it.fs = 1.08f;
-            it.x = sx;
+            it.x = sx - srcScroll.x;
             it.y = 232f;
             it.w = 24f + nm.w + (tg.w > 0f ? tg.w + 8f : 0f) + 32f;      // 圖示 18 ＋ 間距 6 ＋ 文字
             it.h = 40f;
             sx += it.w + 10f;
             it.step(dt, !panel && full == null && zone == SRC && srcSel == i);
         }
+        srcEnd = sx - 10f;
+        // 訊號源多到排不下：焦點那一顆要整顆在畫面裡（用滑鼠或手指拖過以後就不拉回來）
+        if (zone == SRC && srcSel < sources.size() && !srcFree) {
+            Item it = srcItems.get(srcSel);
+            float fx = it.x + srcScroll.x, lead = DOCK_X + srcLabel.w + 14f;
+            if (fx - srcScroll.to < lead) srcScroll.to = fx - lead;
+            if (fx + it.w - srcScroll.to > DW - DOCK_X) srcScroll.to = fx + it.w - (DW - DOCK_X);
+        }
+        if (!srcFree) srcScroll.to = Math.max(0f, Math.min(srcMax(), srcScroll.to));
         netI.w = netI.h = gearI.w = gearI.h = 44f;
         netI.x = gearI.x = 888f;
         netI.y = 34f;
@@ -1436,7 +1653,7 @@ final class Launcher {
         rocketI.y = 134f;
         rocketI.w = rocketI.h = 44f;
         // 常用列：焦點那一張要整張在畫面裡
-        if (zone == DOCK && dockSel < dock.size()) {
+        if (zone == DOCK && dockSel < dock.size() && !dockFree) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
             if (fx - dockScroll.to < DOCK_X) dockScroll.to = fx - DOCK_X;
             if (fx + TILE_W - dockScroll.to > DW - DOCK_X) dockScroll.to = fx + TILE_W - (DW - DOCK_X);
@@ -1780,6 +1997,7 @@ final class Launcher {
             float fo = Math.max(0f, Math.min(1f, fullS.x));
             r.glass(fullG);
             host.draw(full, r, fo, fullKick.x * u, u);
+            if (ptrSeen) text(backTxt, 22f, 12f, fo * 0.7f);      // 用滑鼠或觸控時才出現
         }
         dimK = 1f;
         if (panelS.x > 0.01f) drawPanel();
@@ -2014,7 +2232,7 @@ final class Launcher {
         else text(hintTxt, ox - hintTxt.w, oy + 120f, al * 0.5f);
         // 訊號源
         if (!sources.isEmpty()) {
-            text(srcLabel, DOCK_X, 232f + 12f, al * 0.5f);
+            text(srcLabel, DOCK_X - srcScroll.x, 232f + 12f, al * 0.5f);
             for (int i = 0; i < sources.size(); i++) {
                 Item it = srcItems.get(i);
                 if (it.fa < 0.98f) frost(pillTex[i], it.x, it.y, it.w, it.h, al * (1f - it.fa));
