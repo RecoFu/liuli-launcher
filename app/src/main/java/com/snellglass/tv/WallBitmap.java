@@ -10,35 +10,45 @@ import java.util.Random;
 
 /**
  * 產生可上下左右無縫重複的「海報牆」貼圖。
- * 配色不寫死：每張卡片的三個顏色是「相對主題色相的角色」（主色、鄰近色、對比色、中性色），換色相時整面牆照同一套關係重配。
- * 主色只佔一部分卡片，其餘是米白、炭黑和少量對比色，畫面才不會整片同一個顏色。
+ * 配色照原始設計的色彩關係，但不寫死顏色：原稿是一圈都有的多色配色（藍、紫、粉、紅橘、黃、萊姆、薄荷、天藍），
+ * 每張卡片用「淺色的底＋隔很遠的鮮豔圖樣」（黃底藍點、薄荷底粉紅、紫底橘）。這裡把每個顏色記成相對主題色相的角度，
+ * 換色相時整圈一起轉、關係不變；再加幾組主題色自己的搭配，並讓它們出現得多一點，整面牆才看得出主題色。
  */
 final class WallBitmap {
     private WallBitmap() {}
 
-    // 角色：{相對主題的色相差, 彩度, 明度}
+    // 角色：{相對主題的色相差, 彩度, 明度}。角度是原稿各色相對藍色（228°）的位置
     private static final float[][] ROLE = {
-            {0f, 0.68f, 0.60f},      // 0 主色
-            {0f, 0.58f, 0.82f},      // 1 主色・淺
+            {0f, 0.80f, 0.59f},      // 0 主色
+            {0f, 0.85f, 0.84f},      // 1 主色・淺
             {0f, 0.62f, 0.36f},      // 2 主色・深
-            {32f, 0.66f, 0.62f},     // 3 鄰近色（暖一邊）
-            {-32f, 0.60f, 0.70f},    // 4 鄰近色（冷一邊）
-            {180f, 0.82f, 0.58f},    // 5 對比色
-            {180f, 0.64f, 0.82f},    // 6 對比色・淺
-            {150f, 0.72f, 0.60f},    // 7 分裂對比
-            {-150f, 0.66f, 0.64f},   // 8 分裂對比（另一邊）
-            {24f, 0.26f, 0.91f},     // 9 米白（帶一點主題色）
-            {0f, 0.10f, 0.17f},      // 10 炭黑
-            {0f, 0f, 1f},            // 11 白
+            {22f, 0.90f, 0.72f},     // 3 紫（鄰近）
+            {35f, 0.90f, 0.83f},     // 4 淺紫
+            {100f, 0.90f, 0.85f},    // 5 淺粉
+            {105f, 0.90f, 0.65f},    // 6 桃紅
+            {140f, 0.78f, 0.58f},    // 7 紅
+            {143f, 0.90f, 0.82f},    // 8 淺橘粉
+            {161f, 0.90f, 0.56f},    // 9 橘
+            {178f, 0.90f, 0.68f},    // 10 黃（對比）
+            {177f, 0.85f, 0.83f},    // 11 淺黃
+            {-149f, 0.85f, 0.84f},   // 12 萊姆
+            {-63f, 0.63f, 0.46f},    // 13 藍綠
+            {-67f, 0.62f, 0.74f},    // 14 薄荷
+            {-22f, 0.90f, 0.86f},    // 15 天藍
+            {24f, 0.26f, 0.92f},     // 16 米白（帶一點主題色）
+            {0f, 0.10f, 0.17f},      // 17 炭黑
+            {0f, 0f, 1f},            // 18 白
     };
-    private static final int MAIN = 0, LIGHT = 1, DEEP = 2, NEAR = 3, NEAR2 = 4, CONTRA = 5, CONTRA_L = 6, SPLIT = 7, SPLIT2 = 8, CREAM = 9, COAL = 10, WHITE = 11;
-    // 卡片配色：底、圖樣、點綴。對比色當底的只有兩組，其他都只拿它來點綴
+    private static final int MAIN = 0, LIGHT = 1, DEEP = 2, VIOLET = 3, LAV = 4, PINK_L = 5, PINK = 6, RED = 7, PEACH = 8, ORANGE = 9,
+            YELLOW = 10, YELLOW_L = 11, LIME = 12, TEAL = 13, MINT = 14, SKY = 15, CREAM = 16, COAL = 17, WHITE = 18;
+    // 卡片配色：底、圖樣、點綴。前 6 組是主題色自己的搭配，後 16 組照原稿的 16 張卡片
+    private static final int THEMED = 6;
     private static final int[][] SCHEME = {
-            {CREAM, MAIN, CONTRA}, {MAIN, LIGHT, CONTRA_L}, {COAL, MAIN, CONTRA}, {LIGHT, DEEP, CONTRA},
-            {DEEP, LIGHT, SPLIT}, {CREAM, NEAR, DEEP}, {NEAR, COAL, CREAM}, {CONTRA, COAL, CREAM},
-            {COAL, CONTRA, MAIN}, {NEAR2, DEEP, CONTRA}, {CREAM, COAL, MAIN}, {CONTRA_L, CONTRA, DEEP},
-            {MAIN, COAL, CREAM}, {LIGHT, MAIN, SPLIT2}, {CREAM, CONTRA, MAIN}, {DEEP, NEAR, CONTRA_L},
-            {COAL, CREAM, NEAR}, {MAIN, WHITE, CONTRA},
+            {CREAM, MAIN, YELLOW}, {LIGHT, DEEP, PINK}, {COAL, MAIN, PINK_L}, {DEEP, LIGHT, YELLOW}, {MAIN, COAL, CREAM}, {CREAM, COAL, MAIN},
+            {PEACH, CREAM, RED}, {COAL, RED, YELLOW}, {LAV, ORANGE, YELLOW_L}, {YELLOW_L, MAIN, VIOLET},
+            {MINT, COAL, PINK_L}, {MINT, COAL, TEAL}, {YELLOW_L, WHITE, RED}, {PINK_L, MAIN, VIOLET},
+            {MAIN, YELLOW, WHITE}, {LIME, COAL, PINK}, {TEAL, CREAM, YELLOW_L}, {RED, PEACH, CREAM},
+            {YELLOW, VIOLET, MAIN}, {LAV, DEEP, ORANGE}, {ORANGE, COAL, WHITE}, {SKY, WHITE, MAIN},
     };
     private static final int PATTERNS = 11;
     // 每一欄的卡片高度比例（總和為 1，才能上下接起來）
@@ -79,7 +89,8 @@ final class WallBitmap {
             for (float frac : SPLITS[col]) {
                 float h = frac * size;
                 int scheme, pattern;
-                do scheme = rnd.nextInt(SCHEME.length); while (scheme == lastScheme);     // 上下相鄰的兩張不重複
+                // 三成半抽主題色的那幾組，其餘抽原稿的多色搭配；上下相鄰的兩張不重複
+                do scheme = rnd.nextFloat() < 0.35f ? rnd.nextInt(THEMED) : THEMED + rnd.nextInt(SCHEME.length - THEMED); while (scheme == lastScheme);
                 do pattern = rnd.nextInt(PATTERNS); while (pattern == lastPattern);
                 lastScheme = scheme;
                 lastPattern = pattern;
