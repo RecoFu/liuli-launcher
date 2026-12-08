@@ -792,7 +792,10 @@ final class Launcher {
     private long lastNs;
     private int dragKind, dragBaseI;
     private static final int DG_NONE = 0, DG_DOCK = 1, DG_GRID = 2, DG_PANEL = 3, DG_FULL = 4, DG_MOVE = 5, DG_SRC = 6;
-    private final Txt backTxt = new Txt(17f, 0, "‹ 返回");
+    private final Txt backTxt = new Txt(14f, 0, "‹  返回");
+    private GlassRenderer.Tex backTex;
+    /** 全頁右上角的「返回」膠囊（跟頁面裡選取的那一列同一種半透明白底）：位置與大小（dp）。 */
+    private static final float BK_W = 76f, BK_H = 28f, BK_X = 912f - BK_W, BK_Y = 40f;
 
     private static float rubber(float v, float lo, float hi) {
         return v < lo ? lo + (v - lo) * 0.35f : v > hi ? hi + (v - hi) * 0.35f : v;
@@ -994,7 +997,7 @@ final class Launcher {
         if (full != null) {
             if (what >= 2) full.wheel(what == 2 ? -1 : 1);
             else if (what == 1 && fullS.to > 0.5f) {
-                if (x < 120f && y < 44f) closeFull();            // 左上角的「返回」
+                if (x >= BK_X - 14f && x <= BK_X + BK_W + 14f && y >= BK_Y - 14f && y <= BK_Y + BK_H + 14f) closeFull();     // 右上角的「返回」
                 else full.tap(this, x, y);
             }
             return;
@@ -2002,7 +2005,11 @@ final class Launcher {
             float fo = Math.max(0f, Math.min(1f, fullS.x));
             r.glass(fullG);
             host.draw(full, r, fo, fullKick.x * u, u);
-            if (ptrSeen) text(backTxt, 22f, 12f, fo * 0.7f);      // 用滑鼠或觸控時才出現
+            if (ptrSeen) {                                        // 用滑鼠或觸控時才出現
+                prep(backTxt);
+                spr(backTex, BK_X, BK_Y, BK_W, BK_H, fo * 0.16f);
+                text(backTxt, BK_X + (BK_W - backTxt.w) * 0.5f, BK_Y + 5f, fo * 0.85f);
+            }
         }
         dimK = 1f;
         if (panelS.x > 0.01f) drawPanel();
@@ -2532,6 +2539,11 @@ final class Launcher {
         b = Bitmap.createBitmap(Math.round(44f * u), Math.round(44f * u), Bitmap.Config.ARGB_8888);
         new Canvas(b).drawCircle(b.getWidth() * 0.5f, b.getWidth() * 0.5f, b.getWidth() * 0.5f, p);
         discTex = r.tex(b);
+        b.recycle();
+        // 全頁的「返回」膠囊
+        b = Bitmap.createBitmap(Math.round(BK_W * u), Math.round(BK_H * u), Bitmap.Config.ARGB_8888);
+        new Canvas(b).drawRoundRect(new RectF(0, 0, b.getWidth(), b.getHeight()), b.getHeight() * 0.5f, b.getHeight() * 0.5f, p);
+        backTex = r.tex(b);
         b.recycle();
         // 齒輪
         int n = Math.round(44f * u);
