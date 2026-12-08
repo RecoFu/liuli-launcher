@@ -20,12 +20,16 @@ final class Conf {
             G_RIM = 14, G_SEAM = 15, G_LIGHT = 16, G_RADIUS = 17, G_TINT_HUE = 18, G_TINT_SAT = 19, G_COUNT = 20;
 
     static final int[] TINT_COLORS = {0x00000000, 0xFF0A84FF, 0xFFFF3B30, 0xFF34C759, 0xFFAF52DE};
-    static final int TINT_CUSTOM = 5;
+    static final int TINT_CUSTOM = 5, TINT_THEME = 6;
+    /** 目前的主題色（背景正在用的色相與鮮豔度，自動色彩時會跟著焦點變）：繪圖執行緒每格更新。 */
+    static volatile float themeHue = 228f, themeSat = 0.5f;
 
     /** 這一組玻璃的染色（ARGB；透明＝不染）。「自訂」用色盤選的色相與鮮豔度。 */
     static int tint(float[] p) {
-        int i = Math.max(0, Math.min(TINT_CUSTOM, Math.round(p[G_TINT])));
+        int i = Math.max(0, Math.min(TINT_THEME, Math.round(p[G_TINT])));
         if (i < TINT_CUSTOM) return TINT_COLORS[i];
+        // 跟隨主題：色相取 6° 一階（網格的打光顏色要跟著重算，漸變途中不必每格都算）
+        if (i == TINT_THEME) return android.graphics.Color.HSVToColor(new float[]{(Math.round(themeHue / 6f) * 6f) % 360f, Math.max(0.25f, Math.min(1f, themeSat * 1.5f)), 1f});
         return android.graphics.Color.HSVToColor(new float[]{p[G_TINT_HUE], Math.max(0f, Math.min(1f, p[G_TINT_SAT])), 1f});
     }
 
@@ -78,7 +82,7 @@ final class Conf {
 
     static {
         GLASS[G_TONE] = new Def("色調", null, "亮", "暗", "自動");
-        GLASS[G_TINT] = new Def("染色", null, "無", "藍", "紅", "綠", "紫", "自訂");
+        GLASS[G_TINT] = new Def("染色", null, "無", "藍", "紅", "綠", "紫", "自訂", "跟隨主題");
         GLASS[G_TINT_HUE] = new Def("染色色相", null, 0f, 360f, 1f, 0);
         GLASS[G_TINT_SAT] = new Def("染色鮮豔度", null, 0f, 1f, 0.01f, 2);
         GLASS[G_TINT_AMT] = new Def("染色強度", null, 0.1f, 1f, 0.05f, 2);

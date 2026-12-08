@@ -1345,6 +1345,8 @@ final class Launcher {
         float dh = ((tHue - bgHue) % 360f + 540f) % 360f - 180f;
         bgHue = (bgHue + dh * kc + 360f) % 360f;
         bgSat += (tSat - bgSat) * kc;
+        Conf.themeHue = bgHue;
+        Conf.themeSat = bgSat;
 
         // 玻璃
         float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f) * (1f - smooth(fullS.x));

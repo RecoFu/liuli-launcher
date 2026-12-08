@@ -840,11 +840,14 @@ final class Pages {
                 final int k = i;
                 Conf.Def d = Conf.GLASS[i];
                 if (i == Conf.G_TINT) {       // 染色：開關＋色盤（和背景顏色同一個選擇器），不用固定的幾個顏色
-                    toggle(p, "染色", "玻璃帶一點顏色", () -> v[Conf.G_TINT] > 0.5f, () -> {
-                        v[Conf.G_TINT] = v[Conf.G_TINT] > 0.5f ? 0f : Conf.TINT_CUSTOM;
-                        ui.refresh();
-                    });
-                    if (v[Conf.G_TINT] > 0.5f) {
+                    // 關／色盤選的顏色／跟隨主題（背景現在的顏色，自動色彩時跟著焦點上的 App 變）
+                    slider(p, "染色", "玻璃帶一點顏色", new Conf.Def(null, null, "關", "色盤", "跟隨主題"),
+                            () -> v[Conf.G_TINT] < 0.5f ? 0f : Math.round(v[Conf.G_TINT]) == Conf.TINT_THEME ? 2f : 1f, x -> {
+                                int n = Math.round(x);
+                                v[Conf.G_TINT] = n == 0 ? 0f : n == 2 ? Conf.TINT_THEME : Conf.TINT_CUSTOM;
+                                ui.refresh();
+                            });
+                    if (Math.round(v[Conf.G_TINT]) == Conf.TINT_CUSTOM) {
                         p.nav("染色顏色", "色盤：色相與鮮豔度", () -> ui.open(picker("染色顏色", 0f, 1f, false, () -> v[Conf.G_TINT_HUE], () -> v[Conf.G_TINT_SAT], (h, sv) -> {
                             v[Conf.G_TINT_HUE] = h;
                             v[Conf.G_TINT_SAT] = sv;
