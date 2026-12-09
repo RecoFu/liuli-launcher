@@ -29,17 +29,21 @@ final class News {
     }
 
     static final Src[] SRC = {
-            // 排序：從台灣往外，東亞 → 大洋洲 → 歐洲（由東往西）
+            // 排序：從台灣往外，東亞 → 大洋洲 → 歐洲（由東往西）→ 美洲
             new Src("公視新聞", "台灣", "公共媒體", "https://news.pts.org.tw/xml/newsfeed.xml", false),
             new Src("中央社", "台灣", "國家通訊社・政府出資", "https://feeds.feedburner.com/rsscna/intworld", false),
             new Src("報導者", "台灣", "民間非營利・捐款支持", "https://www.twreporter.org/a/rss2.xml", false),
             // NHK World 沒有 RSS：這是它繁體中文新聞頁自己載入的資料檔（JSON），格式或位址可能說改就改
             new Src("NHK World", "日本", "公共媒體", "https://www3.nhk.or.jp/nhkworld/data/zt/news/all.json", false),
+            new Src("共同社", "日本", "非營利通訊社・報社合組", "https://tchina.kyodonews.net/rss/news.xml", false),
             new Src("KBS World", "韓國", "公共媒體", "https://world.kbs.co.kr/rss/rss_news.htm?lang=c", true),
+            new Src("韓聯社", "韓國", "國家基幹通訊社・政府出資", "https://cn.yna.co.kr/RSS/news.xml", true),
             new Src("ABC 中文", "澳洲", "公共媒體", "https://www.abc.net.au/news/feed/8537074/rss.xml", true),
             new Src("德國之聲 DW", "德國", "公共媒體・聯邦預算", "https://rss.dw.com/rdf/rss-chi-all", true),
             new Src("法廣 RFI", "法國", "公共媒體・國家出資", "https://www.rfi.fr/tw/rss", false),
-            new Src("BBC 中文", "英國", "公共媒體", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false)};
+            new Src("BBC 中文", "英國", "公共媒體", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false),
+            new Src("美國之音 VOA", "美國", "政府出資", "https://www.voachinese.com/api/", true),
+            new Src("自由亞洲 RFA", "美國", "非營利・國會撥款", "https://www.rfa.org/mandarin/rss2.xml", true)};
 
     /** 預設全部訂閱；使用者可以在設定裡一家一家關掉（Conf.newsMask 的第 i 個位元）。 */
     static final int ALL = (1 << SRC.length) - 1;

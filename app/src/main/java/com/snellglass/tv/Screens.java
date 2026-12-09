@@ -909,9 +909,10 @@ final class Screens {
                 for (int i = 0; i < ns; i++) {
                     News.Src s = News.SRC[sn.ids[i]];
                     float y = 76f + i * rh;
-                    ct(c, l, s.country, RX, y + rh * 0.5f - 13f, 16f, 0, WHITE, Paint.Align.LEFT, 0f);
-                    ct(c, l, s.name, RX + 44f, y + 4f, 14.5f, 0, WHITE, Paint.Align.LEFT, RW - 100f);
-                    ct(c, l, s.kind, RX + 44f, y + 24f, 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
+                    ct(c, l, s.country, RX, y + rh * 0.5f - (rh < 40f ? 11f : 13f), rh < 40f ? 14f : 16f, 0, WHITE, Paint.Align.LEFT, 0f);
+                    boolean tight = rh < 40f;               // 來源多的時候每列變矮，字跟著縮
+                    ct(c, l, s.name, RX + 44f, y + (tight ? 1f : 4f), tight ? 13f : 14.5f, 0, WHITE, Paint.Align.LEFT, RW - 100f);
+                    ct(c, l, s.kind, RX + 44f, y + (tight ? 17.5f : 24f), tight ? 9.5f : 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
                     News.Item[] a = sn.lists[i];
                     ct(c, l, a == null ? (sn.online ? "讀取中" : "離線") : Math.min(PER, a.length) + " 則", RX + RW, y + rh * 0.5f - 9f, 11.5f, 0, a == null ? DIM : FAINT, Paint.Align.RIGHT, 0f);
                 }
