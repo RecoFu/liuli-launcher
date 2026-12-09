@@ -789,12 +789,32 @@ final class Geek {
             for (Prices.Item it : pr.items) if (it.last() > 0f && it.lastDay() >= newest - 6) mv.add(it);
             java.util.Collections.sort(mv, (a, b2) -> Float.compare(Math.abs(b2.pct()), Math.abs(a.pct())));
             if (!mv.isEmpty()) {
-                cr = new Life.Crop[Math.min(12, mv.size())];
+                cr = new Life.Crop[Math.min(24, mv.size())];
                 for (int k = 0; k < cr.length; k++) cr[k] = new Life.Crop(mv.get(k).name, mv.get(k).last(), mv.get(k).prev());
                 crDay = Prices.md(newest);
             }
         }
         final String crHead = crDay.isEmpty() ? "" : crDay + "・漲跌最大";
+        // 三個總指標：這一類今天的價格，比各自近一個月的平均高或低多少（每樣先各自比，再平均）
+        final float[] gi = {Float.NaN, Float.NaN, Float.NaN};
+        for (int g = 0; g < 3; g++) {
+            float sum = 0f;
+            int cnt = 0;
+            for (Prices.Item it : lf.prices.items) {
+                if (it.group != g) continue;
+                float[] h = it.span(30);
+                if (h.length < 3) continue;
+                float avg = 0f;
+                for (float x : h) avg += x / h.length;
+                if (avg > 0f) {
+                    sum += (h[h.length - 1] - avg) / avg * 100f;
+                    cnt++;
+                }
+            }
+            if (cnt > 0) gi[g] = sum / cnt;
+        }
+        final String[] giName = {"菜價", "果價", "肉價"};
+        final float giW = mw("菜價", 9.5f, 1) + 5f + mw("比月均", 8.5f, 0) + 5f + mw("▼88%", 9.5f, 1);
         int n = 0;
         // 有縣市宣布時讓出發票那一張（五張擠在一列放不下；颱風豪雨時菜價比較要緊）
         // 由左到右照關聯排：災防假和蔬果（颱風豪雨最先影響菜價）、油價（物價）、用電和水庫（水電供應）、最後發票；發票排最後，讓位時其他卡的位置不會變
@@ -843,8 +863,8 @@ final class Geek {
         float colW = nameW + 10f + numW;
         float used = GAP * (n - 1);
         for (int i = 0; i < n; i++) if (i != cCrop) used += want[i];
-        int cols = cr == null ? 1 : (int) clamp((float) Math.floor((W - used - 20f + 16f) / (colW + 16f)), 1f, 4f);
-        want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("物價", 11f, 1) + 12f + mw(crHead + "・元/公斤・9/9", 9f, 0) + 10f);
+        int cols = cr == null ? 1 : (int) clamp((float) Math.floor((W - used - 20f - giW - 20f + 16f) / (colW + 16f)), 1f, 4f);
+        want[cCrop] = cr == null ? 140f : Math.max(20f + giW + 20f + colW * cols + 16f * (cols - 1), 10f + mw("物價", 11f, 1) + 12f + mw(crHead + "・元/公斤・9/9", 9f, 0) + 10f);
         if (off) {                 // 災防假拿其他卡片排完剩下的寬度（其他卡片的數字不能被擠掉），最多 300
             float m = 170f, others = GAP * (n - 1);
             for (String s1 : ol) m = Math.max(m, mw(s1, 10f, 0) + 20f);
@@ -854,7 +874,6 @@ final class Geek {
         Bitmap b = begin(want, n);
 
         if (off) {
-            int i = cOff;        } else {
             int i = cOff;
             t("災防假", cx[i] + 10f, 5f, 11f, 1, GOLD, Paint.Align.LEFT, 0f);
             t("人事行政總處" + (lf.leaveAt.isEmpty() ? "" : "・" + lf.leaveAt + " 更新"), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("災防假", 11f, 1));
@@ -967,13 +986,31 @@ final class Geek {
                 t("—", cx[i] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
                 line(wait(lf.prices.tried), i, FAINT, 0f);
             } else {
-                cols = (int) clamp((float) Math.floor((cw[i] - 20f + 16f + 2f) / (colW + 16f)), 1f, 4f);
-                int per = cols * 3, pages = (cr.length + per - 1) / per, pg = (int) (tick % pages);
+                // 左邊：三個總指標（夠寬才放）；右邊：漲跌最大的幾樣，一頁排滿幾欄，每一拍換一頁
+                final boolean idx = cw[i] >= 20f + giW + 20f + colW - 2f && !Float.isNaN(gi[0]);
+                final float left = idx ? giW + 20f : 0f;
+                if (idx) {
+                    for (int k = 0; k < 3; k++) {
+                        float y = 20.5f + k * 12.5f, xl = cx[i] + 10f, xr = xl + giW;
+                        float lw = t(giName[k], xl, y, 9.5f, 1, SOFT, Paint.Align.LEFT, 0f);
+                        if (Float.isNaN(gi[k])) {
+                            t("—", xr, y, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                            continue;
+                        }
+                        int pc = Math.round(gi[k]);
+                        t("比月均", xl + lw + 5f, y + 0.8f, 8.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                        t(pc == 0 ? "持平" : (pc > 0 ? "▲" : "▼") + Math.abs(pc) + "%", xr, y, 9.5f, 1, pc > 0 ? UP : pc < 0 ? DOWN : FAINT, Paint.Align.RIGHT, 0f);
+                    }
+                    P.setColor(0x26FFFFFF);
+                    c.drawRect((cx[i] + 10f + giW + 9.7f) * s, 21f * s, (cx[i] + 10f + giW + 10.3f) * s, 55f * s, P);
+                }
+                cols = (int) clamp((float) Math.floor((cw[i] - 20f - left + 16f + 2f) / (colW + 16f)), 1f, 4f);
+                int per = cols * 3, total = cr.length < per ? cr.length : Math.min(cr.length / per, 3) * per, pages = (total + per - 1) / per, pg = (int) (tick % pages);
                 t(crHead + "・元/公斤" + (pages > 1 ? "・" + (pg + 1) + "/" + pages : ""), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("物價", 11f, 1));
-                float cwid = (cw[i] - 20f - 16f * (cols - 1)) / cols;
-                for (int k = 0; k < per && pg * per + k < cr.length; k++) {
+                float cwid = (cw[i] - 20f - left - 16f * (cols - 1)) / cols;
+                for (int k = 0; k < per && pg * per + k < total; k++) {
                     Life.Crop c1 = cr[pg * per + k];
-                    float x0 = cx[i] + 10f + (k / 3) * (cwid + 16f), y = 20.5f + (k % 3) * 12.5f, xr = x0 + cwid;
+                    float x0 = cx[i] + 10f + left + (k / 3) * (cwid + 16f), y = 20.5f + (k % 3) * 12.5f, xr = x0 + cwid;
                     String d = delta(c1);
                     t(d, xr, y + 0.8f, 8.5f, 0, c1.prev < 0f ? FAINT : c1.price > c1.prev ? UP : c1.price < c1.prev ? DOWN : FAINT, Paint.Align.RIGHT, 0f);
                     t(f1(c1.price), xr - dMax - 5f, y, 9.5f, 1, WHITE, Paint.Align.RIGHT, 0f);      // 每一列的價格右緣對齊，漲跌在它右邊

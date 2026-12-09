@@ -1068,11 +1068,17 @@ final class Screens {
             float u = l.u, pad = size * 0.075f;
             box(c, l, x, y, size, size, size * 0.11f, 0xF7FFFFFF, false);
             int nq = qr.length;
-            float cell = (size - pad * 2f) * u / nq, ox = (x + pad) * u, oy = (y + pad) * u;
+            // 每一格用整數個像素、起點也對在像素上：邊緣才是銳利的（非整數的格子會有一排半透明的邊，手機比較難掃）
+            int cell = Math.max(1, (int) Math.floor((size - pad * 2f) * u / nq));
+            float ox = Math.round((x + size * 0.5f) * u - cell * nq * 0.5f), oy = Math.round((y + size * 0.5f) * u - cell * nq * 0.5f);
+            PB.setShader(null);
+            PB.setStyle(Paint.Style.FILL);
+            PB.setAntiAlias(false);
             PB.setColor(0xFF15161A);
             for (int j = 0; j < nq; j++)
                 for (int i = 0; i < nq; i++)
-                    if (qr[j][i]) c.drawRect(ox + i * cell, oy + j * cell, ox + (i + 1) * cell + 0.5f, oy + (j + 1) * cell + 0.5f, PB);
+                    if (qr[j][i]) c.drawRect(ox + i * cell, oy + j * cell, ox + (i + 1) * cell, oy + (j + 1) * cell, PB);
+            PB.setAntiAlias(true);
         }
 
         private static float chip(Canvas c, Ctx l, String tag, float x, float y) {
@@ -1347,11 +1353,17 @@ final class Screens {
             float u = l.u, pad = size * 0.075f;
             box(c, l, x, y, size, size, size * 0.11f, 0xF7FFFFFF, false);
             int nq = qr.length;
-            float cell = (size - pad * 2f) * u / nq, ox = (x + pad) * u, oy = (y + pad) * u;
+            // 每一格用整數個像素、起點也對在像素上：邊緣才是銳利的（非整數的格子會有一排半透明的邊，手機比較難掃）
+            int cell = Math.max(1, (int) Math.floor((size - pad * 2f) * u / nq));
+            float ox = Math.round((x + size * 0.5f) * u - cell * nq * 0.5f), oy = Math.round((y + size * 0.5f) * u - cell * nq * 0.5f);
+            PB.setShader(null);
+            PB.setStyle(Paint.Style.FILL);
+            PB.setAntiAlias(false);
             PB.setColor(0xFF15161A);
             for (int j = 0; j < nq; j++)
                 for (int i = 0; i < nq; i++)
-                    if (qr[j][i]) c.drawRect(ox + i * cell, oy + j * cell, ox + (i + 1) * cell + 0.5f, oy + (j + 1) * cell + 0.5f, PB);
+                    if (qr[j][i]) c.drawRect(ox + i * cell, oy + j * cell, ox + (i + 1) * cell, oy + (j + 1) * cell, PB);
+            PB.setAntiAlias(true);
         }
 
         private static String where(Arts.Item it, String home) {
@@ -1713,7 +1725,20 @@ final class Screens {
                 return this;
             }
 
+            /** 座標軸：yu＝縱軸單位（空的就用大字旁邊那個單位），xu＝橫軸是什麼，xl＝橫軸的刻度（每一點一個，或由左到右平均分布的幾個）。 */
+            String yu = "", xu = "";
+            String[] xl;
+
+            Det ax(String yu, String xu, String... xl) {
+                this.yu = yu;
+                this.xu = xu;
+                this.xl = xl;
+                return this;
+            }
+
             Det plot(float[] h, float lo, float hi, String cap) {
+                if (cap.contains("最近一分鐘")) ax("", "時間", "60 秒前", "45 秒前", "30 秒前", "15 秒前", "現在");
+                else if (cap.contains("0 點到 24 點")) ax("", "時", "0", "6", "12", "18", "24");
                 graph = true;
                 chart = h;
                 this.lo = lo;
@@ -1978,6 +2003,8 @@ final class Screens {
                 d.title = "加權指數";
                 quote(d, q, 2);
                 d.chart = h;
+                if (i == 0) d.ax("點", "時間", "09:00", "10:30", "12:00", "13:30");
+                else d.ax("點", "日期", back(new int[]{0, 6, 30, 182, 365}[i], 7));
                 d.cap = RG[i] + "走勢" + (i == 0 ? "・虛線是昨收" : "");
                 if (i == 0) {
                     d.base = q == null ? 0 : q.prev;
@@ -2053,6 +2080,7 @@ final class Screens {
             r2.d.title = "台指期";
             quote(r2.d, q, 0);
             r2.d.chart = fin.txfH;
+            r2.d.ax("點", "時間", "開始記錄", "現在");
             r2.d.base = q == null ? 0 : q.prev;
             r2.d.cap = "這一盤的走勢・琉璃開著時每分鐘記一點，剛開機還沒有線";
             if (q != null) {
@@ -2080,6 +2108,7 @@ final class Screens {
                 quote(r.d, x, dc[i]);
                 if (x != null) {
                     r.d.chart = x.h;
+                    r.d.ax("", "時間", "開盤", "現在");
                     r.d.base = x.prev;
                     r.d.cap = "今日走勢・虛線是昨收";
                     r.d.st("昨收", nd(x.prev, dc[i]));
@@ -2137,6 +2166,7 @@ final class Screens {
                     if (x != null) {
                         r.d.line = "24 小時 " + sg(x.pct(), 2) + "%";
                         r.d.chart = x.h;
+                        r.d.ax("美元", "時間", "24 小時前", "18", "12", "6", "現在");
                         r.d.cap = "今日走勢";
                         span(r.d, x.h, 0, "今日");
                     }
@@ -2152,6 +2182,7 @@ final class Screens {
                 r.d.big = nd(k.price, dec);
                 r.d.unit = "美元";
                 r.d.chart = k.spark;
+                r.d.ax("美元", "日期", back(7, 8));
                 r.d.cap = "近 7 天走勢・每小時一點";
                 if (stable) {
                     double off = (k.price - 1.0) * 100.0;
@@ -2224,7 +2255,7 @@ final class Screens {
             a.d.big = String.valueOf(g.fps);
             a.d.unit = "fps";
             a.d.plot(hf, 0f, 62f, "最近一分鐘");
-            a.d.st("繪圖晶片", g.gpuName).st("解析度", l.r.W + " × " + l.r.H).st("背景", Backdrop.NAMES[l.conf.bg]);
+            a.d.st("繪圖晶片", g.gpuName).st("渲染解析度", l.r.W + " × " + l.r.H).st("面板解析度", panelRes(l.act)).st("背景", Backdrop.NAMES[l.conf.bg]);
             Row b = t2.add("每格時間", "超過 25 毫秒就會覺得卡", nd(g.frameMs, 1) + " ms", g.frameMs > 25f ? GOLD : SOFT);
             b.d.big = nd(g.frameMs, 1);
             b.d.unit = "毫秒";
@@ -2302,7 +2333,7 @@ final class Screens {
             } catch (Throwable ignored) {
             }
             String[][] sys = {{"型號", android.os.Build.MODEL}, {"廠牌", android.os.Build.MANUFACTURER}, {"Android 版本", android.os.Build.VERSION.RELEASE}, {"開機時間", upS},
-                    {"溫度", temp == null ? "" : temp}, {"畫面", l.r.W + " × " + l.r.H}, {"琉璃版本", ver}};
+                    {"溫度", temp == null ? "" : temp}, {"渲染解析度", l.r.W + " × " + l.r.H}, {"系統輸出", outRes(l.act)}, {"面板解析度", panelRes(l.act)}, {"琉璃版本", ver}};
             for (String[] s : sys) {
                 if (s[1] == null || s[1].isEmpty()) continue;
                 Row rs = t5.add(s[0], "", s[1], SOFT);
@@ -2336,6 +2367,9 @@ final class Screens {
                 if (v[i] > v[hi]) hi = i;
             }
             d.chart = v;
+            String[] xs = new String[v.length];
+            for (int i = 0; i < xs.length; i++) xs[i] = day[from + i].length() >= 10 ? (days == 0 || days > 400 ? day[from + i].substring(0, 4) : day[from + i].substring(5).replace('-', '/')) : day[from + i];
+            d.ax("元／公升", days == 0 || days > 400 ? "年" : "日期", xs);
             d.cap = day[from].replace('-', '/') + " 到 " + day[day.length - 1].replace('-', '/') + "・每次調價一點";
             float chg = v[v.length - 1] - v[0], last = v.length >= 2 ? v[v.length - 1] - v[v.length - 2] : 0f;
             d.line = last == 0f ? "這一週沒有調整" : "這一週" + (last > 0 ? "漲 " : "跌 ") + nd(Math.abs(last), 1) + " 元";
@@ -2413,6 +2447,7 @@ final class Screens {
                 r.d.big = nd(w.dUv[k], 0);
                 r.d.line = Weather.uvLevel(w.dUv[k]);
                 r.d.plot(dayOf(w.hUv, w.hours, k), 0f, 12f, "0 點到 24 點的紫外線指數・縱軸 0–12");
+                r.d.yu = "指數";
                 r.d.text = "指數 6 以上要防曬，8 以上盡量避免在上午 10 點到下午 2 點待在戶外。";
             }
             // 3. 日出日落
@@ -2441,6 +2476,7 @@ final class Screens {
                 r.d.unit = "°C";
                 r.d.line = "實際 " + Math.round(s == 0 ? w.temp : w.hTemp[i]) + "°C・" + Weather.text(w.hCode[i]);
                 r.d.plot(java.util.Arrays.copyOfRange(w.hFeel, a, b), Float.NaN, 0f, "從現在起 " + (b - a) + " 小時的體感溫度");
+                r.d.ax("°C", "小時後", "0", String.valueOf((b - a) / 4), String.valueOf((b - a) / 2), String.valueOf((b - a) * 3 / 4), String.valueOf(b - a));
                 r.d.st("濕度", w.hHum[i] + "%").st("風", Weather.windDir(w.hDir[i]) + " " + Math.round(w.hWind[i]) + " 公里／時");
                 r.d.st("降雨機率", w.hProb[i] + "%").st("紫外線", nd(w.hUv[i], 0));
             }
@@ -2464,6 +2500,7 @@ final class Screens {
                 r.d.title = dayName(w, k) + "・" + Weather.text(w.dCode[k]);
                 r.d.big = w.dLo[k] + "° – " + w.dHi[k] + "°";
                 r.d.plot(dayOf(w.hTemp, w.hours, k), Float.NaN, 0f, "0 點到 24 點的氣溫");
+                r.d.yu = "°C";
                 r.d.st("降雨機率", w.dRain[k] + "%").st("預估雨量", nd(w.dSum[k], 1) + " 毫米").st("紫外線", nd(w.dUv[k], 0) + "・" + Weather.uvLevel(w.dUv[k])).st("日出日落", w.dRise[k] + " – " + w.dSet[k]);
             }
             // 7. 全臺：你的縣市排第一
@@ -2584,6 +2621,7 @@ final class Screens {
                     r.d.big = nd(h[n - 1], 1);
                     r.d.unit = "%・" + rd[rd.length - 1];
                     r.d.plot(h, 0f, 100f, "");
+                    r.d.ax("%", "日期", java.util.Arrays.copyOfRange(rd, rd.length - n, rd.length));
                     r.d.base = 10.0;
                     r.d.cap = rd[rd.length - n] + " 到 " + rd[rd.length - 1] + "・縱軸 0–100%・虛線是 10%（綠燈的門檻）";
                     r.d.st("最低", nd(h[lo], 1) + "%（" + rd[rd.length - n + lo] + "）").st("最高", nd(h[hi], 1) + "%（" + rd[rd.length - n + hi] + "）");
@@ -2602,6 +2640,9 @@ final class Screens {
                     r.d.st(fc[i][0], fc[i][1] + "%・" + fc[i][2] + " 萬瓩");
                 }
                 r.d.plot(h, 0f, 100f, fc[0][0] + " 到 " + fc[fc.length - 1][0] + "・縱軸 0–100%・虛線是 10%");
+                String[] fx = new String[fc.length];
+                for (int i = 0; i < fx.length; i++) fx[i] = fc[i][0];
+                r.d.ax("%", "日期", fx);
                 r.d.base = 10.0;
             }
             // 發電結構：現在各類發電佔多少，和近一年的變化
@@ -2625,6 +2666,7 @@ final class Screens {
                     if (mh != null) {
                         r.d.graph = true;
                         r.d.stack = mh;
+                        r.d.ax("%", "日期", back(365, 7));
                         r.d.hl = k < 8 ? k : -1;
                         r.d.cap = "近一年尖峰時段的發電結構（7 天平均）・最穩定的在最下面";
                     }
@@ -2673,10 +2715,8 @@ final class Screens {
             final Prices pr = lf.prices;
             final String[] pn = {"蔬菜", "水果", "蛋肉水產"};
             final String[] ps = {"農產品批發市場交易行情站・台北一市場", "農產品批發市場交易行情站・台北一市場", "中央畜產會、漁業署（台北魚市）、農業部"};
-            final String[] pnote = {
-                    "批發市場的平均成交價，不是零售價；菜市場和超市通常會再貴一些。同一樣菜有幾個品種時，取當天交易量最大的那一種。",
-                    "批發市場的平均成交價，不是零售價。同一樣水果有幾個品種時，取當天交易量最大的那一種；非產季沒有交易就不列。",
-                    "產地、拍賣或批發的價格，不是市場上買到的零售價；豬、雞、鴨、牛、羊是活體的價格，不是分切後的肉價。"};
+            // 右邊放說明的地方只有三四行：提醒寫短一點，接在「為什麼看它」後面
+            final String[] pnote = {"批發市場的均價，不是零售價。", "批發市場的均價，不是零售價。", "不是零售價。"};
             Tab[] pt = new Tab[4];
             for (int g = 0; g < 3; g++) {
                 int newest = pr.lastDay(g);
@@ -2714,6 +2754,7 @@ final class Screens {
                         float avg = sum / h.length;
                         r.d.graph = true;
                         r.d.chart = h;
+                        r.d.ax(it.unit, "日期", it.spanDays(it.day.length > 45 ? 90 : 30));
                         r.d.base = avg;
                         r.d.cap = Prices.md(it.firstDay(it.day.length > 45 ? 90 : 30)) + " 到 " + Prices.md(ld) + "・一個交易日一點・虛線是這段期間的平均";
                         r.d.st("這段期間最高", nd(hi, 1) + " 元").st("最低", nd(lo, 1) + " 元").st("平均", nd(avg, 1) + " 元")
@@ -2723,7 +2764,7 @@ final class Screens {
                         r.d.cap = "走勢從今天開始累積，資料存在這台電視裡";
                     }
                     if (prev > 0f) r.d.st("前一個交易日", nd(prev, 1) + " 元");
-                    r.d.text = it.why + "\n\n" + pnote[g];
+                    r.d.text = it.why + pnote[g];
                 }
                 if (rows == 0 && g != Prices.MEAT) t.add(pr.tried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
             }
@@ -2756,10 +2797,11 @@ final class Screens {
                     r.d.lineCol = tone(df);
                     r.d.graph = true;
                     r.d.chart = h;
+                    r.d.ax(c[2], "日期", back(91, 7));
                     r.d.base = h[0];
                     r.d.cap = "近三個月・一天一點・虛線是三個月前的價格";
                     r.d.st("三個月最高", nd(hi, 1)).st("三個月最低", nd(lo, 1)).st("三個月前", nd(h[0], 1));
-                    r.d.text = c[3] + "\n\n這是美國期貨市場的報價，換算成臺灣的進口成本還要看匯率和運費。行情可能延遲，僅供參考，不構成投資建議。";
+                    r.d.text = c[3] + "美國期貨報價，可能延遲，僅供參考。";
                 }
             }
             // 6. 水庫：你的縣市靠的那幾座排前面
@@ -2793,11 +2835,112 @@ final class Screens {
         /** 發電類別的顏色，跟 Life.MIX 同順序：燃氣、燃煤、核能、風力、太陽能、水力、汽電共生、燃油。 */
         static final int[] MIXC = {0xFFF2A65A, 0xFF9C9C9C, 0xFFB58BE0, 0xFF6FD7C4, 0xFFFFD75E, 0xFF6FA8FF, 0xFFD98FA8, 0xFF8B6B4A};
 
+        /** 系統輸出給電視的畫面大小（Android 的顯示模式）。很多 4K 電視的介面層只有 1920×1080，由電視自己放大到面板。 */
+        static String outRes(android.app.Activity a) {
+            try {
+                android.graphics.Point p = new android.graphics.Point();
+                a.getWindowManager().getDefaultDisplay().getRealSize(p);
+                return Math.max(p.x, p.y) + " × " + Math.min(p.x, p.y);
+            } catch (Throwable e) {
+                return "";
+            }
+        }
+
+        /**
+         * 面板實際的解析度。Android 沒有標準的方法問得到（它只知道自己輸出多大），這裡依序試：
+         * 顯示模式裡最大的那個、幾家電視廠商的系統屬性；都看不出來就照實說。
+         */
+        static String panelRes(android.app.Activity a) {
+            int w = 0, h = 0;
+            try {
+                android.view.Display d = a.getWindowManager().getDefaultDisplay();
+                if (android.os.Build.VERSION.SDK_INT >= 23) for (android.view.Display.Mode m : d.getSupportedModes()) {
+                    if (m.getPhysicalWidth() > w) {
+                        w = m.getPhysicalWidth();
+                        h = m.getPhysicalHeight();
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (w > 1920) return w + " × " + h;
+            try {
+                java.lang.reflect.Method get = Class.forName("android.os.SystemProperties").getMethod("get", String.class);
+                for (String k : new String[]{"ro.hisense.vcom_display_resolution", "ro.vendor.nrdp.modelgroup", "ro.nrdp.modelgroup", "sys.display-size", "vendor.display-size",
+                        "ro.product.panel.resolution", "persist.sys.panel.resolution", "ro.vendor.platform.is.4k", "ro.platform.has.4k"}) {
+                    String v = String.valueOf(get.invoke(null, k)).toUpperCase(java.util.Locale.US);
+                    if (v.contains("8K") || v.contains("7680")) return "7680 × 4320（依廠商資訊）";
+                    if (v.contains("4K") || v.contains("UHD") || v.contains("3840") || v.contains("2160")) return "3840 × 2160（依廠商資訊）";
+                }
+            } catch (Throwable ignored) {
+            }
+            return w > 0 ? w + " × " + h + "（系統回報，面板可能更高）" : "系統沒有提供";
+        }
+
+        /** 從今天往回 days 天，平均取 k 個日期（「12/9」）。 */
+        static String[] back(int days, int k) {
+            String[] o = new String[k];
+            int t = Prices.today();
+            for (int i = 0; i < k; i++) o[i] = Prices.md(t - Math.round(days * (k - 1 - i) / (float) (k - 1)));
+            return o;
+        }
+
+        private static String tick(float v, float step) {
+            return step >= 1f ? String.format(java.util.Locale.US, "%,.0f", v) : step >= 0.1f ? String.format(java.util.Locale.US, "%.1f", v) : String.format(java.util.Locale.US, "%.2f", v);
+        }
+
+        /**
+         * 畫座標軸，回傳實際畫線的範圍 {x0, x1, y0, y1}。縱軸：刻度取整齊的數字，幾條看高度；橫軸：幾個刻度看寬度。
+         * 左上角寫縱軸單位，左下角寫橫軸是什麼。n＝資料有幾點。
+         */
+        private static float[] axes(Canvas c, Ctx l, Det d, float x, float y, float w, float h, float lo, float hi, int n) {
+            final float u = l.u;
+            String yu = d.yu.isEmpty() ? d.unit : d.yu;
+            boolean hasX = d.xl != null && d.xl.length >= 2;
+            // 縱軸刻度
+            int want = Math.max(2, Math.min(5, (int) ((h - 30f) / 30f)));
+            double raw = (hi - lo) / want, mag = Math.pow(10, Math.floor(Math.log10(raw))), nrm = raw / mag;
+            float step = (float) ((nrm <= 1 ? 1 : nrm <= 2 ? 2 : nrm <= 2.5 ? 2.5 : nrm <= 5 ? 5 : 10) * mag);
+            float first = (float) (Math.ceil(lo / step - 1e-4) * step), labW = 0f;
+            for (float v = first; v <= hi + step * 1e-3f; v += step) labW = Math.max(labW, tick(v, step).length() * 5.6f);
+            labW = Math.max(labW, yu.length() * (yu.matches("[ -~]*") ? 5.6f : 9.5f) - 4f);
+            final float x0 = x + 12f + labW, x1 = x + w - 14f, y0 = y + (yu.isEmpty() ? 10f : 20f), y1 = y + h - (hasX ? 22f : 10f);
+            PB.setShader(null);
+            PB.setStyle(Paint.Style.STROKE);
+            PB.setStrokeWidth(Math.max(1f, 0.6f * u));
+            for (float v = first; v <= hi + step * 1e-3f; v += step) {
+                float py = y1 - (y1 - y0) * (v - lo) / (hi - lo);
+                PB.setColor(0x1FFFFFFF);
+                c.drawLine(x0 * u, py * u, x1 * u, py * u, PB);
+                ct(c, l, tick(v, step), x0 - 5f, py - 6.5f, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+            }
+            if (!yu.isEmpty()) ct(c, l, yu, x + 8f, y + 4f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+            if (hasX) {
+                String[] xl = d.xl;
+                int max = Math.max(2, Math.min(8, (int) ((x1 - x0) / 62f))), k = Math.min(max, xl.length);
+                boolean per = xl.length == n && n > k;         // 每一點都有標：平均挑 k 個
+                for (int i = 0; i < k; i++) {
+                    int idx = Math.round(i * (xl.length - 1) / (float) (k - 1));
+                    float fx = per ? idx / (float) (n - 1) : xl.length <= max ? i / (float) (k - 1) : idx / (float) (xl.length - 1);
+                    float px = x0 + (x1 - x0) * fx;
+                    PB.setColor(0x33FFFFFF);
+                    c.drawLine(px * u, y1 * u, px * u, (y1 + 3f) * u, PB);
+                    ct(c, l, xl[idx], px, y1 + 5f, 9.5f, 0, FAINT, i == 0 ? Paint.Align.LEFT : i == k - 1 ? Paint.Align.RIGHT : Paint.Align.CENTER, 0f);
+                }
+                if (!d.xu.isEmpty()) ct(c, l, d.xu, x + 8f, y1 + 5f, 9.5f, 0, FAINT, Paint.Align.LEFT, x0 - x - 12f);
+            }
+            PB.setColor(0x40FFFFFF);
+            c.drawLine(x0 * u, y0 * u, x0 * u, y1 * u, PB);
+            c.drawLine(x0 * u, y1 * u, x1 * u, y1 * u, PB);
+            return new float[]{x0, x1, y0, y1};
+        }
+
         private static void chart(Canvas c, Ctx l, Det d, float x, float y, float w, float h) {
             float u = l.u;
             box(c, l, x, y, w, h, 10f, 0x14FFFFFF, false);
             if (d.stack != null && d.stack[0].length >= 2) {
-                final float x0 = x + 10f, x1 = x + w - 10f, y0 = y + 10f, y1 = y + h - 10f;
+                if (d.yu.isEmpty()) d.yu = "%";
+                final float[] ar = axes(c, l, d, x, y, w, h, 0f, 100f, d.stack[0].length);
+                final float x0 = ar[0], x1 = ar[1], y0 = ar[2], y1 = ar[3];
                 int n = d.stack[0].length;
                 float[] lowY = new float[n], cum = new float[n];
                 java.util.Arrays.fill(lowY, y1);
@@ -2855,7 +2998,8 @@ final class Screens {
                 hi += pad;
             }
             if (hi - lo < 1e-6f) hi = lo + 1f;
-            final float x0 = x + 10f, x1 = x + w - 10f, y0 = y + 10f, y1 = y + h - 10f;
+            final float[] ar = axes(c, l, d, x, y, w, h, lo, hi, v.length);
+            final float x0 = ar[0], x1 = ar[1], y0 = ar[2], y1 = ar[3];
             android.graphics.Path p = new android.graphics.Path();
             for (int i = 0; i < v.length; i++) {
                 float px = (x0 + (x1 - x0) * i / (v.length - 1)) * u, py = (y1 - (y1 - y0) * Math.max(0f, Math.min(1f, (v[i] - lo) / (hi - lo)))) * u;

@@ -77,6 +77,16 @@ final class Prices {
             return java.util.Arrays.copyOfRange(val, from, val.length);
         }
 
+        /** span(days) 每一點是哪一天（「12/9」）。 */
+        synchronized String[] spanDays(int days) {
+            if (day.length == 0) return new String[0];
+            int from = 0, cut = day[day.length - 1] - days;
+            if (days > 0) while (from < day.length - 1 && day[from] <= cut) from++;
+            String[] o = new String[day.length - from];
+            for (int i = from; i < day.length; i++) o[i - from] = md(day[i]);
+            return o;
+        }
+
         synchronized int firstDay(int days) {
             if (day.length == 0) return 0;
             int from = 0, cut = day[day.length - 1] - days;
