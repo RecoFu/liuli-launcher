@@ -172,8 +172,14 @@ final class Conf {
     /** 輪播模式：技術宅 → 金融圈 → 氣象通，每幾秒換下一個。 */
     static final int CAROUSEL = 4;
     int carousel = 5;
-    /** 訂閱哪幾家新聞（News.SRC 的第 i 個位元）；預設全部。 */
+    /** 訂閱哪幾家新聞（News.SRC 的第 i 個位元）；預設全部。存檔記的是「關掉的那幾家的名字」，來源增減或換順序都不會錯位。 */
     int newsMask = News.ALL;
+
+    private String newsOff() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < News.SRC.length; i++) if ((newsMask >> i & 1) == 0) sb.append(sb.length() > 0 ? "|" : "").append(News.SRC[i].name);
+        return sb.toString();
+    }
     // 背景隨機：每次冷啟動從 pool 裡換一個
     boolean bgRandom;
     final Set<Integer> pool = new HashSet<>();
@@ -231,7 +237,9 @@ final class Conf {
         for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
         carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
-        newsMask = sp.getInt("newsMask", newsMask) & News.ALL;
+        newsMask = News.ALL;
+        String off = "|" + sp.getString("newsOff", "") + "|";
+        for (int i = 0; i < News.SRC.length; i++) if (off.contains("|" + News.SRC[i].name + "|")) newsMask &= ~(1 << i);
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
         minClean = sp.getBoolean("minClean", minClean);
@@ -287,7 +295,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putInt("newsMask", newsMask).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("newsOff", newsOff()).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);
