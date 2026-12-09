@@ -33,6 +33,9 @@ final class News {
             new Src("公視新聞", "台灣", "公共媒體", "https://news.pts.org.tw/xml/newsfeed.xml", false),
             new Src("中央社", "台灣", "國家通訊社・政府出資", "https://feeds.feedburner.com/rsscna/intworld", false),
             new Src("報導者", "台灣", "民間非營利・捐款支持", "https://www.twreporter.org/a/rss2.xml", false),
+            // 事實查核：查的是網路上流傳的訊息，不是替上面各家的新聞打分數；判定是查核單位自己寫的
+            new Src("事實查核中心", "台灣", "事實查核・非營利基金會", "https://tfc-taiwan.org.tw/fact-check-reports/feed/", false),
+            new Src("MyGoPen", "台灣", "事實查核・民間", "https://www.mygopen.com/feeds/posts/default?alt=rss&max-results=8", false),
             // NHK World 沒有 RSS：這是它繁體中文新聞頁自己載入的資料檔（JSON），格式或位址可能說改就改
             new Src("NHK World", "日本", "公共媒體", "https://www3.nhk.or.jp/nhkworld/data/zt/news/all.json", false),
             new Src("共同社", "日本", "非營利通訊社・報社合組", "https://tchina.kyodonews.net/rss/news.xml", false),
@@ -56,8 +59,15 @@ final class News {
         /** 發布時間（毫秒，0＝來源沒給或看不懂）；作者（來源沒給就是 ""）。 */
         final long time;
         final String by;
+        /** 標題最前面「【錯誤】」這種標記（查核單位的判定、媒體自己的欄目名），拿掉括號；沒有就是 ""。 */
+        final String tag;
 
         Item(int src, String title, String link, String img, long time, String by) {
+            this(src, title, link, img, time, by, "");
+        }
+
+        Item(int src, String title, String link, String img, long time, String by, String tag) {
+            this.tag = tag;
             this.src = src;
             this.title = title;
             this.link = link;
@@ -194,11 +204,19 @@ final class News {
                 if (e > 0 && e < 8) title = title.substring(e + 1).trim();
             }
             if (SRC[src].simp) title = Zh.s2t(title);
+            String mark = "";
+            if (title.startsWith("【")) {
+                int e = title.indexOf('】');
+                if (e > 1 && e <= 6 && e + 1 < title.length() && !title.substring(1, e).matches(".*[0-9/].*")) {
+                    mark = title.substring(1, e);
+                    title = title.substring(e + 1).trim();
+                }
+            }
             String date = tag(it, "pubDate");
             if (date.isEmpty()) date = tag(it, "dc:date");
             if (date.isEmpty()) date = tag(it, "updated");
             if (date.isEmpty()) date = tag(it, "published");
-            out.add(new Item(src, title, link, image(it), when(clean(date)), author(src, it)));
+            out.add(new Item(src, title, link, image(it).replace("/s72-c/", "/s640/"), when(clean(date)), author(src, it), mark));       // Blogger（MyGoPen）給的是 72 像素小圖，換成大的
         }
         return out.toArray(new Item[0]);
     }
@@ -248,8 +266,9 @@ final class News {
         else if (a.contains("@")) return "";
         if (SRC[src].simp) a = Zh.s2t(a);
         if (a.startsWith("記者：") || a.startsWith("記者:")) a = a.substring(3).trim();
+        if (a.matches("[a-z0-9_.-]+")) return "";          // 後台的登入帳號（「maxchiu」），不是署名
         String up = a.toUpperCase(java.util.Locale.US);
-        if (a.isEmpty() || a.length() > 30 || up.contains("KBS") || a.contains("美國之音") || up.contains("VOA") || a.contains(SRC[src].name)) return "";
+        if (a.isEmpty() || a.length() > 30 || up.contains("KBS") || a.contains("美國之音") || up.contains("VOA") || up.contains("MYGOPEN") || a.contains(SRC[src].name)) return "";
         return a;
     }
 

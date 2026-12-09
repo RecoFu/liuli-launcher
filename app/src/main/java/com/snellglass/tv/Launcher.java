@@ -2343,7 +2343,7 @@ final class Launcher {
             News.Src s = News.SRC[tickCur.src];
             tickSrc.set(s.country + "・" + s.name);
             tickTitle.maxW = 640f;
-            tickTitle.set(tickCur.title);
+            tickTitle.set(tickCur.tag.isEmpty() ? tickCur.title : "【" + tickCur.tag + "】" + tickCur.title);
             tickTitle.dirty = true;
             tickT = 0f;
             swap = false;

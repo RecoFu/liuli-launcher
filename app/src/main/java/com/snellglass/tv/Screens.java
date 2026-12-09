@@ -934,6 +934,13 @@ final class Screens {
             return (d.get(Calendar.YEAR) != now.get(Calendar.YEAR) ? d.get(Calendar.YEAR) + "年" : "") + (d.get(Calendar.MONTH) + 1) + "月" + d.get(Calendar.DAY_OF_MONTH) + "日 " + d.get(Calendar.HOUR_OF_DAY) + ":" + m;
         }
 
+        static int tagColor(String t) {
+            if (t.contains("錯誤") && !t.contains("部分") || t.contains("詐騙") || t.contains("假")) return 0xFFFF8A80;
+            if (t.contains("誤解") || t.contains("部分") || t.contains("不足")) return 0xFFFFD27A;
+            if (t.contains("正確") || t.contains("屬實")) return 0xFF9BE3A2;
+            return 0xCCFFFFFF;
+        }
+
         private static final Paint PIC = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         private static final android.graphics.Path PIC_CLIP = new android.graphics.Path();
         private String qrFor;
@@ -979,9 +986,20 @@ final class Screens {
             News.Item it = a[Math.min(sn.item, na - 1)];
             // 2. 大標題（照原文，不改寫）
             String count = "第 " + (Math.min(sn.item, na - 1) + 1) + " ／ " + na + " 則";
+            float tagH = 0f;
+            if (!it.tag.isEmpty()) {                     // 判定標記：紅＝錯誤／詐騙，黃＝易誤解／部分錯誤，綠＝正確，其他灰
+                int col = tagColor(it.tag);
+                TP.setTypeface(l.faces[1]);
+                TP.setTextSize(14f * u);
+                float tw = TP.measureText(it.tag) / u + 20f;
+                box(c, l, X, 90f, tw, 24f, 12f, col, false);
+                ct(c, l, it.tag, X + tw * 0.5f, 93.5f, 14f, 1, 0xFF15161A, Paint.Align.CENTER, 0f);
+                tagH = 32f;
+            }
             if (sn.picSlot) {
                 // 有配圖：標題小一號、最多三行，圖放在標題下面（照比例裁成 16:9），則數寫在圖右邊
-                wrap(c, l, it.title, X, 90f, 24f, 0, WHITE, LW - QR - 28f, 3, 34f);
+                if (tagH > 0f) wrap(c, l, it.title, X, 120f, 20.5f, 0, WHITE, LW - QR - 28f, 3, 27.5f);      // 查核標題長、結論常在後半：字再小一點排三行
+                else wrap(c, l, it.title, X, 90f, 24f, 0, WHITE, LW - QR - 28f, 3, 34f);
                 float ix = X, iy = 204f, ih = 130f, iw = ih * 16f / 9f;
                 RB.set(ix * u, iy * u, (ix + iw) * u, (iy + ih) * u);
                 c.save();
@@ -1006,8 +1024,8 @@ final class Screens {
                 if (!it.by.isEmpty()) ct(c, l, it.by, tx, ty -= 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
                 if (it.time > 0) ct(c, l, stamp(it.time), tx, ty - 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
             } else {
-                int lines = wrap(c, l, it.title, X, 92f, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
-                float my = 104f + lines * 39f;
+                int lines = wrap(c, l, it.title, X, 92f + tagH, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
+                float my = 104f + tagH + lines * 39f;
                 String meta = (it.time > 0 ? stamp(it.time) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by);
                 if (!meta.isEmpty()) {
                     ct(c, l, meta, X, my, 13f, 0, SOFT, Paint.Align.LEFT, LW - QR - 28f);
@@ -1037,6 +1055,7 @@ final class Screens {
             for (int k = 0; k < na; k++) {
                 float x = X + k * cw;
                 ct(c, l, String.valueOf(k + 1), x + 10f, 364f, 12f, 1, k == sn.item ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+                if (!a[k].tag.isEmpty()) ct(c, l, a[k].tag, x + 24f, 364f, 12f, 1, tagColor(a[k].tag), Paint.Align.LEFT, cw - 34f);
                 wrap(c, l, a[k].title, x + 10f, 384f, 11.5f, 0, k == sn.item ? WHITE : SOFT, cw - 20f, 5, 16.5f);
             }
         }
