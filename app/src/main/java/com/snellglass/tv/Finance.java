@@ -25,6 +25,8 @@ import java.util.TimeZone;
 final class Finance {
     static final class Q {
         final double last, prev;
+        /** 今天到現在的走勢（5 分鐘一點，舊到新）；沒有就是 null。 */
+        float[] h;
 
         Q(double last, double prev) {
             this.last = last;
@@ -45,6 +47,12 @@ final class Finance {
     volatile Q taiex, txf, dji, spx, ndq, twd, btc, eth, vix, tsm;
     /** 加權指數今天的最高、最低；0＝沒有。 */
     volatile double taiexHi, taiexLo;
+    /** 加權指數今天的走勢（Yahoo 的 5 分鐘線）；台指期沒有現成的，用自己每分鐘記下來的。 */
+    volatile float[] taiexH, txfH;
+    private final float[] txRing = new float[300];
+    private int txN;
+    private long txAt;
+    private boolean txWasNight;
     /** 加權指數的累計成交金額（億元）；-1＝沒有。 */
     volatile double turnover = -1;
     volatile boolean txNight, txClosed;
@@ -145,6 +153,7 @@ final class Finance {
                 if (slowAt == 0 || now - slowAt > 60_000L) {
                     slowAt = now;
                     Q q;
+                    if ((q = yahoo("%5ETWII")) != null) taiexH = q.h;
                     if ((q = yahoo("%5EDJI")) != null) dji = q;
                     if ((q = yahoo("%5EGSPC")) != null) spx = q;
                     if ((q = yahoo("%5EIXIC")) != null) ndq = q;
@@ -156,7 +165,9 @@ final class Finance {
                     }
                     try {
                         JSONObject j = new JSONObject(http("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true", null));
-                        btc = coin(j.getJSONObject("bitcoin"));
+                        Q bh = yahoo("BTC-USD"), b0 = coin(j.getJSONObject("bitcoin"));
+                        if (b0 != null && bh != null) b0.h = bh.h;
+                        btc = b0;
                         eth = coin(j.getJSONObject("ethereum"));
                     } catch (Throwable ignored) {
                     }
@@ -219,6 +230,18 @@ final class Finance {
             if (id.endsWith("-S") && taiex == null && !Double.isNaN(last) && !Double.isNaN(ref)) taiex = new Q(last, ref);
             if ((id.endsWith("-F") || id.endsWith("-M")) && !Double.isNaN(last) && !Double.isNaN(ref)) {
                 txf = new Q(last, ref);
+                long t = SystemClock.elapsedRealtime();
+                if (night != txWasNight) txN = 0;            // 換盤：重新記
+                txWasNight = night;
+                if (!"TC".equals(o.optString("Status")) && (txN == 0 || t - txAt >= 60_000L)) {
+                    txAt = t;
+                    if (txN == txRing.length) {
+                        System.arraycopy(txRing, 1, txRing, 0, txN - 1);
+                        txN--;
+                    }
+                    txRing[txN++] = (float) last;
+                    if (txN >= 2) txfH = Arrays.copyOf(txRing, txN);
+                }
                 txOk = SystemClock.elapsedRealtime();
                 txNight = night;
                 txClosed = "TC".equals(o.optString("Status"));
@@ -230,10 +253,24 @@ final class Finance {
 
     private static Q yahoo(String sym) {
         try {
-            JSONObject m = new JSONObject(http("https://query1.finance.yahoo.com/v8/finance/chart/" + sym + "?interval=1d&range=1d", null))
-                    .getJSONObject("chart").getJSONArray("result").getJSONObject(0).getJSONObject("meta");
+            JSONObject r = new JSONObject(http("https://query1.finance.yahoo.com/v8/finance/chart/" + sym + "?interval=5m&range=1d", null))
+                    .getJSONObject("chart").getJSONArray("result").getJSONObject(0);
+            JSONObject m = r.getJSONObject("meta");
             double p = m.optDouble("regularMarketPrice"), y = m.optDouble("chartPreviousClose");
-            return Double.isNaN(p) || Double.isNaN(y) ? null : new Q(p, y);
+            if (Double.isNaN(p) || Double.isNaN(y)) return null;
+            Q q = new Q(p, y);
+            try {
+                JSONArray cl = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close");
+                float[] h = new float[cl.length()];
+                int n = 0;
+                for (int i = 0; i < cl.length(); i++) {
+                    double v = cl.optDouble(i);
+                    if (!Double.isNaN(v) && v > 0) h[n++] = (float) v;
+                }
+                if (n >= 2) q.h = Arrays.copyOf(h, n);
+            } catch (Throwable ignored) {
+            }
+            return q;
         } catch (Throwable e) {
             return null;
         }

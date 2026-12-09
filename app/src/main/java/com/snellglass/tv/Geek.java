@@ -382,6 +382,43 @@ final class Geek {
         return x + 12f + bw;
     }
 
+    /** 卡片背景的走勢線：跟 CPU／ping 那條一樣的細線，鋪滿整張卡的下半；漲跌用顏色淡淡分出來，昨收畫一條虛線當基準。 */
+    private void trend(float x, float w, float[] h, double prev, int col) {
+        if (h == null || h.length < 2) return;
+        float lo = h[0], hi = h[0];
+        for (float v : h) {
+            lo = Math.min(lo, v);
+            hi = Math.max(hi, v);
+        }
+        if (prev > 0) {
+            lo = Math.min(lo, (float) prev);
+            hi = Math.max(hi, (float) prev);
+        }
+        if (hi - lo < 1e-6f) return;
+        final float top = 22f, bot = H - 5f, x0 = x + 6f, x1 = x + w - 6f;
+        path.reset();
+        for (int i = 0; i < h.length; i++) {
+            float px = (x0 + (x1 - x0) * i / (h.length - 1)) * s, py = (bot - (bot - top) * (h[i] - lo) / (hi - lo)) * s;
+            if (i == 0) path.moveTo(px, py);
+            else path.lineTo(px, py);
+        }
+        P.setStyle(Paint.Style.STROKE);
+        P.setStrokeWidth(1.1f * s);
+        P.setColor(col & 0xFFFFFF | 0x48000000);
+        c.drawPath(path, P);
+        path.lineTo(x1 * s, bot * s);
+        path.lineTo(x0 * s, bot * s);
+        path.close();
+        P.setStyle(Paint.Style.FILL);
+        P.setColor(col & 0xFFFFFF | 0x12000000);
+        c.drawPath(path, P);
+        if (prev > 0) {
+            float py = (bot - (bot - top) * ((float) prev - lo) / (hi - lo)) * s;
+            P.setColor(0x30FFFFFF);
+            for (float px = x0; px < x1; px += 6f) c.drawRect(px * s, py, (px + 3f) * s, py + 0.6f * s, P);
+        }
+    }
+
     private void spark(float x, float w, float[] h, float lo, float hi) {
         int n = Math.min(hn, N);
         if (n < 2) return;
@@ -510,8 +547,14 @@ final class Geek {
 
     private void paintFinance() {
         Bitmap b = begin();
-        // 1. 加權指數
+        // 走勢線先畫，字壓在上面
         Finance.Q q = fin.taiex;
+        if (q != null) trend(cx[0], cw[0], fin.taiexH, q.prev, tone(q.diff()));
+        if ((q = fin.txf) != null) trend(cx[1], cw[1], fin.txfH, q.prev, tone(q.diff()));
+        if ((q = fin.twd) != null) trend(cx[2], cw[2], q.h, q.prev, tone(q.diff()));
+        if ((q = fin.btc) != null) trend(cx[4], cw[4], q.h, 0, tone(q.diff()));
+        // 1. 加權指數
+        q = fin.taiex;
         if (q == null) {
             head(cx[0], cw[0], "加權指數", "", "—", "", false);
             line(wait(fin.fastTried), 0, FAINT, 0f);
