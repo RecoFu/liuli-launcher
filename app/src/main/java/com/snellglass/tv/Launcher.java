@@ -1369,6 +1369,13 @@ final class Launcher {
         openBar(-1);
     }
 
+    /** 從設定的「資訊頁」直接開某個類型的詳細頁。 */
+    void openPanel(int type) {
+        if (panelScreen.type != type) panelScreen.tab = 0;
+        panelScreen.type = type;
+        openFull(panelScreen);
+    }
+
     /** card：點的是第幾張卡（-1＝遙控器按確定，停在上次看的分頁）。 */
     private void openBar(int card) {
         int m = barTexMode;
@@ -2594,7 +2601,9 @@ final class Launcher {
     private void drawHome(float al) {
         if (tickI.w > 0f) {
             if (tickI.fa >= 0.02f) {
-                round(tickG, tickI, al);
+                // 不用 round()：它在沒焦點時會補一片霧面圓底，淡出到一半反而變實、最後才突然不見；這顆跟資訊列箭頭一樣只有玻璃跟著焦點淡入淡出
+                r.glass(tickG);
+                shade(tickI, al * tickI.fa);
                 icon(newsTex, tickI, al * tickI.fa);
             }
             float te = 1f - tickA, ty = tickI.y + tickI.h * 0.5f - (tickIn ? te * te * 9f : 0f), tx = Geek.X, ta = al * tickA;

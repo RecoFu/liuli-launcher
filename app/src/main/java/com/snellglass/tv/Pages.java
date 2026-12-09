@@ -26,20 +26,10 @@ final class Pages {
             p.nav("外觀", "背景、顏色、玻璃樣式", () -> ui.open(appearance()));
             p.nav("螢幕小時鐘", "看其他 App 時角落的時間", () -> ui.open(clock())).val = () -> conf.clockOn ? Conf.CORNERS[conf.clockCorner] + "・" + conf.clockSize + " sp" : "關";
             // 資訊
-            p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
-            p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
-            p.nav("災防假", "天然災害停止上班上課（行政院人事行政總處）；以各縣市政府宣布為準", () -> ui.open(leave())).val = () -> {
-                ui.life.touch();
-                Leave.Row[] lv = ui.life.leave;
-                if (lv == null) return "讀取中";
-                java.util.ArrayList<String> ls = Leave.lines(lv, Weather.NAMES[Weather.index(conf.city)]);
-                return ls == null ? "目前沒有" : "有縣市宣布";
-            };
-            p.nav("藝文與活動", "展覽、演出、節慶活動、院線票房（依地點由近到遠）", () -> ui.openFull(ui.artsScreen));
+            p.nav("資訊頁", "氣象通、生活通、金融圈、藝文咖、技術宅、農民曆、天氣、新聞", () -> ui.open(info()));
             Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依地點）／TREM 為非官方資訊，以中央氣象署發布為準");
             qk.val = () -> Conf.QUAKES[conf.quake];
             qk.adj = (dir, rep) -> conf.quake = (conf.quake + (dir < 0 ? 2 : 1)) % 3;
-            p.nav("系統資訊", "記憶體、畫面、網路", () -> ui.open(system()));
             // 遙控器與系統
             p.nav("遙控器按鍵", !Keys.enabled(ui.act) ? "按鍵服務未啟用" : "改綁、防誤入原廠主畫面", () -> ui.open(keys())).val = () -> {
                 int n = Keys.load(ui.act).size();
@@ -49,6 +39,26 @@ final class Pages {
             p.nav("系統設定", null, () -> ui.act.openSettings(Settings.ACTION_SETTINGS));
             p.nav("進階", "效能、渲染解析度、預設主畫面", () -> ui.open(advanced()));
             p.nav("關於琉璃", null, () -> ui.open(about())).val = () -> ui.act.version();
+        });
+    }
+
+    // ---------------------------------------------------------------- 資訊頁
+
+    /** 八個全頁資訊都從這裡進：資訊列的五個類型（跟在資訊列按確定是同一頁），加上農民曆、天氣、新聞。 */
+    Launcher.Page info() {
+        return new Launcher.Page("資訊頁", "跟在主畫面資訊列按確定看到的是同一頁", p -> {
+            p.nav("氣象通", "降雨、體感、特報、紫外線、日出日落、一週、全臺", () -> ui.openPanel(Geek.WEATHER)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
+            p.nav("生活通", "災防假、蔬果批發、油價、用電、水庫、統一發票", () -> ui.openPanel(Geek.LIFE)).val = () -> {
+                ui.life.touch();
+                Leave.Row[] lv = ui.life.leave;
+                return lv == null ? "" : Leave.lines(lv, Weather.NAMES[Weather.index(conf.city)]) == null ? "" : "有縣市宣布災防假";
+            };
+            p.nav("金融圈", "台股、期貨、匯率、美股、加密貨幣", () -> ui.openPanel(Geek.FINANCE));
+            p.nav("藝文咖", "展覽、演出、節慶活動、院線票房（依地點由近到遠）", () -> ui.openFull(ui.artsScreen));
+            p.nav("技術宅", "CPU、畫面、記憶體、網路、系統", () -> ui.openPanel(Geek.GEEK));
+            p.nav("農民曆", "月曆、宜忌、節氣", () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
+            p.nav("天氣", "現在、逐時、一週", () -> ui.openFull(ui.wxScreen));
+            p.nav("新聞", "各國公共媒體、事實查核", () -> ui.openFull(ui.newsScreen));
         });
     }
 
@@ -212,7 +222,7 @@ final class Pages {
     }
 
     private static final String[] THEME_HINT = {"CPU、GPU、記憶體、網路、系統", "加權、台指期、匯率與美股、開收盤、加密貨幣", "降雨、紫外線、日出日落、體感、特報",
-            "災防假、油價、用電、統一發票、蔬果批發", "展覽、演出、節慶活動、院線票房"};
+            "災防假、蔬果批發、油價、用電、水庫、統一發票", "展覽、演出、節慶活動、院線票房"};
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
@@ -519,7 +529,7 @@ final class Pages {
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
                 : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "sourcepick".equals(name) ? sourcePick() : "clock".equals(name) ? clock()
                 : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
-                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "system".equals(name) ? system() : "leave".equals(name) ? leave() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
+                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "system".equals(name) ? system() : "leave".equals(name) ? leave() : "info".equals(name) ? info() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */

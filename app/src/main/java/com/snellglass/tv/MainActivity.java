@@ -202,7 +202,7 @@ public class MainActivity extends Activity {
                 ui.artsScreen.cat = Math.max(0, Math.min(3, in.getIntExtra("cat", 0)));
             } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
                     || "texture".equals(what) || "frame".equals(what) || "glass".equals(what) || "clock".equals(what) || "keys".equals(what)
-                    || "newspage".equals(what) || "newsen".equals(what) || "carousel".equals(what) || "leave".equals(what) || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
+                    || "info".equals(what) || "newspage".equals(what) || "newsen".equals(what) || "carousel".equals(what) || "leave".equals(what) || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {
