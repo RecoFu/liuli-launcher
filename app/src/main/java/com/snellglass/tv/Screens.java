@@ -739,18 +739,19 @@ final class Screens {
         private int n;                       // 目前訂閱幾家（snap 時更新）
         private final int[] cnt = new int[News.SRC.length];
         private static final float X = 70f, LW = 500f, RX = 620f, RW = 280f, QR = 132f;
-        private static final int PER = 6;
+        private static final int PER = 6, VIS = 8;      // 右欄一次最多排 8 家，多的上下捲
+        private int top;                     // 右欄最上面那一列是第幾家
 
         private static final class Snap {
             int[] ids;                       // 訂閱中的來源（News.SRC 的索引）
             News.Item[][] lists;
-            int src, item;
+            int src, item, top;
             boolean online;
         }
 
         @Override
         void open(Launcher l) {
-            src = item = 0;
+            src = item = top = 0;
             all();
         }
 
@@ -771,8 +772,10 @@ final class Screens {
             n = k;
             src = Math.max(0, Math.min(n - 1, src));
             item = Math.max(0, Math.min(Math.max(0, (n > 0 ? cnt[src] : 0) - 1), item));
+            follow();
             s.src = src;
             s.item = item;
+            s.top = top;
             s.online = l.online;
             return s;
         }
@@ -783,14 +786,26 @@ final class Screens {
         }
 
         private float rowH() {
-            return Math.min(50f, 432f / Math.max(1, n));
+            return 50f;
+        }
+
+        /** 右欄跟著選取捲：選到的那一家上下各留一列看得到（到頭尾除外）；有捲動就連底層一起重畫。 */
+        private void follow() {
+            int t = top;
+            if (src - 1 < t) t = src - 1;
+            if (src + 1 > t + VIS - 1) t = src + 2 - VIS;
+            t = Math.max(0, Math.min(Math.max(0, n - VIS), t));
+            if (t != top) {
+                top = t;
+                dirtyBase = true;
+            }
         }
 
         @Override
         int sels(Launcher l, float[][] o) {
             if (n == 0) return 0;
             float rh = rowH(), cw = LW / PER;
-            set(o[0], RX - 14f, 76f + src * rh, RW + 28f, rh - 4f, 14f);
+            set(o[0], RX - 14f, 76f + (src - top) * rh, RW + 28f, rh - 4f, 14f);
             if (cnt[src] == 0) return 1;
             set(o[1], X + item * cw + 2f, 356f, cw - 4f, 118f, 14f);
             return 2;
@@ -800,10 +815,11 @@ final class Screens {
         void tap(Launcher l, float x, float y) {
             if (n == 0) return;
             float rh = rowH(), cw = LW / PER;
-            if (x >= RX - 14f && x <= RX + RW + 14f && y >= 76f && y < 76f + n * rh) {
-                int s = (int) ((y - 76f) / rh);
+            if (x >= RX - 14f && x <= RX + RW + 14f && y >= 76f && y < 76f + Math.min(n, VIS) * rh) {
+                int s = Math.min(n - 1, top + (int) ((y - 76f) / rh));
                 if (s != src) item = 0;
                 src = s;
+                follow();
             } else if (x >= X && x < X + LW && y >= 356f && y <= 474f) item = Math.max(0, Math.min(Math.max(0, cnt[src] - 1), (int) ((x - X) / cw)));
             else return;
             dirtyDetail = true;
@@ -816,6 +832,7 @@ final class Screens {
             if (ns != src) ni = 0;                  // 換一家：從它的第一則開始
             src = ns;
             item = ni;
+            follow();
             dirtyDetail = true;
             return true;
         }
@@ -905,14 +922,16 @@ final class Screens {
                 ct(c, l, "↑↓ 切換來源　←→ 前後則　返回鍵回主畫面", X, 500f, 12.5f, 0, DIM, Paint.Align.LEFT, 0f);
                 // 右欄：訂閱的來源，寫明國家和性質
                 ct(c, l, ns + " 家來源", RX, 46f, 15f, 0, FAINT, Paint.Align.LEFT, 0f);
-                float rh = Math.min(50f, 432f / ns);
-                for (int i = 0; i < ns; i++) {
+                float rh = 50f;
+                int end = Math.min(ns, sn.top + VIS);
+                if (sn.top > 0) ct(c, l, "▲ 上面還有 " + sn.top + " 家", RX + 84f, 48f, 11.5f, 0, FAINT, Paint.Align.LEFT, 0f);     // 靠左：右上角是觸控的「返回」鈕
+                if (end < ns) ct(c, l, "▼ 下面還有 " + (ns - end) + " 家", RX + RW, 480f, 11.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                for (int i = sn.top; i < end; i++) {
                     News.Src s = News.SRC[sn.ids[i]];
-                    float y = 76f + i * rh;
-                    ct(c, l, s.country, RX, y + rh * 0.5f - (rh < 40f ? 11f : 13f), rh < 40f ? 14f : 16f, 0, WHITE, Paint.Align.LEFT, 0f);
-                    boolean tight = rh < 40f;               // 來源多的時候每列變矮，字跟著縮
-                    ct(c, l, s.name, RX + 44f, y + (tight ? 1f : 4f), tight ? 13f : 14.5f, 0, WHITE, Paint.Align.LEFT, RW - 100f);
-                    ct(c, l, s.kind, RX + 44f, y + (tight ? 17.5f : 24f), tight ? 9.5f : 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
+                    float y = 76f + (i - sn.top) * rh;
+                    ct(c, l, s.country, RX, y + rh * 0.5f - 13f, 16f, 0, WHITE, Paint.Align.LEFT, 0f);
+                    ct(c, l, s.name, RX + 44f, y + 4f, 14.5f, 0, WHITE, Paint.Align.LEFT, RW - 100f);
+                    ct(c, l, s.kind, RX + 44f, y + 24f, 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
                     News.Item[] a = sn.lists[i];
                     ct(c, l, a == null ? (sn.online ? "讀取中" : "離線") : Math.min(PER, a.length) + " 則", RX + RW, y + rh * 0.5f - 9f, 11.5f, 0, a == null ? DIM : FAINT, Paint.Align.RIGHT, 0f);
                 }
