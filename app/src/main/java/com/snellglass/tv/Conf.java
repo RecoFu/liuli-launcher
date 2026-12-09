@@ -174,12 +174,17 @@ final class Conf {
     /** 輪播模式：技術宅 → 金融圈 → 氣象通，每幾秒換下一個。 */
     static final int CAROUSEL = 4;
     int carousel = 5;
-    /** 訂閱哪幾家新聞（News.SRC 的第 i 個位元）；預設全部。存檔記的是「關掉的那幾家的名字」，來源增減或換順序都不會錯位。 */
-    int newsMask = News.ALL;
+    /** 訂閱哪幾家新聞（News.SRC 的第 i 個位元）。存檔記的是「跟預設不一樣的那幾家的名字」，來源增減或換順序都不會錯位。 */
+    long newsMask = News.DEFAULT;
+    boolean newsPic = true, newsMeta = true, newsS2t = true;       // 新聞頁：顯示配圖、顯示時間與作者、簡體轉繁體
 
-    private String newsOff() {
+    /** which＝true：預設關但使用者打開的；false：預設開但使用者關掉的。 */
+    private String newsNames(boolean on) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < News.SRC.length; i++) if ((newsMask >> i & 1) == 0) sb.append(sb.length() > 0 ? "|" : "").append(News.SRC[i].name);
+        for (int i = 0; i < News.SRC.length; i++) {
+            boolean def = (News.DEFAULT >> i & 1) != 0, now = (newsMask >> i & 1) != 0;
+            if (def != now && now == on) sb.append(sb.length() > 0 ? "|" : "").append(News.SRC[i].name);
+        }
         return sb.toString();
     }
     // 背景隨機：每次冷啟動從 pool 裡換一個
@@ -241,9 +246,15 @@ final class Conf {
         for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
         carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
-        newsMask = News.ALL;
-        String off = "|" + sp.getString("newsOff", "") + "|";
-        for (int i = 0; i < News.SRC.length; i++) if (off.contains("|" + News.SRC[i].name + "|")) newsMask &= ~(1 << i);
+        newsMask = News.DEFAULT;
+        String off = "|" + sp.getString("newsOff", "") + "|", on = "|" + sp.getString("newsOn", "") + "|";
+        for (int i = 0; i < News.SRC.length; i++) {
+            if (off.contains("|" + News.SRC[i].name + "|")) newsMask &= ~(1L << i);
+            if (on.contains("|" + News.SRC[i].name + "|")) newsMask |= 1L << i;
+        }
+        newsPic = sp.getBoolean("newsPic", newsPic);
+        newsMeta = sp.getBoolean("newsMeta", newsMeta);
+        newsS2t = sp.getBoolean("newsS2t", newsS2t);
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
         minClean = sp.getBoolean("minClean", minClean);
@@ -299,7 +310,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("newsOff", newsOff()).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);

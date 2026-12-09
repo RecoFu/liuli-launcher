@@ -29,17 +29,7 @@ final class Pages {
                 cr.val = () -> cd.text(carouselIndex(cs));
                 cr.adj = (dir, rep) -> conf.carousel = cs[Math.round(cd.step(carouselIndex(cs), dir, rep))];
             }
-            toggle(p, "新聞", "時鐘下方輪播各國公共媒體標題；選行首的圖示進新聞頁", () -> conf.newsBar, () -> {
-                conf.newsBar = !conf.newsBar;
-                ui.refresh();
-            });
-            if (conf.newsBar) {
-                final Conf.Def nd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "8 秒", "10 秒", "15 秒", "30 秒");
-                final int[] ns = {2, 3, 5, 8, 10, 15, 30};
-                Launcher.Row nr = p.add("新聞輪播間隔", "每隔多久換下一則");
-                nr.val = () -> nd.text(newsIndex(ns));
-                nr.adj = (dir, rep) -> conf.newsSec = ns[Math.round(nd.step(newsIndex(ns), dir, rep))];
-            }
+            p.nav("新聞", "各國公共媒體、事實查核；輪播、配圖、訂閱來源", () -> ui.open(news())).val = () -> conf.newsBar ? "開・" + Long.bitCount(conf.newsMask & News.ALL) + " 家" : "關";
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
             p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
@@ -62,6 +52,55 @@ final class Pages {
             p.nav("系統設定", null, () -> ui.act.openSettings(Settings.ACTION_SETTINGS));
             p.nav("進階", "效能、渲染解析度、預設主畫面", () -> ui.open(advanced()));
             p.nav("關於琉璃", null, () -> ui.open(about())).val = () -> ui.act.version();
+        });
+    }
+
+    // ---------------------------------------------------------------- 新聞
+
+    /** 新聞的設定都在這一頁：總開關、輪播、新聞頁要顯示什麼、訂閱哪些來源。 */
+    private Launcher.Page news() {
+        return new Launcher.Page("新聞", "電視直接向各家讀取公開的 RSS，照原樣顯示並標明來源", p -> {
+            toggle(p, "顯示新聞", "時鐘下方輪播標題；選行首的圖示進新聞頁。開著時會在背景先載入", () -> conf.newsBar, () -> conf.newsBar = !conf.newsBar);
+            final Conf.Def nd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "8 秒", "10 秒", "15 秒", "30 秒");
+            final int[] ns = {2, 3, 5, 8, 10, 15, 30};
+            Launcher.Row nr = p.add("輪播間隔", "主畫面每隔多久換下一則");
+            nr.val = () -> nd.text(newsIndex(ns));
+            nr.adj = (dir, rep) -> conf.newsSec = ns[Math.round(nd.step(newsIndex(ns), dir, rep))];
+            toggle(p, "顯示配圖", "來源有附圖才有；連結失效或不是圖片的不顯示", () -> conf.newsPic, () -> conf.newsPic = !conf.newsPic);
+            toggle(p, "顯示時間與作者", "來源有提供才有", () -> conf.newsMeta, () -> conf.newsMeta = !conf.newsMeta);
+            toggle(p, "簡體轉成繁體", "只轉字形，不改用語；關掉就照原文顯示簡體", () -> conf.newsS2t, () -> conf.newsS2t = !conf.newsS2t);
+            p.nav("中文來源", "預設全部訂閱", () -> ui.open(newsSources("中文來源", 0))).val = () -> newsCount(0);
+            p.nav("英文來源", "各國公共媒體與查核單位的英文版；預設不訂閱", () -> ui.open(newsSources("英文來源", 1))).val = () -> newsCount(1);
+            p.nav("各國語言來源", "日文、韓文、德文、法文；預設不訂閱", () -> ui.open(newsSources("各國語言來源", 2))).val = () -> newsCount(2);
+        });
+    }
+
+    /** 0＝中文、1＝英文、2＝其他語言。 */
+    private static int newsGroup(News.Src s) {
+        return s.lang == News.ZH ? 0 : "English".equals(s.lang) ? 1 : 2;
+    }
+
+    private String newsCount(int group) {
+        int on = 0, all = 0;
+        for (int i = 0; i < News.SRC.length; i++) {
+            if (newsGroup(News.SRC[i]) != group) continue;
+            all++;
+            if ((conf.newsMask >> i & 1) != 0) on++;
+        }
+        return on + "／" + all;
+    }
+
+    private Launcher.Page newsSources(String title, int group) {
+        return new Launcher.Page(title, "左右鍵或確定切換訂閱；沒訂閱的不會連線", p -> {
+            for (int i = 0; i < News.SRC.length; i++) {
+                final News.Src s = News.SRC[i];
+                if (newsGroup(s) != group) continue;
+                final long bit = 1L << i;
+                toggle(p, s.country + "・" + s.name, (group == 2 ? s.lang + "・" : "") + s.kind, () -> (conf.newsMask & bit) != 0, () -> {
+                    conf.newsMask ^= bit;
+                    conf.save();
+                });
+            }
         });
     }
 
@@ -375,7 +414,7 @@ final class Pages {
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
                 : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "sourcepick".equals(name) ? sourcePick() : "clock".equals(name) ? clock()
                 : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
-                : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
+                : "newspage".equals(name) ? news() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */

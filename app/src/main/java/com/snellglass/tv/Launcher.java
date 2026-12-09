@@ -1869,6 +1869,10 @@ final class Launcher {
         // 新聞頁開著才抓；有新的一批就重畫
         if (conf.newsBar && news != null) {              // 新聞開著就在背景先載好，點進去不用等
             news.mask = conf.newsMask;
+            if (News.s2t != conf.newsS2t) {
+                News.s2t = conf.newsS2t;
+                news.refresh();
+            }
             news.touch();
             if (news.seq != newsSeq) {
                 newsSeq = news.seq;

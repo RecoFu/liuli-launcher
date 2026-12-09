@@ -746,7 +746,7 @@ final class Screens {
             int[] ids;                       // 訂閱中的來源（News.SRC 的索引）
             News.Item[][] lists;
             int src, item, top;
-            boolean online, picSlot;         // picSlot＝這一則有配圖（好了或還在抓），版面要留位置
+            boolean online, meta, picSlot;         // picSlot＝這一則有配圖（好了或還在抓），版面要留位置
             android.graphics.Bitmap pic;
         }
 
@@ -758,13 +758,13 @@ final class Screens {
 
         /** 從主畫面的輪播列進來：停在那一家的那一則。 */
         void jump(Launcher l, News.Item t) {
-            int mask = l.news.mask;
+            long mask = l.news.mask;
             if ((mask >> t.src & 1) == 0) return;
-            src = Integer.bitCount(mask & ((1 << t.src) - 1));
+            src = Long.bitCount(mask & ((1L << t.src) - 1));
             News.Item[] a = l.news.lists[t.src];
             item = 0;
             for (int i = 0; a != null && i < Math.min(PER, a.length); i++) if (a[i].link.equals(t.link)) item = i;
-            n = Integer.bitCount(mask & News.ALL);
+            n = Long.bitCount(mask & News.ALL);
             follow();
             all();
         }
@@ -773,8 +773,9 @@ final class Screens {
         Object snap(Launcher l) {
             Snap s = new Snap();
             News.Item[][] ls = l.news.lists;
-            int mask = l.news.mask, k = 0;
-            s.ids = new int[Integer.bitCount(mask & News.ALL)];
+            long mask = l.news.mask;
+            int k = 0;
+            s.ids = new int[Long.bitCount(mask & News.ALL)];
             s.lists = new News.Item[s.ids.length][];
             for (int i = 0; i < News.SRC.length; i++) {
                 if ((mask >> i & 1) == 0) continue;
@@ -793,10 +794,13 @@ final class Screens {
             s.online = l.online;
             News.Item[] cur = n > 0 ? s.lists[src] : null;
             if (cur != null && item < cur.length) {
-                s.pic = l.news.pic(cur[item].img);
-                s.picSlot = !l.news.picFailed(cur[item].img);
-                if (item + 1 < Math.min(PER, cur.length)) l.news.pic(cur[item + 1].img);     // 下一則的先抓
+                if (l.conf.newsPic) {
+                    s.pic = l.news.pic(cur[item].img);
+                    s.picSlot = !l.news.picFailed(cur[item].img);
+                    if (item + 1 < Math.min(PER, cur.length)) l.news.pic(cur[item + 1].img);     // 下一則的先抓
+                }
             }
+            s.meta = l.conf.newsMeta;
             return s;
         }
 
@@ -968,13 +972,14 @@ final class Screens {
                     float y = 76f + (i - sn.top) * rh;
                     ct(c, l, s.country, RX, y + rh * 0.5f - 13f, 16f, 0, WHITE, Paint.Align.LEFT, 0f);
                     ct(c, l, s.name, RX + 44f, y + 4f, 14.5f, 0, WHITE, Paint.Align.LEFT, RW - 100f);
-                    ct(c, l, s.kind, RX + 44f, y + 24f, 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
+                    ct(c, l, s.lang == News.ZH ? s.kind : s.lang + "・" + s.kind, RX + 44f, y + 24f, 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
                     News.Item[] a = sn.lists[i];
                     ct(c, l, a == null ? (sn.online ? "讀取中" : "離線") : Math.min(PER, a.length) + " 則", RX + RW, y + rh * 0.5f - 9f, 11.5f, 0, a == null ? DIM : FAINT, Paint.Align.RIGHT, 0f);
                 }
                 return;
             }
             News.Src s = News.SRC[sn.ids[sn.src]];
+            boolean conv = s.simp && News.s2t;
             News.Item[] a = sn.lists[sn.src];
             int na = a == null ? 0 : Math.min(PER, a.length);
             // 1. 來源
@@ -1016,22 +1021,22 @@ final class Screens {
                 }
                 c.restore();
                 float tx = ix + iw + 16f, tw = LW - iw - 16f, ty = iy + ih - 16f;
-                if (s.simp) {
+                if (conv) {
                     ct(c, l, "原文為簡體，已轉成繁體字", tx, ty, 11.5f, 0, DIM, Paint.Align.LEFT, tw);
                     ty -= 18f;
                 }
                 ct(c, l, count, tx, ty, 12.5f, 0, FAINT, Paint.Align.LEFT, tw);
-                if (!it.by.isEmpty()) ct(c, l, it.by, tx, ty -= 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
-                if (it.time > 0) ct(c, l, stamp(it.time), tx, ty - 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
+                if (sn.meta && !it.by.isEmpty()) ct(c, l, it.by, tx, ty -= 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
+                if (sn.meta && it.time > 0) ct(c, l, stamp(it.time), tx, ty - 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
             } else {
                 int lines = wrap(c, l, it.title, X, 92f + tagH, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
                 float my = 104f + tagH + lines * 39f;
                 String meta = (it.time > 0 ? stamp(it.time) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by);
-                if (!meta.isEmpty()) {
+                if (sn.meta && !meta.isEmpty()) {
                     ct(c, l, meta, X, my, 13f, 0, SOFT, Paint.Align.LEFT, LW - QR - 28f);
                     my += 20f;
                 }
-                ct(c, l, count + (s.simp ? "　原文為簡體，已轉成繁體字" : ""), X, my, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
+                ct(c, l, count + (conv ? "　原文為簡體，已轉成繁體字" : ""), X, my, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
             }
             // 3. 原文連結的 QR code（電視沒有瀏覽器，用手機掃）
             if (!it.link.equals(qrFor)) {

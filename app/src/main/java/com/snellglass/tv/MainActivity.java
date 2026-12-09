@@ -122,6 +122,7 @@ public class MainActivity extends Activity {
             if (in.hasExtra("hue")) conf.hue = in.getFloatExtra("hue", conf.hue);      // 除錯：背景色相、鮮豔度（--ef）
             if (in.hasExtra("sat")) conf.sat = in.getFloatExtra("sat", conf.sat);
             if (in.hasExtra("newslog")) News.dump(this);      // 除錯：抓一輪新聞標題寫進 logcat
+            if (in.hasExtra("newsall")) conf.newsMask = in.getIntExtra("newsall", 0) != 0 ? News.ALL : News.DEFAULT;      // 除錯：訂閱全部來源／回到預設
             if (in.hasExtra("newsbar")) conf.newsBar = in.getIntExtra("newsbar", 0) != 0;      // 除錯：這一次先開／關主畫面新聞輪播（不存檔）
             if (in.hasExtra("fakeopen")) Geek.fakeOpen = in.getIntExtra("fakeopen", 0);      // 除錯：假裝台股（1）或美股（2）開盤中
             if (in.hasExtra("fakesrc")) {         // 除錯：塞幾個假的訊號源（模擬器沒有電視輸入）
@@ -171,7 +172,7 @@ public class MainActivity extends Activity {
                 ui.openFull(ui.newsScreen);
             } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
                     || "texture".equals(what) || "frame".equals(what) || "glass".equals(what) || "clock".equals(what) || "keys".equals(what)
-                    || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
+                    || "newspage".equals(what) || "newsen".equals(what) || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {

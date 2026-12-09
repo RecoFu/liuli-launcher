@@ -16,41 +16,91 @@ import java.util.ArrayList;
 final class News {
     static final class Src {
         /** 名稱、國家、性質（公共媒體／政府出資的說明）、RSS 位址；simp＝原文是簡體。 */
-        final String name, country, kind, url;
+        final String name, country, kind, url, lang;
         final boolean simp;
 
         Src(String name, String country, String kind, String url, boolean simp) {
+            this(name, country, kind, url, ZH, simp);
+        }
+
+        /** 不是中文的來源：lang 寫那個語言自己的名字（English、日本語…）。 */
+        Src(String name, String country, String kind, String url, String lang) {
+            this(name, country, kind, url, lang, false);
+        }
+
+        private Src(String name, String country, String kind, String url, String lang, boolean simp) {
             this.name = name;
             this.country = country;
             this.kind = kind;
             this.url = url;
+            this.lang = lang;
             this.simp = simp;
         }
     }
 
+    static final String ZH = "中文";
+
     static final Src[] SRC = {
-            // 排序：從台灣往外，東亞 → 大洋洲 → 歐洲（由東往西）→ 美洲
+            // 排序：從台灣往外，東亞 → 大洋洲 → 歐洲（由東往西）→ 美洲；同一國先中文、再英文、再當地語言。
+            // 中文的預設訂閱，其他語言預設不訂閱（設定 → 新聞 → 訂閱來源 可以一家一家開關）。
             new Src("公視新聞", "台灣", "公共媒體", "https://news.pts.org.tw/xml/newsfeed.xml", false),
             new Src("中央社", "台灣", "國家通訊社・政府出資", "https://feeds.feedburner.com/rsscna/intworld", false),
             new Src("報導者", "台灣", "民間非營利・捐款支持", "https://www.twreporter.org/a/rss2.xml", false),
             // 事實查核：查的是網路上流傳的訊息，不是替上面各家的新聞打分數；判定是查核單位自己寫的
             new Src("事實查核中心", "台灣", "事實查核・非營利基金會", "https://tfc-taiwan.org.tw/fact-check-reports/feed/", false),
             new Src("MyGoPen", "台灣", "事實查核・民間", "https://www.mygopen.com/feeds/posts/default?alt=rss&max-results=8", false),
+            new Src("Focus Taiwan", "台灣", "中央社英文版・政府出資", "https://feeds.feedburner.com/rsscna/engnews", "English"),
             // NHK World 沒有 RSS：這是它繁體中文新聞頁自己載入的資料檔（JSON），格式或位址可能說改就改
             new Src("NHK World", "日本", "公共媒體", "https://www3.nhk.or.jp/nhkworld/data/zt/news/all.json", false),
             new Src("共同社", "日本", "非營利通訊社・報社合組", "https://tchina.kyodonews.net/rss/news.xml", false),
+            new Src("日本ファクトチェックセンター", "日本", "事實查核・非營利", "https://www.factcheckcenter.jp/feed", "日本語"),
             new Src("KBS World", "韓國", "公共媒體", "https://world.kbs.co.kr/rss/rss_news.htm?lang=c", true),
             new Src("韓聯社", "韓國", "國家基幹通訊社・政府出資", "https://cn.yna.co.kr/RSS/news.xml", true),
+            new Src("KBS World English", "韓國", "公共媒體", "https://world.kbs.co.kr/rss/rss_news.htm?lang=e", "English"),
+            new Src("Yonhap", "韓國", "國家基幹通訊社・政府出資", "https://en.yna.co.kr/RSS/news.xml", "English"),
+            new Src("연합뉴스", "韓國", "國家基幹通訊社・政府出資", "https://www.yna.co.kr/rss/news.xml", "한국어"),
             new Src("ABC 中文", "澳洲", "公共媒體", "https://www.abc.net.au/news/feed/8537074/rss.xml", true),
+            new Src("ABC News", "澳洲", "公共媒體", "https://www.abc.net.au/news/feed/51120/rss.xml", "English"),
             new Src("德國之聲 DW", "德國", "公共媒體・聯邦預算", "https://rss.dw.com/rdf/rss-chi-all", true),
+            new Src("DW English", "德國", "公共媒體・聯邦預算", "https://rss.dw.com/rdf/rss-en-all", "English"),
+            new Src("DW Deutsch", "德國", "公共媒體・聯邦預算", "https://rss.dw.com/rdf/rss-de-all", "Deutsch"),
+            new Src("tagesschau", "德國", "公共媒體 ARD", "https://www.tagesschau.de/index~rss2.xml", "Deutsch"),
             new Src("法廣 RFI", "法國", "公共媒體・國家出資", "https://www.rfi.fr/tw/rss", false),
+            new Src("RFI English", "法國", "公共媒體・國家出資", "https://www.rfi.fr/en/rss", "English"),
+            new Src("France 24 English", "法國", "公共媒體・國家出資", "https://www.france24.com/en/rss", "English"),
+            new Src("RFI Français", "法國", "公共媒體・國家出資", "https://www.rfi.fr/fr/rss", "Français"),
+            new Src("France 24 Français", "法國", "公共媒體・國家出資", "https://www.france24.com/fr/rss", "Français"),
             new Src("BBC 中文", "英國", "公共媒體", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false),
+            new Src("BBC News", "英國", "公共媒體", "https://feeds.bbci.co.uk/news/rss.xml", "English"),
+            new Src("Full Fact", "英國", "事實查核・慈善機構", "https://fullfact.org/feed/", "English"),
             new Src("美國之音 VOA", "美國", "政府出資", "https://www.voachinese.com/api/", true),
-            new Src("自由亞洲 RFA", "美國", "非營利・國會撥款", "https://www.rfa.org/mandarin/rss2.xml", true)};
+            new Src("自由亞洲 RFA", "美國", "非營利・國會撥款", "https://www.rfa.org/mandarin/rss2.xml", true),
+            new Src("VOA English", "美國", "政府出資", "https://www.voanews.com/api/", "English"),
+            new Src("RFA English", "美國", "非營利・國會撥款", "https://www.rfa.org/english/rss2.xml", "English"),
+            new Src("NPR", "美國", "民間非營利公共媒體", "https://feeds.npr.org/1001/rss.xml", "English"),
+            new Src("PBS NewsHour", "美國", "民間非營利公共媒體", "https://www.pbs.org/newshour/feeds/rss/headlines", "English"),
+            new Src("ProPublica", "美國", "非營利調查報導", "https://www.propublica.org/feeds/propublica/main", "English"),
+            new Src("FactCheck.org", "美國", "事實查核・大學非營利", "https://www.factcheck.org/feed/", "English"),
+            new Src("CBC News", "加拿大", "公共媒體", "https://www.cbc.ca/webfeed/rss/rss-topstories", "English"),
+            new Src("Radio-Canada", "加拿大", "公共媒體", "https://ici.radio-canada.ca/rss/4159", "Français")};
 
-    /** 預設全部訂閱；使用者可以在設定裡一家一家關掉（Conf.newsMask 的第 i 個位元）。 */
-    static final int ALL = (1 << SRC.length) - 1;
-    volatile int mask = ALL;
+    /** 訂閱狀態是一個 long 的位元（第 i 個＝SRC[i]），所以來源最多 64 家。ALL＝全部；DEFAULT＝預設訂閱的（中文的）。 */
+    static final long ALL = SRC.length >= 64 ? -1L : (1L << SRC.length) - 1, DEFAULT;
+
+    static {
+        long d = 0;
+        for (int i = 0; i < SRC.length; i++) if (SRC[i].lang == ZH) d |= 1L << i;
+        DEFAULT = d;
+    }
+
+    volatile long mask = DEFAULT;
+    /** 簡體原文要不要轉成繁體字形（設定裡可以關）。 */
+    static volatile boolean s2t = true;
+
+    /** 設定改了（簡轉繁開關）：下一輪全部重抓。 */
+    void refresh() {
+        java.util.Arrays.fill(at, 0);
+    }
 
     static final class Item {
         final int src;
@@ -203,7 +253,7 @@ final class News {
                 int e = title.indexOf(']');
                 if (e > 0 && e < 8) title = title.substring(e + 1).trim();
             }
-            if (SRC[src].simp) title = Zh.s2t(title);
+            if (SRC[src].simp && s2t) title = Zh.s2t(title);
             String mark = "";
             if (title.startsWith("【")) {
                 int e = title.indexOf('】');
@@ -264,7 +314,7 @@ final class News {
         int p = a.indexOf('('), q = a.lastIndexOf(')');
         if (a.contains("@") && p >= 0 && q > p) a = a.substring(p + 1, q).trim();        // 「信箱 (名字)」
         else if (a.contains("@")) return "";
-        if (SRC[src].simp) a = Zh.s2t(a);
+        if (SRC[src].simp && s2t) a = Zh.s2t(a);
         if (a.startsWith("記者：") || a.startsWith("記者:")) a = a.substring(3).trim();
         if (a.matches("[a-z0-9_.-]+")) return "";          // 後台的登入帳號（「maxchiu」），不是署名
         String up = a.toUpperCase(java.util.Locale.US);
