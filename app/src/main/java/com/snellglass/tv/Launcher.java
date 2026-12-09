@@ -25,7 +25,7 @@ import java.util.Locale;
  */
 final class Launcher {
     static final float DW = 960f, DH = 540f;
-    private static final int TOP = 0, DOCK = 1, DRAWER = 2, SRC = 3;
+    private static final int TOP = 0, DOCK = 1, DRAWER = 2, SRC = 3, BAR = 4;
     private static final int MAX_SRC = 6;
     // 主畫面
     private static final float TILE_W = 150f, TILE_H = 84f, DOCK_X = 48f, DOCK_Y = 304f, DOCK_PITCH = 172f;
@@ -177,6 +177,7 @@ final class Launcher {
         int sel, top;
         Fill fill;
         Runnable onBack, onMove;
+        Adj grab;                         // 有一列正在移動：上下左右都交給它（dx, dy），確定或返回結束
         Painter painter;
         Adj dir;                          // 沒有列的頁：方向鍵交給它
         Pick pick;                        // 沒有列的頁：指標直接點／拖的位置（面板內 dp）；回傳 true＝吃掉了
@@ -251,11 +252,28 @@ final class Launcher {
     final Life life = new Life();
     private float barA, carT;
 
-    /** 資訊列現在該顯示哪個模式（0＝不顯示）。輪播模式下每隔幾秒換下一個。 */
+    /** 資訊列現在該顯示哪個類型（0＝不顯示）。 */
     private int barMode() {
-        if (conf.mode != Conf.CAROUSEL) return conf.mode;
-        int[] cl = conf.carList;
-        return cl.length == 0 ? 0 : cl[carIdx % cl.length];
+        return conf.bar && conf.carList.length > 0 ? conf.barNext(conf.mode, 0) : 0;
+    }
+
+    // 焦點在資訊列上時兩側外面的箭頭（圓形玻璃）；卡片本身不動
+    private static final float ARROW = 26f;
+    private final Item barL = new Item(), barR = new Item();
+    private final GlassRenderer.Glass barLG = new GlassRenderer.Glass(Conf.BUTTON, 5000), barRG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
+    private GlassRenderer.Tex chevL, chevR;
+    /** 這次換類型是手動往哪邊按的（-1 左、1 右）；0＝自動輪播。 */
+    private int barDir;
+
+    /** 整行換成上一個／下一個類型。 */
+    private void barTurn(int dir) {
+        int to = conf.barNext(barMode(), dir);
+        (dir < 0 ? barL : barR).kick(dir, 0, 220f);
+        if (to == 0 || to == conf.mode) return;
+        conf.mode = to;
+        barDir = dir;
+        carT = 0f;
+        conf.save();
     }
 
     // 技術宅模式
@@ -413,6 +431,8 @@ final class Launcher {
         glasses.add(gearG);
         glasses.add(rocketG);
         glasses.add(tickG);
+        glasses.add(barLG);
+        glasses.add(barRG);
         news = new News(act);
         glasses.add(drawerG);
         glasses.add(panelG);
@@ -1126,6 +1146,12 @@ final class Launcher {
                 }
             }
         }
+        if (what == 0 && barA > 0.5f && y >= Geek.Y && y <= Geek.Y + Geek.H) {          // 滑鼠移到資訊列上：箭頭出現
+            if (zone != BAR) {
+                zone = BAR;
+                focusChanged(0, 0);
+            }
+        }
         for (int i = 0; i < dock.size() && !ptrHit; i++) {
             Item it = dockItems.get(i);
             if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
@@ -1139,7 +1165,12 @@ final class Launcher {
         }
         if (what == 1) {
             if (ptrHit) click();
-            else if (barA > 0.5f && x >= Geek.X && x <= Geek.X + Geek.W && y >= Geek.Y && y <= Geek.Y + Geek.H) openBar();      // 點資訊列的卡片：開那個模式的頁面
+            else if (barA > 0.5f && y >= Geek.Y && y <= Geek.Y + Geek.H) {       // 資訊列：點卡片進詳細頁，點兩側（箭頭的位置）換類型
+                zone = BAR;
+                if (x < Geek.X) barTurn(-1);
+                else if (x > Geek.X + Geek.W) barTurn(1);
+                else openBar();
+            }
             else if (y > 470f) openDrawer();          // 底下的「所有 App」
         }
     }
@@ -1172,7 +1203,22 @@ final class Launcher {
      * 左右只找同一排（上下範圍有重疊）的；上下則找最近的，正上／正下方有重疊的優先。
      */
     private void homeMove(int dx, int dy) {
-        if (zone == DOCK && dy > 0) { openDrawer(); return; }
+        if (zone == BAR) {                 // 資訊列：左右整行換類型，上回常用列，下開抽屜
+            if (dx != 0) barTurn(dx);
+            else if (dy > 0) openDrawer();
+            else {
+                zone = dock.isEmpty() ? TOP : DOCK;
+                focusChanged(0, -1);
+            }
+            return;
+        }
+        if (zone == DOCK && dy > 0) {
+            if (barMode() != 0) {
+                zone = BAR;
+                focusChanged(0, 1);
+            } else openDrawer();
+            return;
+        }
         Item cur = focusItem();
         // 最上面那一排（時間、天氣、網路）按上：進入簡潔模式。時間和天氣比網路鈕低一點點，照位置找會跳到網路鈕上
         if (dy < 0 && zone == TOP && (cur == clockI || cur == weatherI || cur == netI)) { enterMinimal(); return; }
@@ -1244,7 +1290,11 @@ final class Launcher {
             if (c2 < 0 || c2 >= COLS || row * COLS + c2 >= n) { wall(dx, 0); return; }
             gridSel = row * COLS + c2;
         } else if (dy < 0) {
-            if (row == 0) { closeDrawer(); return; }
+            if (row == 0) {                 // 抽屜第一排按上：回到資訊列（有的話）
+                closeDrawer();
+                if (barMode() != 0) zone = BAR;
+                return;
+            }
             gridSel -= COLS;
         } else {
             if (row + 1 >= rows) { wall(0, 1); return; }
@@ -1278,6 +1328,12 @@ final class Launcher {
 
     private void back() {
         if (!stack.isEmpty()) {
+            Page bp = stack.get(stack.size() - 1);
+            if (bp.grab != null) {            // 正在移動一列：返回＝放好
+                bp.grab = null;
+                refresh();
+                return;
+            }
             popPage();
         } else if (zone == DRAWER) {
             closeDrawer();
@@ -1320,6 +1376,10 @@ final class Launcher {
         }
         if (zone == SRC && srcSel < sources.size()) {
             act.openSource(sources.get(srcSel));
+            return;
+        }
+        if (zone == BAR) {
+            openBar();
             return;
         }
         if (zone == TOP) {
@@ -1476,6 +1536,11 @@ final class Launcher {
                 p.dir.adjust(dx != 0 ? dx : dy * 12, repeat);
                 refresh();
             }
+            return;
+        }
+        if (p.grab != null) {
+            p.grab.adjust(dx, dy);
+            refresh();
             return;
         }
         if (dy != 0) {
@@ -1674,6 +1739,14 @@ final class Launcher {
 
         tickStep(dt);
         for (int i = 0; i < nTop(); i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
+        if (zone == BAR && barMode() == 0) zone = dock.isEmpty() ? TOP : DOCK;       // 資訊列被關掉了
+        boolean onBar = !panel && zone == BAR && full == null;
+        barL.step(dt, onBar);
+        barR.step(dt, onBar);
+        barL.w = barL.h = barR.w = barR.h = ARROW;
+        barL.x = Geek.X - 8f - ARROW;
+        barR.x = Geek.X + Geek.W + 8f;
+        barL.y = barR.y = Geek.Y + (Geek.H - ARROW) * 0.5f;
         for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
         boolean drawerVisible = drawerS.x > 0.01f;
         if (drawerVisible) for (int i = 0; i < grid.size(); i++) gridItems.get(i).step(dt, !panel && zone == DRAWER && gridSel == i);
@@ -1825,6 +1898,10 @@ final class Launcher {
         if (tickI.fa < 0.02f) tickG.visible = false;
         tickG.haze = 0.14f * tickI.fa;
         place(weatherG, weatherI, 28f, home * weatherI.fa);
+        place(barLG, barL, ARROW * 0.5f, home * barL.fa * barA);
+        place(barRG, barR, ARROW * 0.5f, home * barR.fa * barA);
+        if (barL.fa < 0.02f) barLG.visible = barRG.visible = false;
+        barLG.haze = barRG.haze = 0.14f * barL.fa;
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
         place(rocketG, rocketI, 22f, home);
@@ -1835,14 +1912,15 @@ final class Launcher {
             geekHold = 1f;                 // 開關抽屜、面板的那一秒不更新
         }
         geekHold = Math.max(0f, geekHold - dt);
-        // 輪播：主畫面看得到資訊列的時候才計時
-        if (conf.mode == Conf.CAROUSEL && !busy && !minimal) {
+        // 自動輪播：主畫面看得到資訊列、焦點不在它上面的時候才計時
+        if (conf.barAuto && zone != BAR && !busy && !minimal && conf.carList.length > 1) {
             carT += dt;
             if (carT >= conf.carousel) {
                 carT = 0f;
-                carIdx = (carIdx + 1) % Math.max(1, conf.carList.length);
+                conf.mode = conf.barNext(barMode(), 1);
+                barDir = 0;
             }
-        }
+        } else carT = 0f;
         final int want = barMode();
         if (geekTex != null && geekTex.epoch != r.epoch) {
             geekTex = null;
@@ -1856,8 +1934,10 @@ final class Launcher {
             if (geek == null) geek = new Geek(act, faces);
             geek.u = u;
             int warm = 0;
-            if (conf.mode == Conf.CAROUSEL) for (int cm : conf.carList) warm |= 1 << cm;
+            for (int cm : conf.carList) warm |= 1 << cm;       // 每個有開的類型都先畫好，左右一換就有
             geek.warm = warm;
+            if (zone != BAR) geek.freezeAt = 0;
+            else if (geek.freezeAt == 0) geek.freezeAt = System.currentTimeMillis();
             geek.arts = arts;
             geek.life = life;
             if (geek.mode != want) {
@@ -1897,8 +1977,8 @@ final class Launcher {
         }
         // 有開的主題（現在的模式＋輪播清單裡勾的）資料在背景先讀好，切過去或輪到時不用從「讀取中」開始
         {
-            int use = conf.mode == Conf.CAROUSEL ? 0 : 1 << conf.mode;
-            for (int cm : conf.carList) use |= 1 << cm;
+            int use = 0;
+            if (conf.bar) for (int cm : conf.carList) use |= 1 << cm;
             if ((use >> Geek.LIFE & 1) != 0) life.touch();
             if ((use >> Geek.ARTS & 1) != 0) {
                 int ci = Weather.index(conf.city);
@@ -2486,10 +2566,26 @@ final class Launcher {
                 geekMask = r.tex(gb);
                 gb.recycle();
             }
-            // 換模式：舊的往下沉 14dp 淡出，新的在原位淡入
-            float ba = barA * barA * (3f - 2f * barA), by = barTexMode != barMode() ? (1f - ba) * 14f : 0f;
-            frost(geekMask, Geek.X, Geek.Y + by, Geek.W, Geek.H, al * ba);
-            spr(geekTex, Geek.X, Geek.Y + by, Geek.W, Geek.H, al * ba);
+            // 換類型：自動輪播是舊的往下沉 14dp 淡出、新的在原位淡入；
+            // 手動按左右是橫的——按右：舊的往左滑出去、新的從右邊滑進來（按左相反）
+            boolean old = barTexMode != barMode();
+            float ba = barA * barA * (3f - 2f * barA), by = old && barDir == 0 ? (1f - ba) * 14f : 0f;
+            float bx = barDir * (1f - ba) * 26f * (old ? -1f : 1f);
+            frost(geekMask, Geek.X + bx, Geek.Y + by, Geek.W, Geek.H, al * ba);
+            spr(geekTex, Geek.X + bx, Geek.Y + by, Geek.W, Geek.H, al * ba);
+            if (barL.fa >= 0.02f) {
+                if (chevL == null || chevL.epoch != r.epoch) {
+                    int cn = Math.round(ARROW * u);
+                    chevL = chevron(cn, -1);
+                    chevR = chevron(cn, 1);
+                }
+                r.glass(barLG);
+                shade(barL, al);
+                r.glass(barRG);
+                shade(barR, al);
+                icon(chevL, barL, al * ba * barL.fa);
+                icon(chevR, barR, al * ba * barR.fa);
+            }
         }
         icon(gearTex, gearI, al);
         if (zone == DOCK && dockSel < dock.size()) {
@@ -2500,10 +2596,30 @@ final class Launcher {
         }
         // 底下的提示：常用列是空的時候說明怎麼加
         hint.set(moving ? "◀ ▶　移動位置　　確定：放好" : dock.isEmpty() && revealT > 0.5f ? "︾　所有 App（長按 App 可加入常用）" : "︾　所有 App");
-        if (zone == DOCK || dock.isEmpty()) {
+        if (zone == DOCK || zone == BAR || dock.isEmpty()) {
             prep(hint);
             text(hint, DW * 0.5f - hint.w * 0.5f, barMode() != 0 ? 516f : 498f, al * 0.6f);       // 技術宅模式：讓位給儀表列
         }
+    }
+
+    private GlassRenderer.Tex chevron(int n, int dir) {
+        Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(n * 0.085f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(0xFFFFFFFF);
+        android.graphics.Path q = new android.graphics.Path();
+        float cx = n * 0.5f + dir * n * 0.03f, a = n * 0.11f, h = n * 0.2f;
+        q.moveTo(cx - dir * a, n * 0.5f - h);
+        q.lineTo(cx + dir * a, n * 0.5f);
+        q.lineTo(cx - dir * a, n * 0.5f + h);
+        c.drawPath(q, p);
+        GlassRenderer.Tex t = r.tex(b);
+        b.recycle();
+        return t;
     }
 
     /** 面板開著時圓形按鈕的玻璃也要跟著暗下來（玻璃本身不吃壓暗）。 */

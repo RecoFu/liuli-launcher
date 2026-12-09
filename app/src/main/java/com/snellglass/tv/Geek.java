@@ -177,8 +177,8 @@ final class Geek {
                 Weather.Now w = wx;
                 long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L
                         + life.seq * 499L + (ar == null ? 0 : ar.seq * 271L)
-                        + (m == WEATHER && alertRoll ? System.currentTimeMillis() / ROLL_MS * 13L : m == FINANCE && divRoll ? System.currentTimeMillis() / DIV_MS * 13L
-                        : m == LIFE || m == ARTS ? System.currentTimeMillis() / PAGE_MS * 13L : 0L);
+                        + (m == WEATHER && alertRoll ? ms() / ROLL_MS * 13L : m == FINANCE && divRoll ? ms() / DIV_MS * 13L
+                        : m == LIFE || m == ARTS ? ms() / PAGE_MS * 13L : 0L);
                 if (key == infoKey && !fresh) continue;
                 infoKey = key;
                 if (m == WEATHER) paintWeather(w);
@@ -419,6 +419,14 @@ final class Geek {
         }
     }
 
+    /** 焦點停在資訊列上的時候卡片裡不翻頁：翻頁用的時間停在那一刻。 */
+    volatile long freezeAt;
+
+    private long ms() {
+        long f = freezeAt;
+        return f != 0 ? f : System.currentTimeMillis();
+    }
+
     private void spark(float x, float w, float[] h, float lo, float hi) {
         int n = Math.min(hn, N);
         if (n < 2) return;
@@ -632,7 +640,7 @@ final class Geek {
         int nd = dv0 == null ? 0 : dv0.length, nsb = sb0 == null ? 0 : sb0.length;
         int pd = (nd + 2) / 3, ps = (nsb + 2) / 3;
         divRoll = pd + ps + (nl > 0 ? 1 : 0) > 1;
-        long tick = System.currentTimeMillis() / DIV_MS;
+        long tick = ms() / DIV_MS;
         boolean livePage = nl > 0 && (pd + ps == 0 || tick % 2 == 0);
         if (nl > 0) tick /= 2;
         boolean both = pd > 0 && ps > 0, subPage = pd == 0 || (both && tick % 2 == 1);
@@ -713,8 +721,8 @@ final class Geek {
 
     private void paintLife() {
         final Life lf = life;
-        long tick = System.currentTimeMillis() / PAGE_MS;
-        // 災防假：有任何縣市宣布才多這一張，排最前面；設定的縣市固定在第一行
+        long tick = ms() / PAGE_MS;
+        // 災防假：固定排最前面。沒有縣市宣布時是一張窄卡「無放假區域」；有宣布時變寬，設定的縣市固定在第一行
         Leave.Row[] lv = lf.leave;
         ArrayList<String> ol = lv == null ? null : Leave.lines(lv, Weather.NAMES[Weather.index(city)]);
         boolean off = ol != null && ol.size() > 1;
@@ -728,9 +736,11 @@ final class Geek {
         final boolean invMore = tick % 2 == 1;
         Life.Crop[] cr = lf.crops;
         int n = 0;
-        // 有災防假時讓出發票那一張（五張擠在一列放不下；颱風豪雨時菜價比較要緊）
-        final int cOff = off ? n++ : -1, cOil = n++, cPow = n++, cInv = off ? -1 : n++, cCrop = n++;
+        // 有縣市宣布時讓出發票那一張（五張擠在一列放不下；颱風豪雨時菜價比較要緊）
+        final int cOff = n++, cOil = n++, cPow = n++, cInv = off ? -1 : n++, cCrop = n++;
         float[] want = new float[n];
+        final String offAt = lv == null ? wait(lf.leaveTried) : lf.leaveAt.isEmpty() ? "人事行政總處" : lf.leaveAt + " 更新";
+        want[cOff] = off ? 170f : Math.max(10f + mw("無放假區域", 12f, 1) + 10f, Math.max(10f + mw("災防假", 11f, 1) + 10f, mw(offAt, 9f, 0) + 20f));
         want[cOil] = oil == null ? 130f : 10f + mw(f1(oil[1]), 20f, 2) + 2f + mw("元", 10f, 0) + 16f + mw("柴油 " + f1(oil[3]), 9.5f, 0) + 10f;
         want[cOil] = Math.max(want[cOil], 10f + mw("油價", 11f, 1) + 10f + mw("中油・" + lf.oilDate + " 起", 9f, 0) + 10f);
         String powSub = "", powLine = "";
@@ -773,7 +783,12 @@ final class Geek {
         }
         Bitmap b = begin(want, n);
 
-        if (off) {
+        if (!off) {
+            int i = cOff;
+            t("災防假", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+            t(lv == null ? "—" : "無放假區域", cx[i] + 10f, 23f, 12f, 1, lv == null ? FAINT : WHITE, Paint.Align.LEFT, cw[i] - 20f);
+            line(offAt, i, FAINT, 0f);
+        } else {
             int i = cOff;
             t("災防假", cx[i] + 10f, 5f, 11f, 1, GOLD, Paint.Align.LEFT, 0f);
             t("人事行政總處" + (lf.leaveAt.isEmpty() ? "" : "・" + lf.leaveAt + " 更新"), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("災防假", 11f, 1));
@@ -925,7 +940,7 @@ final class Geek {
 
     private void paintArts() {
         final Arts ar = arts;
-        long tick = System.currentTimeMillis() / PAGE_MS;
+        long tick = ms() / PAGE_MS;
         final int n = 4, SHOWN = 8;
         float[] want = new float[n];
         Arts.Item[][] ls = new Arts.Item[n][];
@@ -1114,7 +1129,7 @@ final class Geek {
             }
             int ln = alLines.size();
             alertRoll = ln > 2;
-            int off = alertRoll ? (int) (System.currentTimeMillis() / ROLL_MS % ln) : 0;
+            int off = alertRoll ? (int) (ms() / ROLL_MS % ln) : 0;
             for (int k = 0; k < Math.min(2, ln); k++) {
                 int q = (off + k) % ln;
                 t(alLines.get(q), cx[4] + 10f, 22f + k * 15f, 10.5f, 0, alHead.get(q) ? GOLD : SOFT, Paint.Align.LEFT, 0f);

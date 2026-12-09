@@ -16,15 +16,7 @@ final class Pages {
         return new Launcher.Page("設定", null, p -> {
             // 主畫面上看得到的東西
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
-            Launcher.Row gk = p.add("主畫面模式", "主畫面下方的資訊列：儀表／行情／天氣／生活／藝文，或輪播");
-            gk.val = () -> Conf.MODES[conf.mode];
-            gk.adj = (dir, rep) -> {
-                int at = 0, n = Conf.MODE_ORDER.length;
-                for (int i = 0; i < n; i++) if (Conf.MODE_ORDER[i] == conf.mode) at = i;
-                conf.mode = Conf.MODE_ORDER[(at + (dir < 0 ? n - 1 : 1)) % n];
-                ui.refresh();
-            };
-            p.nav("輪播", "輪播模式要輪哪幾個主題、順序、間隔", () -> ui.open(carousel())).val = () -> conf.carList.length + " 個主題・" + CAR.text(carouselIndex(CAR_SEC));
+            p.nav("資訊列", "主畫面下方那一行：要顯示哪些類型、順序、自動輪播", () -> ui.open(carousel())).val = () -> !conf.bar ? "關" : conf.carList.length + " 個類型" + (conf.barAuto ? "・輪播" : "");
             p.nav("新聞", "各國公共媒體、事實查核；輪播、配圖、訂閱來源", () -> ui.open(news())).val = () -> conf.newsBar ? "開・" + Long.bitCount(conf.newsMask & News.ALL) + " 家" : "關";
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
@@ -145,52 +137,57 @@ final class Pages {
     }
 
     /**
-     * 輪播：勾選要輪的主題、排順序。清單上半是有勾的（照輪播順序），下半是沒勾的。
-     * 在一個主題上按確定＝勾選／取消；按左右＝往前／往後移一位（選取跟著它走）。
+     * 資訊列：開關、自動輪播、五個類型的順序與開關。
+     * 在一個類型上按確定＝拿起來：上下改位置、左右開或關（關掉的留在原位），再按確定或返回＝放好。
      */
     private Launcher.Page carousel() {
         final Launcher.Page[] self = new Launcher.Page[1];
-        self[0] = new Launcher.Page("輪播", "確定：勾選或取消　左右：調整順序。主畫面模式選「輪播模式」時生效", p -> {
-            Launcher.Row use = p.add("使用輪播模式", "主畫面下方的資訊列照下面的順序輪流顯示");
-            use.val = () -> conf.mode == Conf.CAROUSEL ? "開" : "關";
+        final int[] held = {0};
+        self[0] = new Launcher.Page("資訊列", "在類型上按確定後：上下改順序、左右開或關，再按確定放好", p -> {
+            Launcher.Row use = p.add("顯示資訊列", "主畫面下方的一行資訊卡；焦點移到它上面時左右換類型、確定進詳細頁");
+            use.val = () -> conf.bar ? "開" : "關";
             use.adj = (dir, rep) -> {
-                conf.mode = conf.mode == Conf.CAROUSEL ? (conf.carList.length > 0 ? conf.carList[0] : 1) : Conf.CAROUSEL;
+                conf.bar = !conf.bar;
+                conf.save();
+            };
+            Launcher.Row au = p.add("自動輪播", "沒在操作時每隔一段時間換下一個類型");
+            au.val = () -> conf.barAuto ? "開" : "關";
+            au.adj = (dir, rep) -> {
+                conf.barAuto = !conf.barAuto;
                 conf.save();
             };
             Launcher.Row cr = p.add("輪播間隔", "每隔多久換下一個");
             cr.val = () -> CAR.text(carouselIndex(CAR_SEC));
             cr.adj = (dir, rep) -> conf.carousel = CAR_SEC[Math.round(CAR.step(carouselIndex(CAR_SEC), dir, rep))];
             final int base = p.rows.size();
-            java.util.ArrayList<Integer> order = new java.util.ArrayList<>();
-            for (int m : conf.carList) order.add(m);
-            for (int m : Conf.THEMES) if (!order.contains(m)) order.add(m);
-            for (final int m : order) {
-                final int at = find(conf.carList, m);
-                Launcher.Row r = p.add((at >= 0 ? (at + 1) + "．" : "　　") + Conf.MODES[m].replace("模式", ""), THEME_HINT[find(Conf.THEMES, m)]);
-                r.val = () -> find(conf.carList, m) >= 0 ? "輪播" : "不輪播";
-                r.ok = () -> {                               // 勾選／取消：取消的移到沒勾的那一區，勾選的排到最後一個
-                    int k = find(conf.carList, m), n = conf.carList.length;
-                    int[] nl = new int[k >= 0 ? n - 1 : n + 1];
-                    if (k >= 0) {
-                        for (int i = 0, j = 0; i < n; i++) if (i != k) nl[j++] = conf.carList[i];
+            if (self[0] != null && self[0].grab == null) held[0] = 0;
+            for (final int m : conf.barOrder) {
+                final boolean on = (conf.barOff >> m & 1) == 0;
+                Launcher.Row r = p.add((held[0] == m ? "↕ " : "") + Conf.MODES[m], THEME_HINT[find(Conf.THEMES_HINT, m)]);
+                r.val = () -> held[0] == m ? (on ? "◀ 開 ▶" : "◀ 關 ▶") : on ? "開" : "關";
+                r.ok = () -> {
+                    if (held[0] == m) {
+                        held[0] = 0;
+                        self[0].grab = null;
                     } else {
-                        System.arraycopy(conf.carList, 0, nl, 0, n);
-                        nl[n] = m;
+                        held[0] = m;
+                        self[0].grab = (dx, dy) -> {
+                            int k = find(conf.barOrder, m);
+                            if (dx != 0) conf.barOff ^= 1 << m;
+                            else {
+                                int to = k + dy;
+                                if (to < 0 || to >= conf.barOrder.length) return;
+                                int[] nl = conf.barOrder.clone();
+                                nl[k] = nl[to];
+                                nl[to] = m;
+                                conf.barOrder = nl;
+                                self[0].sel = base + to;
+                            }
+                            conf.barSync();
+                            conf.mode = conf.barNext(conf.mode, 0);
+                            conf.save();
+                        };
                     }
-                    conf.carList = nl;
-                    conf.save();
-                    self[0].sel = base + (k >= 0 ? nl.length : nl.length - 1);
-                    ui.refresh();
-                };
-                r.adj = (dir, rep) -> {                      // 調順序：跟前一個或後一個交換
-                    int k = find(conf.carList, m), n = conf.carList.length, to = k + (dir < 0 ? -1 : 1);
-                    if (k < 0 || to < 0 || to >= n) return;
-                    int[] nl = conf.carList.clone();
-                    nl[k] = nl[to];
-                    nl[to] = m;
-                    conf.carList = nl;
-                    conf.save();
-                    self[0].sel = base + to;
                     ui.refresh();
                 };
             }
@@ -199,7 +196,7 @@ final class Pages {
     }
 
     private static final String[] THEME_HINT = {"CPU、GPU、記憶體、網路、系統", "加權、台指期、匯率與美股、開收盤、加密貨幣", "降雨、紫外線、日出日落、體感、特報",
-            "油價、用電、統一發票、蔬果批發；有縣市宣布災防假時多一張", "展覽、演出、節慶活動、院線票房"};
+            "災防假、油價、用電、統一發票、蔬果批發", "展覽、演出、節慶活動、院線票房"};
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;

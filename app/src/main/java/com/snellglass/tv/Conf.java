@@ -165,18 +165,38 @@ final class Conf {
     int clockCorner = 2, clockSize = 22, clockX = 40, clockY = 28, clockBg;
     static final String[] CORNERS = {"左上", "右上", "左下", "右下"};
     // 技術宅模式：主畫面多一列系統儀表和火箭（清理背景程式）
-    /** 主畫面模式：0 正常人、1 技術宅、2 金融圈、3 氣象通（1 以上主畫面下方多一列資訊卡）。 */
-    int mode;
+    /** 資訊列現在顯示哪個類型：1 技術宅、2 金融圈、3 氣象通、5 生活通、6 藝文咖（編號是存檔用的，不能動）。 */
+    int mode = 3;
+    /** 主畫面下方要不要資訊列；要不要每隔幾秒自動換下一個類型。 */
+    boolean bar = true, barAuto;
     /** 地震資訊：0 關、1 設定的縣市有感才顯示、2 全臺有感就顯示。 */
     int quake = 2;
     static final String[] QUAKES = {"關", "本地有感", "全臺有感"};
-    static final String[] MODES = {"正常人模式", "技術宅模式", "金融圈模式", "氣象通模式", "輪播模式", "生活通模式", "藝文咖模式"};
-    /** 設定裡切換模式的順序（編號是存檔用的，不能動；輪播排最後）。 */
-    static final int[] MODE_ORDER = {0, 1, 2, 3, 5, 6, 4};
-    /** 可以排進輪播的模式（資訊列的編號）。 */
-    static final int[] THEMES = {1, 2, 3, 5, 6};
-    /** 輪播的清單：照順序輪，沒列在裡面的不輪。 */
+    static final String[] MODES = {"", "技術宅", "金融圈", "氣象通", "", "生活通", "藝文咖"};
+    /** 資訊列的類型，照預設順序。 */
+    static final int[] THEMES = {3, 5, 2, 6, 1};
+    /** 說明文字用的固定順序（照編號）。 */
+    static final int[] THEMES_HINT = {1, 2, 3, 5, 6};
+    /** 全部類型的順序（關掉的也留在原位）；barOff 的第 m 個位元＝類型 m 關掉了。 */
+    int[] barOrder = THEMES.clone();
+    int barOff;
+    /** 有開的類型，照順序。 */
     int[] carList = THEMES.clone();
+
+    void barSync() {
+        int n = 0;
+        int[] t = new int[barOrder.length];
+        for (int m : barOrder) if ((barOff >> m & 1) == 0) t[n++] = m;
+        carList = java.util.Arrays.copyOf(t, n);
+    }
+
+    /** 往左（-1）／往右（+1）的下一個有開的類型；now 不在清單裡就給第一個。沒有任何類型開著：0。 */
+    int barNext(int now, int dir) {
+        int n = carList.length;
+        if (n == 0) return 0;
+        for (int i = 0; i < n; i++) if (carList[i] == now) return carList[((i + dir) % n + n) % n];
+        return carList[0];
+    }
 
     private static int[] parseList(String v) {
         java.util.ArrayList<Integer> out = new java.util.ArrayList<>();
@@ -189,6 +209,7 @@ final class Conf {
             } catch (Throwable ignored) {
             }
         }
+        for (int x : THEMES) if (!out.contains(x)) out.add(x);
         int[] a = new int[out.size()];
         for (int i = 0; i < a.length; i++) a[i] = out.get(i);
         return a;
@@ -196,11 +217,9 @@ final class Conf {
 
     private String listText() {
         StringBuilder sb = new StringBuilder();
-        for (int m : carList) sb.append(sb.length() > 0 ? "," : "").append(m);
+        for (int m : barOrder) sb.append(sb.length() > 0 ? "," : "").append(m);
         return sb.toString();
     }
-    /** 輪播模式：技術宅 → 金融圈 → 氣象通，每幾秒換下一個。 */
-    static final int CAROUSEL = 4;
     int carousel = 5;
     /** 訂閱哪幾家新聞（News.SRC 的第 i 個位元）。存檔記的是「跟預設不一樣的那幾家的名字」，來源增減或換順序都不會錯位。 */
     long newsMask = News.DEFAULT;
@@ -274,8 +293,14 @@ final class Conf {
         for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
         carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
-        String cl = sp.getString("carList", null);
-        if (cl != null) carList = parseList(cl);
+        // 以前的「主畫面模式」和輪播清單不搬過來：新的鍵名，舊的留著不讀
+        bar = sp.getBoolean("barOn", true);
+        barAuto = sp.getBoolean("barAuto", false);
+        String cl = sp.getString("barOrder", null);
+        if (cl != null) barOrder = parseList(cl);
+        barOff = sp.getInt("barOff", 0);
+        barSync();
+        mode = barNext(sp.getInt("barCur", 3), 0);
         newsMask = News.DEFAULT;
         String off = "|" + sp.getString("newsOff", "") + "|", on = "|" + sp.getString("newsOn", "") + "|";
         for (int i = 0; i < News.SRC.length; i++) {
@@ -297,7 +322,6 @@ final class Conf {
         clockX = sp.getInt("clockX", 40);
         clockY = sp.getInt("clockY", 28);
         clockBg = sp.getInt("clockBg", 0);
-        mode = Math.max(0, Math.min(MODES.length - 1, sp.getInt("mode", sp.getBoolean("geek", false) ? 1 : 0)));
         quake = Math.max(0, Math.min(2, sp.getInt("quake", 2)));
         frameT = sp.getInt("frameT", 0);
         frameR = sp.getInt("frameR", 0);
@@ -340,7 +364,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("carList", listText()).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("barCur", mode).putBoolean("barOn", bar).putBoolean("barAuto", barAuto).putInt("barOff", barOff).putInt("carousel", carousel).putString("barOrder", listText()).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);

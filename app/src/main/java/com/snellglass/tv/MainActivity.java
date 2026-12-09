@@ -154,7 +154,12 @@ public class MainActivity extends Activity {
                     android.util.Log.w("SnellGlass", "fakeleave " + e);
                 }
             }
-            if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
+            if (in.hasExtra("mode")) {     // 除錯：資訊列的類型（0＝關掉、4＝自動輪播）
+                int dm = in.getIntExtra("mode", 0);
+                conf.bar = dm != 0;
+                conf.barAuto = dm == 4;
+                if (dm != 0 && dm != 4) conf.mode = conf.barNext(dm, 0);
+            }
             if (in.hasExtra("updcheck")) Updater.debugCheck(this);   // 除錯：軟體更新只檢查與下載
             if (in.hasExtra("bind")) {     // 除錯：直接寫一條按鍵規則「鍵碼:short|long:動作」（動作留空＝刪除）
                 String[] b = in.getStringExtra("bind").split(":", 3);

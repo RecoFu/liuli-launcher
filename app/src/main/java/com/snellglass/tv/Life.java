@@ -24,7 +24,7 @@ final class Life {
     /** 92、95、98、超級柴油（元／公升）；null＝還沒抓到。 */
     volatile float[] oil;
     volatile String oilDate = "";
-    volatile boolean oilTried;
+    volatile boolean oilTried, leaveTried;
 
     /** 目前用電（萬瓩）；-1＝還沒抓到。 */
     volatile float load = -1f, util, peak, cap, resvRate;
@@ -94,6 +94,7 @@ final class Life {
                         leave = rows;
                     } catch (Throwable ignored) {
                     }
+                    leaveTried = true;
                     seq++;
                 }
                 if (due(powerAt, now, load >= 0f, 10 * 60_000L)) {
