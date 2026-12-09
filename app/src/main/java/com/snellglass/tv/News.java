@@ -130,6 +130,25 @@ final class News {
     private static final int PER = 6;
     private final Item[][] bySrc = new Item[SRC.length][];
     private final long[] at = new long[SRC.length];
+    /** 每家要幾則（預設 6，新聞頁往下按到底每次再加 6）；done＝那一家的 RSS 已經給到底了。 */
+    private final int[] want = new int[SRC.length];
+    private final boolean[] done = new boolean[SRC.length];
+    private static final int MAX = 60;
+
+    /** 這一家再多載 6 則；回傳 false＝已經到底（RSS 就只給這麼多）。 */
+    boolean more(int i) {
+        if (done[i] || want[i] >= MAX) return false;
+        want[i] = Math.max(PER, want[i]) + PER;
+        at[i] = 0;
+        synchronized (this) {
+            notifyAll();
+        }
+        return true;
+    }
+
+    boolean ended(int i) {
+        return done[i] || want[i] >= MAX;
+    }
     /** 各家輪流排：每家第一則、每家第二則…；null＝還沒抓到任何一則。 */
     volatile Item[] items;
     /** 每一家自己的那幾則（[來源][第幾則]，還沒抓到的是 null）；每次更新換一份新的陣列。 */
@@ -181,7 +200,9 @@ final class News {
                     final int k = i;
                     feedPool.execute(() -> {             // 各家同時抓：一家慢不會卡住後面的
                         try {
-                            Item[] a = parse(k, get(SRC[k].url));
+                            int w = Math.max(PER, want[k]);
+                            Item[] a = parse(k, get(SRC[k].url), w);
+                            done[k] = a.length < w;
                             if (a.length > 0) {
                                 bySrc[k] = a;
                                 mix();                   // 抓到一家就先排出來，不等全部
@@ -192,7 +213,9 @@ final class News {
                         }
                     });
                 }
-                Thread.sleep(2000);
+                synchronized (this) {
+                    wait(2000);
+                }
             } catch (InterruptedException e) {
                 return;
             } catch (Throwable ignored) {
@@ -209,11 +232,11 @@ final class News {
     }
 
     /** 一份 RSS／RDF／Atom（或 NHK World 的 JSON）→ 前幾則的標題與連結。 */
-    static Item[] parse(int src, String xml) throws Exception {
+    static Item[] parse(int src, String xml, int max) throws Exception {
         ArrayList<Item> out = new ArrayList<>();
         if (xml.startsWith("{")) {
             org.json.JSONArray a = new org.json.JSONObject(xml).getJSONArray("data");
-            for (int i = 0; i < a.length() && out.size() < PER; i++) {
+            for (int i = 0; i < a.length() && out.size() < max; i++) {
                 org.json.JSONObject o = a.getJSONObject(i);
                 String title = o.optString("title").trim(), url = o.optString("page_url");
                 org.json.JSONObject th = o.optJSONObject("thumbnails");
@@ -231,7 +254,7 @@ final class News {
         boolean atom = xml.contains("<entry");
         String open = atom ? "<entry" : "<item", close = atom ? "</entry>" : "</item>";
         int p = 0;
-        while (out.size() < PER) {
+        while (out.size() < max) {
             int a = xml.indexOf(open, p);
             if (a < 0) break;
             char nx = a + open.length() < xml.length() ? xml.charAt(a + open.length()) : ' ';
@@ -454,7 +477,7 @@ final class News {
             StringBuilder sb = new StringBuilder();
             char[] buf = new char[8192];
             int n;
-            while (sb.length() < 200_000 && (n = rd.read(buf)) > 0) sb.append(buf, 0, n);
+            while (sb.length() < 400_000 && (n = rd.read(buf)) > 0) sb.append(buf, 0, n);
             return sb.toString();
         } finally {
             c.disconnect();
@@ -467,7 +490,7 @@ final class News {
             Zh.load(ctx);
             for (int i = 0; i < SRC.length; i++) {
                 try {
-                    for (Item it : parse(i, get(SRC[i].url)))
+                    for (Item it : parse(i, get(SRC[i].url), PER))
                         android.util.Log.i("SnellNews", SRC[i].country + "・" + SRC[i].name + "（" + SRC[i].kind + "）" + it.title + " | " + it.link);
                 } catch (Throwable e) {
                     android.util.Log.i("SnellNews", SRC[i].name + " 失敗：" + e);
