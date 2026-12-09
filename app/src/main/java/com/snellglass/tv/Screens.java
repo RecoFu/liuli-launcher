@@ -93,6 +93,29 @@ final class Screens {
         boolean slides() {
             return false;
         }
+
+        /** 跟手滑動時動的是哪一層：0＝底（農民曆的月曆）、1＝跟著選取變的那一塊（天氣左邊那一天）。 */
+        int slideLayer() {
+            return 0;
+        }
+
+        /** 第 i 個選取框要不要跟著那一層一起滑。 */
+        boolean selSlides(int i) {
+            return true;
+        }
+
+        /** 往 dir 還有沒有下一頁；沒有的話拖起來變重、放開彈回去。 */
+        boolean canSlide(int dir) {
+            return true;
+        }
+
+        /** 從 (x, y) 開始的左右拖曳是不是「手指到哪選到哪」的一排（天氣的八個時段）。 */
+        boolean scrubs(float x, float y) {
+            return false;
+        }
+
+        void scrub(float x) {
+        }
     }
 
     static void set(float[] o, float x, float y, float w, float h, float rad) {
@@ -166,6 +189,7 @@ final class Screens {
             if (!slideHeld) return;
             slideHeld = false;
             int dir = dy < -48f || (dy < -10f && vel < -500f) ? 1 : dy > 48f || (dy > 10f && vel > 500f) ? -1 : 0;
+            if (dir != 0 && !full.canSlide(dir)) dir = 0;
             slide.v = vel;
             if (dir == 0) {
                 slide.to = 0f;
@@ -275,7 +299,8 @@ final class Screens {
             if (!slideHeld) slide.step(dt);
             if (slideWait) {
                 slideT += dt;
-                if ((shownFor[0] == full && shownSeq[0] > slideSeq) || slideT > 0.8f) {      // 新的一頁上傳好了：從另一邊滑進來
+                int k = full.slideLayer();
+                if ((shownFor[k] == full && shownSeq[k] > slideSeq) || slideT > 0.8f) {      // 新的一頁上傳好了：從另一邊滑進來
                     slideWait = false;
                     slide.snap(slideIn);
                     slide.to = 0f;
@@ -318,16 +343,17 @@ final class Screens {
         void draw(Full full, GlassRenderer r, float fo, float kick, float u) {
             float e = fo * fo * (3f - 2f * fo), a = e * readyA, oy = (1f - e) * 20f * u;
             float sl = slide.x * u, sa = a * Math.max(0f, 1f - Math.abs(slide.x) / 150f);
+            int sk = full.slideLayer();
             for (int i = 0; i < selN; i++) {
                 if (selTex[i] == null) continue;
                 // 布丁：順著移動的方向拉長、另一個方向變瘦
                 float kx = Math.min(0.22f, Math.abs(sx[i].v) * 0.00045f), ky = Math.min(0.22f, Math.abs(sy[i].v) * 0.00045f);
                 float w = selW[i] * (1f + kx - ky * 0.5f), hh = selH[i] * (1f + ky - kx * 0.5f);
-                r.sprite(selTex[i], sx[i].x * u + kick + (selW[i] - w) * 0.5f, sy[i].x * u + oy + sl + (selH[i] - hh) * 0.5f, w, hh, sa);
+                r.sprite(selTex[i], sx[i].x * u + kick + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (full.selSlides(i) ? sl : 0f) + (selH[i] - hh) * 0.5f, w, hh, full.selSlides(i) ? sa : a);
             }
             for (int i = 0; i < 2; i++) {
                 if (tex[i] == null || shownFor[i] != full || shownRect[i] == null) continue;
-                r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy + (i == 0 ? sl : 0f), tex[i].w, tex[i].h, i == 0 ? sa : a);
+                r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy + (i == sk ? sl : 0f), tex[i].w, tex[i].h, i == sk ? sa : a);
             }
         }
     }
@@ -429,6 +455,7 @@ final class Screens {
 
     static final class WeatherScreen extends Full {
         int day, slot;
+        private int days;
         private static final float X = 70f, LW = 500f, RX = 620f, RW = 280f;
 
         private static final class Snap {
@@ -452,7 +479,8 @@ final class Screens {
         Object snap(Launcher l) {
             Snap s = new Snap();
             s.n = l.now;
-            if (s.n != null && s.n.days > 0 && day >= s.n.days) day = s.n.days - 1;
+            days = s.n == null ? 0 : s.n.days;
+            if (days > 0 && day >= days) day = days - 1;
             s.day = day;
             s.slot = slot;
             s.online = l.online;
@@ -497,6 +525,41 @@ final class Screens {
             slot = ns;
             dirtyDetail = true;
             return true;
+        }
+
+        // 按住上下拖：左邊那一天的內容跟著手走，放開才換日（往上＝後一天，跟滾輪同方向）；右邊的日期列表不動，選取框自己移過去
+        @Override
+        boolean slides() {
+            return true;
+        }
+
+        @Override
+        int slideLayer() {
+            return 1;
+        }
+
+        @Override
+        boolean selSlides(int i) {
+            return i == 1;
+        }
+
+        @Override
+        boolean canSlide(int dir) {
+            return day + dir >= 0 && day + dir < days;
+        }
+
+        // 左右拖只在八個時段那一排有用：手指到哪一格就選哪一格
+        @Override
+        boolean scrubs(float x, float y) {
+            return days > 0 && x >= X && x < X + LW && y >= 344f && y <= 480f;
+        }
+
+        @Override
+        void scrub(float x) {
+            int s = Math.max(0, Math.min(7, (int) Math.floor((x - X) / (LW / 8f))));
+            if (s == slot) return;
+            slot = s;
+            dirtyDetail = true;
         }
 
         private static String dayName(int i, String iso, boolean full) {
