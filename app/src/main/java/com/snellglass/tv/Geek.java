@@ -34,17 +34,26 @@ import java.util.Locale;
  */
 final class Geek {
     static final float X = 48f, Y = 434f, W = 864f, H = 62f, GAP = 8f;
-    private static final float[] WEIGHT = {1.2f, 1f, 1f, 1.3f, 1.25f};
+    /** 五張卡片的寬度比例，每個模式照自己的內容分（每列加起來都是 5.75）：[0] 技術宅、[1] 金融圈、[2] 氣象通。 */
+    private static final float[][] WEIGHT = {
+            {1.2f, 1f, 1f, 1.3f, 1.25f},          // CPU、GPU、記憶體、網路、系統
+            {1.05f, 0.9f, 1f, 1.8f, 1f},          // 加權、台指期、匯率＋美股、開收盤＋除息（要列好幾檔，最寬）、加密貨幣
+            {1.2f, 0.85f, 1f, 1f, 1.7f}};         // 降雨、紫外線、日出日落、體感、特報（整句文字，最寬）
 
-    /** 第 [i] 張卡片在儀表列裡的左緣與寬度（dp）。 */
-    static float cardX(int i) {
+    private static float[] weight(int mode) {
+        return WEIGHT[mode == FINANCE ? 1 : mode == WEATHER ? 2 : 0];
+    }
+
+    /** [mode] 模式下第 [i] 張卡片在儀表列裡的左緣與寬度（dp）。 */
+    static float cardX(int mode, int i) {
+        float[] w = weight(mode);
         float unit = (W - GAP * 4f) / 5.75f, x = 0f;
-        for (int k = 0; k < i; k++) x += unit * WEIGHT[k] + GAP;
+        for (int k = 0; k < i; k++) x += unit * w[k] + GAP;
         return x;
     }
 
-    static float cardW(int i) {
-        return (W - GAP * 4f) / 5.75f * WEIGHT[i];
+    static float cardW(int mode, int i) {
+        return (W - GAP * 4f) / 5.75f * weight(mode)[i];
     }
     private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF, FAINT = 0x99FFFFFF, GOLD = 0xFFFFD99A;
     private static final int N = 60;
@@ -157,7 +166,7 @@ final class Geek {
                 if (m == FINANCE) fin.touch();
                 Weather.Now w = wx;
                 long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L
-                        + (m == WEATHER && alertRoll ? System.currentTimeMillis() / ROLL_MS * 13L : 0L);
+                        + ((m == WEATHER && alertRoll) || (m == FINANCE && divRoll) ? System.currentTimeMillis() / ROLL_MS * 13L : 0L);
                 if (key == infoKey && !fresh) continue;
                 infoKey = key;
                 if (m == WEATHER) paintWeather(w);
@@ -391,8 +400,8 @@ final class Geek {
         else b.eraseColor(0);
         c = new Canvas(b);
         for (int i = 0; i < 5; i++) {
-            cx[i] = cardX(i);
-            cw[i] = cardW(i);
+            cx[i] = cardX(painting, i);
+            cw[i] = cardW(painting, i);
         }
         return b;
     }
@@ -502,13 +511,34 @@ final class Geek {
         // 4. 開收盤倒數與除息
         long[] tw = session(java.util.TimeZone.getTimeZone("Asia/Taipei"), 9 * 60, 13 * 60 + 30, true);
         long[] us = session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60, false);
-        String[] dv = fin.exDiv;
+        // 右半邊輪流列「除息」和「公開申購」：一次三筆，超過三筆每 3.5 秒往下捲一筆；兩種都有就一頁一頁換
+        String[] dv0 = fin.exDiv, sb0 = fin.subs;
+        int nd = dv0 == null ? 0 : dv0.length, nsb = sb0 == null ? 0 : sb0.length;
+        int wd = nd == 0 ? 0 : nd <= 3 ? (nsb > 0 ? 2 : 1) : nd, ws = nsb == 0 ? 0 : nsb <= 3 ? (nd > 0 ? 2 : 1) : nsb;
+        divRoll = wd + ws > 1;
+        int tick = divRoll ? (int) (System.currentTimeMillis() / ROLL_MS % (wd + ws)) : 0;
+        boolean subPage = wd == 0 || tick >= wd;
+        String[] dv = subPage ? sb0 : dv0;
         boolean hasDv = dv != null && dv.length > 0;
         // 抬頭直接寫現在開著還是休市；大字是「還有多久」，數字大、單位小，後面接「後開盤／後收盤」
         float hx = cx[3] + 10f + t("台股", cx[3] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
         t(tw[0] == 1 ? "開盤中" : "休市", hx + 6f, 6.5f, 9f, 0, tw[0] == 1 ? GOLD : FAINT, Paint.Align.LEFT, 0f);
-        // 最近一筆除息放右上角，前面標明「除息」
-        if (hasDv) t("除息 " + dv[0] + " 元", cx[3] + cw[3] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[3] - (hx - cx[3]) - 38f);
+        // 右半邊列除息：一次三檔（日期、名稱、現金股利），超過三檔每 3.5 秒往下捲一檔、循環
+        final float dvW = 122f;
+        if (hasDv) {
+            float rx = cx[3] + cw[3] - 10f;
+            t((subPage ? "公開申購" : "除息") + (dv.length > 1 ? "・共 " + dv.length + " 檔" : ""), rx, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+            int off = dv.length > 3 ? (subPage ? tick - wd : tick) % dv.length : 0;
+            for (int k = 0; k < Math.min(3, dv.length); k++) {
+                // 「12/10 台積電 7.00」：金額靠右寫完整，日期和名稱排在它左邊，太長就截名稱；沒公布金額的只寫日期和名稱
+                String d = dv[(off + k) % dv.length];
+                int sp = d.lastIndexOf(' ');
+                boolean amt = sp > 0 && sp < d.length() - 1 && d.substring(sp + 1).matches("[0-9.]+");
+                float y = 20.5f + k * 12.5f, aw = (amt ? t(d.substring(sp + 1) + " 元", rx, y, 9.5f, 1, SOFT, Paint.Align.RIGHT, 0f)
+                        : t("未公布", rx, y, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f)) + 5f;
+                t(amt ? d.substring(0, sp) : d, rx - aw, y, 9.5f, 0, k == 0 ? SOFT : FAINT, Paint.Align.RIGHT, dvW - aw);
+            }
+        }
         float px = cx[3] + 10f;
         long mins = tw[1];
         if (mins >= 48 * 60) {
@@ -523,15 +553,15 @@ final class Geek {
             px += t("分", px, 30f, 10f, 0, SOFT, Paint.Align.LEFT, 0f) + 3f;
         }
         t(tw[0] == 1 ? "後收盤" : "後開盤", px + 2f, 30f, 10f, 0, FAINT, Paint.Align.LEFT, 0f);
-        line("美股 " + words(us[1]) + (us[0] == 1 ? "後收盤" : "後開盤"), 3, us[0] == 1 ? SOFT : FAINT, 0f);
+        line("美股 " + words(us[1]) + (us[0] == 1 ? "後收盤" : "後開盤"), 3, us[0] == 1 ? SOFT : FAINT, hasDv ? dvW + 6f : 0f);
         // 5. 加密貨幣
         q = fin.btc;
-        head(cx[4], cw[4], "比特幣", "24 小時", q == null ? "—" : String.format(Locale.US, "%,.0f", q.last), "USD", false);
+        float br = head(cx[4], cw[4], "比特幣", "USD・24 小時", q == null ? "—" : String.format(Locale.US, "%,.0f", q.last), "", false);
         if (q == null) line(wait(fin.slowTried), 4, FAINT, 0f);
         else line(sgn(q.pct(), 2) + "%", 4, tone(q.diff()), 0f);
         Finance.Q e = fin.eth;
         if (e != null) {
-            t("以太幣 " + String.format(Locale.US, "%,.0f", e.last), cx[4] + cw[4] - 10f, 34f, 9.5f, 0, SOFT, Paint.Align.RIGHT, 0f);
+            t("以太幣 " + String.format(Locale.US, "%,.0f", e.last), cx[4] + cw[4] - 10f, 34f, 9.5f, 0, SOFT, Paint.Align.RIGHT, Math.max(24f, cx[4] + cw[4] - 14f - br));
             t(sgn(e.pct(), 2) + "%", cx[4] + cw[4] - 10f, 45f, 9.5f, 1, tone(e.diff()), Paint.Align.RIGHT, 0f);
         }
         commit(b);
@@ -574,6 +604,8 @@ final class Geek {
     private final java.util.ArrayList<Boolean> alHead = new java.util.ArrayList<>();
     /** 特報超過兩行：資訊列要每 3.5 秒重畫一次來捲動。 */
     private volatile boolean alertRoll;
+    /** 除息超過三檔：金融圈那一列也要每 3.5 秒重畫來捲動。 */
+    private volatile boolean divRoll;
 
     private void paintWeather(Weather.Now w) {
         Bitmap b = begin();

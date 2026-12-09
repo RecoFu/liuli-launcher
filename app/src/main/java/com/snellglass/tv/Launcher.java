@@ -2296,13 +2296,15 @@ final class Launcher {
         round(rocketG, rocketI, al);
         icon(rocketTex, rocketI, al);
         if (barA > 0.003f && geekTex != null) {
-            if (geekMask == null || geekMask.epoch != r.epoch) {
+            if (geekMask == null || geekMask.epoch != r.epoch || geekMaskMode != barTexMode) {      // 每個模式的卡片寬度不一樣
+                r.free(geekMask);
+                geekMaskMode = barTexMode;
                 Bitmap gb = Bitmap.createBitmap(Math.round(Geek.W * u), Math.round(Geek.H * u), Bitmap.Config.ARGB_8888);
                 Canvas gc = new Canvas(gb);
                 Paint gp = new Paint(Paint.ANTI_ALIAS_FLAG);
                 android.graphics.RectF gr = new android.graphics.RectF();
                 for (int i = 0; i < 5; i++) {
-                    gr.set(Geek.cardX(i) * u + u * 0.6f, u * 0.6f, (Geek.cardX(i) + Geek.cardW(i)) * u - u * 0.6f, Geek.H * u - u * 0.6f);
+                    gr.set(Geek.cardX(barTexMode, i) * u + u * 0.6f, u * 0.6f, (Geek.cardX(barTexMode, i) + Geek.cardW(barTexMode, i)) * u - u * 0.6f, Geek.H * u - u * 0.6f);
                     gp.setStyle(Paint.Style.FILL);
                     gp.setColor(MASK_FILL);
                     gc.drawRoundRect(gr, 16f * u, 16f * u, gp);
@@ -2436,6 +2438,7 @@ final class Launcher {
     // 霧面貼片的遮罩顏色：不透明，紅色＝白霧的量（內部 18%、邊線 31%）
     private static final int MASK_FILL = 0xFF2E2E2E, MASK_RIM = 0xFF505050;
     private GlassRenderer.Tex geekMask;
+    private int geekMaskMode;
 
     /** 霧面貼片（dp）：沒選中的膠囊、圓鈕、技術宅卡片共用的材質，跟「按鈕」那組玻璃的霧面設定。 */
     private void frost(GlassRenderer.Tex mask, float x, float y, float w, float h, float a) {

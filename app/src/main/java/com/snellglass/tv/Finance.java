@@ -49,6 +49,8 @@ final class Finance {
     volatile String txName = "";
     /** 權值股與大型 ETF 接下來的除息（每筆一行）；null＝還沒抓到。 */
     volatile String[] exDiv;
+    /** 公開申購（抽籤）：還沒截止的，每筆「12/16–18 名稱 承銷價」；來源是證交所的抽籤日程表。 */
+    volatile String[] subs;
 
     private static final HashSet<String> HEAVY = new HashSet<>(Arrays.asList("2330", "2317", "2454", "2308", "2382", "2881", "2882", "2891",
             "2412", "3711", "2303", "2886", "2884", "1301", "1303", "2002", "0050", "0056", "00878", "00919", "006208", "00929"));
@@ -163,6 +165,10 @@ final class Finance {
                         exDiv = dividends(http("https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL", null), c);
                     } catch (Throwable ignored) {
                     }
+                    try {
+                        subs = subscriptions(http("https://www.twse.com.tw/rwd/zh/announcement/publicForm?response=json", null), c);
+                    } catch (Throwable ignored) {
+                    }
                     seq++;
                 }
             } catch (InterruptedException e) {
@@ -250,6 +256,43 @@ final class Finance {
             int k = 0;
             while (k < keys.size() && keys.get(k) <= d) k++;
             keys.add(k, d);
+            out.add(k, s);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /** 抽籤日程表 → 申購還沒截止的那幾筆，照申購開始日排。欄位照表頭的名字找，不靠固定位置。 */
+    static String[] subscriptions(String json, Calendar today) throws Exception {
+        JSONObject j = new JSONObject(json);
+        JSONArray f = j.getJSONArray("fields"), a = j.getJSONArray("data");
+        int iName = -1, iFrom = -1, iTo = -1, iPrice = -1;
+        for (int i = 0; i < f.length(); i++) {
+            String n = f.getString(i).trim();
+            if (n.equals("證券名稱")) iName = i;
+            else if (n.equals("申購開始日")) iFrom = i;
+            else if (n.equals("申購結束日")) iTo = i;
+            else if (n.equals("承銷價(元)")) iPrice = i;
+        }
+        if (iName < 0 || iFrom < 0 || iTo < 0 || iPrice < 0) return new String[0];
+        int t = (today.get(Calendar.YEAR) - 1911) * 10000 + (today.get(Calendar.MONTH) + 1) * 100 + today.get(Calendar.DAY_OF_MONTH);
+        ArrayList<String> out = new ArrayList<>();
+        ArrayList<Integer> keys = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONArray r = a.getJSONArray(i);
+            int from, to;
+            try {
+                from = Integer.parseInt(r.getString(iFrom).replace("/", "").trim());
+                to = Integer.parseInt(r.getString(iTo).replace("/", "").trim());
+            } catch (Exception e) {
+                continue;
+            }
+            if (to < t) continue;
+            double price = num(r.getString(iPrice));
+            String s = from / 100 % 100 + "/" + from % 100 + "–" + (to / 100 % 100 == from / 100 % 100 ? "" : to / 100 % 100 + "/") + to % 100 + " " + r.getString(iName).trim()
+                    + (Double.isNaN(price) ? "" : " " + (price == Math.rint(price) ? String.valueOf((long) price) : String.valueOf(price)));
+            int k = 0;
+            while (k < keys.size() && keys.get(k) <= from) k++;
+            keys.add(k, from);
             out.add(k, s);
         }
         return out.toArray(new String[0]);
