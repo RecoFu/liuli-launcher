@@ -56,7 +56,7 @@ final class Pages {
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
-        return 4;       // 20 秒
+        return 2;       // 5 秒
     }
 
     // ---------------------------------------------------------------- 螢幕小時鐘

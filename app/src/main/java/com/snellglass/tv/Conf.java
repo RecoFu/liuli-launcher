@@ -171,7 +171,7 @@ final class Conf {
     static final String[] MODES = {"正常人模式", "技術宅模式", "金融圈模式", "氣象通模式", "輪播模式"};
     /** 輪播模式：技術宅 → 金融圈 → 氣象通，每幾秒換下一個。 */
     static final int CAROUSEL = 4;
-    int carousel = 20;
+    int carousel = 5;
     // 背景隨機：每次冷啟動從 pool 裡換一個
     boolean bgRandom;
     final Set<Integer> pool = new HashSet<>();
