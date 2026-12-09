@@ -506,7 +506,7 @@ final class Pages {
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
                 : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "sourcepick".equals(name) ? sourcePick() : "clock".equals(name) ? clock()
                 : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
-                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "leave".equals(name) ? leave() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
+                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "system".equals(name) ? system() : "leave".equals(name) ? leave() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */

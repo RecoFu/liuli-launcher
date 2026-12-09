@@ -61,7 +61,7 @@ final class Arts {
     }
 
     private static boolean due(long at, long now, boolean ok, long every) {
-        return at == 0 || now - at > (ok ? every : 5 * 60_000L);
+        return at == 0 || now - at > (ok ? every : 60_000L);         // 沒抓到：一分鐘後再試
     }
 
     private void loop() {
@@ -88,6 +88,7 @@ final class Arts {
                     int[] ids = {17, 1, 2, 3, 5, 4};
                     String[] kinds = {"演唱會", "音樂", "戲劇", "舞蹈", "獨立音樂", "親子"};
                     for (int i = 0; i < ids.length; i++) {
+                        Thread.sleep(700);             // 同一台伺服器連抓七份，中間隔一下
                         try {
                             all.addAll(culture(ids[i], kinds[i]));
                         } catch (Throwable e) {

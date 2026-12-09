@@ -1139,6 +1139,7 @@ final class Launcher {
         }
         if (what == 1) {
             if (ptrHit) click();
+            else if (barA > 0.5f && x >= Geek.X && x <= Geek.X + Geek.W && y >= Geek.Y && y <= Geek.Y + Geek.H) openBar();      // 點資訊列的卡片：開那個模式的頁面
             else if (y > 470f) openDrawer();          // 底下的「所有 App」
         }
     }
@@ -1250,6 +1251,15 @@ final class Launcher {
             gridSel = Math.min(n - 1, gridSel + COLS);
         }
         focusChanged(dx, dy);
+    }
+
+    /** 資訊列對應的頁面：藝文咖→藝文頁、氣象通→天氣頁、技術宅→系統資訊、生活通→災防假（生活頁做好之前先接這一頁）。金融圈還沒有頁面。 */
+    private void openBar() {
+        int m = barTexMode;
+        if (m == Geek.ARTS) openFull(artsScreen);
+        else if (m == Geek.WEATHER) openFull(wxScreen);
+        else if (m == Geek.GEEK) open(pages.byName("system"));
+        else if (m == Geek.LIFE) open(pages.byName("leave"));
     }
 
     private void openDrawer() {
