@@ -116,6 +116,11 @@ final class Screens {
 
         void scrub(float x) {
         }
+
+        /** 從 (x, y) 開始的左右拖曳是不是「每滑一段換一格」（天氣上半那一塊：換前後時段）。 */
+        boolean hsteps(float x, float y) {
+            return false;
+        }
     }
 
     static void set(float[] o, float x, float y, float w, float h, float rad) {
@@ -552,6 +557,12 @@ final class Screens {
         @Override
         boolean scrubs(float x, float y) {
             return days > 0 && x >= X && x < X + LW && y >= 344f && y <= 480f;
+        }
+
+        // 上半那一塊（大溫度、各項數值）左右拖：每滑一段換前／後一個時段，往左＝後面的時段
+        @Override
+        boolean hsteps(float x, float y) {
+            return days > 0 && x >= X - 10f && x <= X + LW + 20f && y >= 30f && y < 344f;
         }
 
         @Override

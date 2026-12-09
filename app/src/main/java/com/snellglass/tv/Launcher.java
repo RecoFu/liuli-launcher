@@ -791,7 +791,7 @@ final class Launcher {
     private float downX, downY, downT, lastX, lastY, velX, velY, dragBase, dragAcc;
     private long lastNs;
     private int dragKind, dragBaseI;
-    private boolean dragScrub;
+    private boolean dragScrub, dragStep;
     private static final int DG_NONE = 0, DG_DOCK = 1, DG_GRID = 2, DG_PANEL = 3, DG_FULL = 4, DG_MOVE = 5, DG_SRC = 6;
     private final Txt backTxt = new Txt(14f, 0, "‹  返回");
     private GlassRenderer.Tex backTex;
@@ -877,6 +877,7 @@ final class Launcher {
         } else if (full != null) {
             dragKind = DG_FULL;
             dragScrub = horiz && full.scrubs(downX, downY);
+            dragStep = horiz && !dragScrub && full.hsteps(downX, downY);
         } else if (!stack.isEmpty()) {
             Page p = stack.get(stack.size() - 1);
             if (downX >= PX && downX <= PX + PW && downY >= PY && downY <= PY + PH) {
@@ -941,6 +942,14 @@ final class Launcher {
             if (full == null) return;
             if (dragScrub) {                     // 天氣的時段那一排：手指到哪選到哪
                 full.scrub(x);
+                return;
+            }
+            if (dragStep) {                      // 天氣上半那一塊：每滑 64dp 換一個時段
+                int n = (int) ((-dx - dragAcc) / 64f);
+                if (n != 0) {
+                    dragAcc += n * 64f;
+                    for (int i = 0; i < Math.abs(n); i++) full.swipe(Integer.signum(n), 0);
+                }
                 return;
             }
             if (full.slides()) {                 // 農民曆換月、天氣換日：內容跟著手指上下走，放開才換
