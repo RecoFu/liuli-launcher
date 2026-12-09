@@ -168,12 +168,15 @@ final class Finance {
                         Q bh = yahoo("BTC-USD"), b0 = coin(j.getJSONObject("bitcoin"));
                         if (b0 != null && bh != null) b0.h = bh.h;
                         btc = b0;
-                        eth = coin(j.getJSONObject("ethereum"));
+                        Q eh = yahoo("ETH-USD"), e0 = coin(j.getJSONObject("ethereum"));
+                        if (e0 != null && eh != null) e0.h = eh.h;
+                        eth = e0;
                     } catch (Throwable ignored) {
                     }
                     slowTried = true;
                     seq++;
                 }
+                if (SystemClock.uptimeMillis() - extraTouched < 8000) extras(now);
                 if (divAt == 0 || now - divAt > (exDiv == null ? 10 * 60_000L : 6 * 3600_000L)) {
                     divAt = now;
                     try {
@@ -203,8 +206,14 @@ final class Finance {
 
     /** 加權指數：z 最新、y 昨收、m 累計成交金額（十萬元）。 */
     private void index() throws Exception {
-        JSONObject o = new JSONObject(http("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw&json=1&delay=0", null))
-                .getJSONArray("msgArray").getJSONObject(0);
+        JSONArray arr = new JSONObject(http("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw%7Ctse_2330.tw&json=1&delay=0", null))
+                .getJSONArray("msgArray");
+        if (arr.length() > 1) {
+            JSONObject s2 = arr.getJSONObject(1);
+            double z2 = num(s2.optString("z")), y2 = num(s2.optString("y"));
+            if (!Double.isNaN(z2) || !Double.isNaN(y2)) tsmc = Double.isNaN(z2) ? y2 : z2;
+        }
+        JSONObject o = arr.getJSONObject(0);
         double z = num(o.optString("z")), y = num(o.optString("y")), m = num(o.optString("m"));
         if (!Double.isNaN(z) && !Double.isNaN(y)) {
             taiex = new Q(z, y);
@@ -249,6 +258,148 @@ final class Finance {
                 return;
             }
         }
+    }
+
+    // 比較長的區間（近 5 日、1 個月…）：詳細頁選到才抓，抓過的留 15 分鐘
+    private final java.util.concurrent.ConcurrentHashMap<String, float[]> ranges = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> rangeAt = new java.util.concurrent.ConcurrentHashMap<>();
+
+    float[] range(final String sym, final String rg) {
+        final String key = sym + "|" + rg;
+        float[] v = ranges.get(key);
+        Long at = rangeAt.get(key);
+        long now = SystemClock.elapsedRealtime();
+        if (at == null || now - at > (v == null ? 30_000L : 15 * 60_000L)) {
+            rangeAt.put(key, now);
+            Thread th = new Thread(() -> {
+                try {
+                    JSONObject r = new JSONObject(http("https://query1.finance.yahoo.com/v8/finance/chart/" + sym + "?interval=" + ("5d".equals(rg) ? "30m" : "1d") + "&range=" + rg, null))
+                            .getJSONObject("chart").getJSONArray("result").getJSONObject(0);
+                    float[] h = closes(r);
+                    if (h != null) {
+                        ranges.put(key, h);
+                        seq++;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, "fin-range");
+            th.setDaemon(true);
+            th.start();
+        }
+        return v;
+    }
+
+    private static float[] closes(JSONObject r) throws Exception {
+        JSONArray cl = r.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0).getJSONArray("close");
+        float[] h = new float[cl.length()];
+        int n = 0;
+        for (int i = 0; i < cl.length(); i++) {
+            double v = cl.optDouble(i);
+            if (!Double.isNaN(v) && v > 0) h[n++] = (float) v;
+        }
+        return n >= 2 ? Arrays.copyOf(h, n) : null;
+    }
+
+    // ---- 關聯數據：金融圈的詳細頁開著才抓（三大法人、類股、成交量排行、相關的國際行情、加密貨幣情緒）
+    volatile long extraTouched;
+    /** 三大法人買賣超（億元）：外資、投信、自營商、合計；null＝還沒有。 */
+    volatile double[] inst;
+    volatile String instDate = "";
+    /** 類股指數照漲跌幅排好（大到小）：{名稱, 漲跌幅%}。 */
+    volatile String[][] sectors;
+    /** 成交量前幾名：{名稱, 收盤, 漲跌}。 */
+    volatile String[][] active;
+    volatile Q sox, tnx, dxy, gold, oil, jpy, eur, cny;
+    /** 台積電現股（算 ADR 折溢價用）；沒有是 -1。 */
+    volatile double tsmc = -1;
+    /** 加密貨幣恐懼與貪婪指數 0–100（-1＝沒有）、比特幣市佔 %、整體市值（兆美元）。 */
+    volatile int fng = -1;
+    volatile double btcDom = -1, capUsd = -1;
+    private long extraAt, worldAt;
+
+    void extra() {
+        extraTouched = SystemClock.uptimeMillis();
+    }
+
+    private static double amount(String s) {
+        try {
+            return Double.parseDouble(s.replace(",", "").trim()) / 1e8;
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private void extras(long now) {
+        if (worldAt == 0 || now - worldAt > 120_000L) {
+            worldAt = now;
+            Q q;
+            if ((q = yahoo("%5ESOX")) != null) sox = q;
+            if ((q = yahoo("%5ETNX")) != null) tnx = q;
+            if ((q = yahoo("DX-Y.NYB")) != null) dxy = q;
+            if ((q = yahoo("GC=F")) != null) gold = q;
+            if ((q = yahoo("CL=F")) != null) oil = q;
+            if ((q = yahoo("JPYTWD=X")) != null) jpy = q;
+            if ((q = yahoo("EURTWD=X")) != null) eur = q;
+            if ((q = yahoo("CNYTWD=X")) != null) cny = q;
+            seq++;
+        }
+        if (extraAt != 0 && now - extraAt < (inst == null ? 60_000L : 10 * 60_000L)) return;
+        extraAt = now;
+        try {
+            JSONObject o = new JSONObject(http("https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json", null));
+            JSONArray a = o.getJSONArray("data");
+            double[] v = new double[4];
+            for (int i = 0; i < a.length(); i++) {
+                JSONArray r = a.getJSONArray(i);
+                String n = r.getString(0);
+                double net = amount(r.getString(3));
+                if (n.startsWith("外資")) v[0] += net;
+                else if (n.startsWith("投信")) v[1] += net;
+                else if (n.startsWith("自營商")) v[2] += net;
+                else if (n.startsWith("合計")) v[3] = net;
+            }
+            String d = o.optString("date");
+            instDate = d.length() == 8 ? Integer.parseInt(d.substring(4, 6)) + "/" + Integer.parseInt(d.substring(6)) : "";
+            inst = v;
+        } catch (Throwable ignored) {
+        }
+        try {
+            JSONArray a = new JSONArray(http("https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX", null));
+            java.util.ArrayList<String[]> l = new java.util.ArrayList<>();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                String n = o.optString("指數");
+                if (!n.endsWith("類指數")) continue;
+                double p = num(o.optString("漲跌百分比"));
+                if (Double.isNaN(p)) continue;
+                if ("-".equals(o.optString("漲跌"))) p = -p;
+                l.add(new String[]{n.substring(0, n.length() - 3), String.valueOf(p)});
+            }
+            java.util.Collections.sort(l, (x, y) -> Double.compare(Double.parseDouble(y[1]), Double.parseDouble(x[1])));
+            if (!l.isEmpty()) sectors = l.toArray(new String[0][]);
+        } catch (Throwable ignored) {
+        }
+        try {
+            JSONArray a = new JSONArray(http("https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX20", null));
+            String[][] v = new String[Math.min(10, a.length())][];
+            for (int i = 0; i < v.length; i++) {
+                JSONObject o = a.getJSONObject(i);
+                v[i] = new String[]{o.optString("Name").trim(), o.optString("ClosingPrice"), ("-".equals(o.optString("Dir")) ? "−" : "+") + o.optString("Change")};
+            }
+            if (v.length > 0) active = v;
+        } catch (Throwable ignored) {
+        }
+        try {
+            fng = Integer.parseInt(new JSONObject(http("https://api.alternative.me/fng/?limit=1", null)).getJSONArray("data").getJSONObject(0).getString("value"));
+        } catch (Throwable ignored) {
+        }
+        try {
+            JSONObject d = new JSONObject(http("https://api.coingecko.com/api/v3/global", null)).getJSONObject("data");
+            btcDom = d.getJSONObject("market_cap_percentage").optDouble("btc", -1);
+            capUsd = d.getJSONObject("total_market_cap").optDouble("usd", -1) / 1e12;
+        } catch (Throwable ignored) {
+        }
+        seq++;
     }
 
     private static Q yahoo(String sym) {

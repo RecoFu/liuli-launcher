@@ -573,6 +573,12 @@ final class Launcher {
     final Screens.CalendarScreen calScreen = new Screens.CalendarScreen();
     final Screens.NewsScreen newsScreen = new Screens.NewsScreen();
     final Screens.ArtsScreen artsScreen = new Screens.ArtsScreen();
+    final Screens.PanelScreen panelScreen = new Screens.PanelScreen();
+    private float panelT;
+
+    Geek geek() {
+        return geek;
+    }
     private final Spring fullS = new Spring(300f, 1f);
     private final GlassRenderer.Glass fullG = new GlassRenderer.Glass(Conf.DRAWER, 40000);
     private final Screens.Host host = new Screens.Host();
@@ -1172,7 +1178,11 @@ final class Launcher {
                 zone = BAR;
                 if (x < Geek.X) barTurn(-1);
                 else if (x > Geek.X + Geek.W) barTurn(1);
-                else openBar();
+                else {
+                    int card = 0;
+                    for (int i = 0; i < barN; i++) if (x - Geek.X >= barX[i] - 4f) card = i;
+                    openBar(card);
+                }
             }
             else if (y > 470f) openDrawer();          // 底下的「所有 App」
         }
@@ -1306,13 +1316,25 @@ final class Launcher {
         focusChanged(dx, dy);
     }
 
-    /** 資訊列對應的頁面：藝文咖→藝文頁、氣象通→天氣頁、技術宅→系統資訊、生活通→災防假（生活頁做好之前先接這一頁）。金融圈還沒有頁面。 */
+    /** 資訊列的詳細頁：每個類型都是同一套全頁版面（上排分頁＝小工具，左右換分頁、上下選項目）。氣象通用天氣頁，藝文咖用藝文頁。 */
     private void openBar() {
+        openBar(-1);
+    }
+
+    /** card：點的是第幾張卡（-1＝遙控器按確定，停在上次看的分頁）。 */
+    private void openBar(int card) {
         int m = barTexMode;
-        if (m == Geek.ARTS) openFull(artsScreen);
-        else if (m == Geek.WEATHER) openFull(wxScreen);
-        else if (m == Geek.GEEK) open(pages.byName("system"));
-        else if (m == Geek.LIFE) open(pages.byName("leave"));
+        if (m == Geek.ARTS) {
+            if (card >= 0 && card < 4) artsScreen.cat = card;
+            openFull(artsScreen);
+        } else if (m == Geek.WEATHER) openFull(wxScreen);
+        else if (m == Geek.GEEK || m == Geek.FINANCE || m == Geek.LIFE) {
+            if (panelScreen.type != m) panelScreen.tab = 0;
+            panelScreen.type = m;
+            // 生活通有縣市宣布災防假時，發票那張卡讓位：後面的卡往前遞補了一格
+            if (card >= 0) panelScreen.tab = m == Geek.LIFE && barN == 4 && card >= 3 ? card + 1 : card;
+            openFull(panelScreen);
+        }
     }
 
     private void openDrawer() {
@@ -1954,6 +1976,7 @@ final class Launcher {
             geek.bgDiv = r.bgDiv;
             geek.gpuName = r.gpuName() == null ? "" : r.gpuName();
             geek.hold = busy || geekHold > 0f;
+            geek.probe = full == panelScreen && panelScreen.type == Geek.GEEK;
             geek.touch();
             if (geek.seq != geekSeq) {
                 synchronized (geek.lock) {
@@ -1989,6 +2012,14 @@ final class Launcher {
                 arts.lon = Weather.LON[ci];
                 arts.cityName = Weather.NAMES[ci];
                 arts.touch();
+            }
+        }
+        // 資訊列的詳細頁開著：數字會變，技術宅每秒重畫一次、其他每 5 秒
+        if (full == panelScreen) {
+            panelT += dt;
+            if (panelT >= (panelScreen.type == Geek.GEEK ? 1f : 5f)) {
+                panelT = 0f;
+                panelScreen.stale = true;
             }
         }
         // 藝文頁開著：資料照設定的縣市抓；有新的一批、或配圖抓好了就重畫
@@ -2294,6 +2325,16 @@ final class Launcher {
     private java.nio.ShortBuffer coldI;
     private static final int COLD_SEG = 48;
     private boolean coldDone;
+
+    /** 除錯：直接開資訊列的詳細頁。 */
+    void dbgPanel(int type, int tab, int row) {
+        if (full != null) closeFull();
+        panelScreen.type = type;
+        panelScreen.tab = tab;
+        openFull(panelScreen);
+        panelScreen.row = row;
+        panelScreen.all();
+    }
 
     /** 除錯：重播一次冷啟動的擴散。 */
     void coldAgain() {

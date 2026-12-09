@@ -1678,4 +1678,837 @@ final class Screens {
             return y + lh;
         }
     }
+    // ------------------------------------------------------------------ 資訊列的詳細頁（技術宅、金融圈、生活通共用一套）
+
+    /**
+     * 版面跟藝文頁、新聞頁同一套：最上面一排分頁（跟資訊列的小工具同名、同順序），左邊一列項目，右邊是選到那一項的詳細內容（大字、圖表、數據）。
+     * 左右＝換分頁；上下＝換這一頁裡的項目；確定＝那一項有事可做才有作用（右下角會寫明）。
+     * 每個類型只負責「列出分頁和項目」（finance／geek／life），畫法全部共用。
+     */
+    static final class PanelScreen extends Full {
+        int type, tab, row;
+        private int top;
+        private final int[] pos = new int[8];
+        private volatile String note = "";
+        private Tab[] tabs = new Tab[0];
+        private static final float AX = 200f, LX = 56f, LW = 344f, LY = 114f, RH = 46f, PX = 440f, PW = 464f, PY = 114f, PH = 388f;
+        private static final int VIS = 8;
+        static final int UP = 0xFFFF7A7A, DOWN = 0xFF6FD79A;
+
+        static final class Det {
+            String title = "", big = "", unit = "", line = "", cap = "", text = "", hint = "";
+            int lineCol = SOFT, ccol = WHITE;
+            /** graph＝這一項有圖表（資料還沒來也留位置）。 */
+            boolean graph;
+            float[] chart;
+            double base;
+            float lo = Float.NaN, hi, gauge = -1f;
+            final java.util.ArrayList<String[]> stats = new java.util.ArrayList<>();
+
+            Det st(String k, String v) {
+                if (v != null && !v.isEmpty()) stats.add(new String[]{k, v});
+                return this;
+            }
+
+            Det plot(float[] h, float lo, float hi, String cap) {
+                graph = true;
+                chart = h;
+                this.lo = lo;
+                this.hi = hi;
+                this.cap = cap;
+                return this;
+            }
+        }
+
+        static final class Row {
+            String label = "", sub = "", value = "";
+            int vcol = SOFT;
+            final Det d = new Det();
+            Runnable ok;
+        }
+
+        static final class Tab {
+            final String name, from;
+            final java.util.ArrayList<Row> rows = new java.util.ArrayList<>();
+
+            Tab(String name, String from) {
+                this.name = name;
+                this.from = from;
+            }
+
+            Row add(String label, String sub, String value, int vcol) {
+                Row r = new Row();
+                r.label = label;
+                r.sub = sub == null ? "" : sub;
+                r.value = value == null ? "" : value;
+                r.vcol = vcol;
+                r.d.title = label;
+                rows.add(r);
+                return r;
+            }
+        }
+
+        private static final class Snap {
+            Tab[] tabs;
+            int tab, row, top, type;
+        }
+
+        @Override
+        void open(Launcher l) {
+            row = top = 0;
+            java.util.Arrays.fill(pos, 0);
+            note = "";
+            all();
+        }
+
+        private int count() {
+            return tab < tabs.length ? tabs[tab].rows.size() : 0;
+        }
+
+        @Override
+        Object snap(Launcher l) {
+            tabs = type == Geek.FINANCE ? finance(l) : type == Geek.LIFE ? life(l) : geek(l);
+            tab = Math.max(0, Math.min(tabs.length - 1, tab));
+            row = Math.max(0, Math.min(Math.max(0, count() - 1), row));
+            follow();
+            Snap s = new Snap();
+            s.tabs = tabs;
+            s.tab = tab;
+            s.row = row;
+            s.top = top;
+            s.type = type;
+            return s;
+        }
+
+        @Override
+        float[] detailRect() {
+            return new float[]{PX - 8f, PY - 6f, PW + 16f, PH + 12f};
+        }
+
+        private void follow() {
+            int c = count(), t = top;
+            if (row - 1 < t) t = row - 1;
+            if (row + 1 > t + VIS - 1) t = row + 2 - VIS;
+            t = Math.max(0, Math.min(Math.max(0, c - VIS), t));
+            if (t != top) {
+                top = t;
+                dirtyBase = true;
+            }
+        }
+
+        @Override
+        int sels(Launcher l, float[][] o) {
+            if (count() == 0) return 0;
+            set(o[0], LX - 12f, LY + (row - top) * RH, LW + 24f, RH - 4f, 14f);
+            return 1;
+        }
+
+        private void pick(int i, int dir) {
+            row = i;
+            follow();
+            kickDir = dir;
+            kickH = false;
+            dirtyDetail = true;
+        }
+
+        @Override
+        boolean move(int dx, int dy) {
+            if (dx != 0) {
+                int nt = tab + dx;
+                if (nt < 0 || nt >= tabs.length) return false;
+                pos[tab] = row;
+                tab = nt;
+                row = pos[tab];
+                top = 0;
+                note = "";
+                follow();
+                kickDir = dx;
+                kickH = true;
+                all();
+                return true;
+            }
+            int ni = row + dy;
+            if (ni < 0 || ni >= count()) return false;
+            pick(ni, dy);
+            return true;
+        }
+
+        @Override
+        void ok() {
+            if (tab >= tabs.length || row >= tabs[tab].rows.size()) return;
+            Row r = tabs[tab].rows.get(row);
+            if (r.ok != null) r.ok.run();
+        }
+
+        @Override
+        void tap(Launcher l, float x, float y) {
+            if (y < 104f) {
+                if (x < AX - 16f) move(-1, 0);
+                else if (x > AX + 110f) move(1, 0);
+            } else if (x >= LX - 12f && x <= LX + LW + 12f && y >= LY) {
+                int i = top + (int) ((y - LY) / RH);
+                if (i >= count()) return;
+                if (i != row) pick(i, i > row ? 1 : -1);
+                else ok();
+            }
+        }
+
+        @Override
+        boolean slides() {
+            return true;
+        }
+
+        @Override
+        int slideLayer() {
+            return 1;
+        }
+
+        @Override
+        boolean selSlides(int i, boolean horiz) {
+            return false;
+        }
+
+        @Override
+        boolean canSlide(int dir) {
+            return row + dir >= 0 && row + dir < count();
+        }
+
+        @Override
+        boolean canStep(int dir) {
+            return tab + dir >= 0 && tab + dir < tabs.length;
+        }
+
+        @Override
+        boolean hsteps(float x, float y) {
+            return true;
+        }
+
+        // ---------------------------------------------------------- 共用的小工具
+
+        private static String n0(double v) {
+            return String.format(java.util.Locale.US, "%,.0f", v);
+        }
+
+        private static String nd(double v, int dec) {
+            return String.format(java.util.Locale.US, "%,." + dec + "f", v);
+        }
+
+        private static String sg(double v, int dec) {
+            return (v > 0 ? "+" : v < 0 ? "−" : "") + nd(Math.abs(v), dec);
+        }
+
+        private static int tone(double v) {
+            return v > 0 ? UP : v < 0 ? DOWN : SOFT;
+        }
+
+        /** 一檔報價的詳細：大字是現價，下面一行漲跌。 */
+        private static void quote(Det d, Finance.Q q, int dec) {
+            d.graph = true;
+            if (q == null) {
+                d.big = "—";
+                d.line = "資料讀取中";
+                d.lineCol = FAINT;
+                return;
+            }
+            d.big = nd(q.last, dec);
+            d.line = sg(q.diff(), dec) + "（" + sg(q.pct(), 2) + "%）";
+            d.lineCol = d.ccol = tone(q.diff());
+        }
+
+        /** 一段走勢的最高、最低；回傳頭尾的漲跌幅（%），沒有資料是 NaN。 */
+        private static double span(Det d, float[] h, int dec, String word) {
+            if (h == null || h.length < 2) return Double.NaN;
+            float lo = h[0], hi = h[0];
+            for (float v : h) {
+                lo = Math.min(lo, v);
+                hi = Math.max(hi, v);
+            }
+            d.st(word + "最高", nd(hi, dec)).st(word + "最低", nd(lo, dec));
+            return h[0] > 0 ? (h[h.length - 1] - h[0]) / h[0] * 100.0 : 0;
+        }
+
+        private static boolean money(String s, int sp) {
+            return sp > 0 && sp < s.length() - 1 && s.substring(sp + 1).matches("[0-9.]+");
+        }
+
+        // ---------------------------------------------------------- 金融圈
+
+        private static final String[] RG = {"今日", "近 5 日", "近 1 個月", "近 6 個月", "近 1 年"}, RK = {null, "5d", "1mo", "6mo", "1y"};
+
+        private Tab[] finance(Launcher l) {
+            Geek g = l.geek();
+            if (g == null) return new Tab[]{new Tab("金融圈", "資料讀取中")};
+            final Finance fin = g.fin;
+            fin.touch();
+            fin.extra();
+            // 1. 加權指數：上下換區間
+            Tab t1 = new Tab("加權指數", "臺灣證券交易所；走勢來自 Yahoo Finance");
+            Finance.Q q = fin.taiex;
+            for (int i = 0; i < RG.length; i++) {
+                float[] h = i == 0 ? fin.taiexH : fin.range("%5ETWII", RK[i]);
+                Row r = t1.add(RG[i], i == 0 ? "盤中每 5 分鐘一點" : i == 1 ? "每 30 分鐘一點" : "每個交易日一點", "", SOFT);
+                Det d = r.d;
+                d.title = "加權指數";
+                quote(d, q, 2);
+                d.chart = h;
+                d.cap = RG[i] + "走勢" + (i == 0 ? "・虛線是昨收" : "");
+                if (i == 0) {
+                    d.base = q == null ? 0 : q.prev;
+                    if (q != null) {
+                        r.value = sg(q.pct(), 2) + "%";
+                        r.vcol = tone(q.diff());
+                        d.st("昨收", nd(q.prev, 2));
+                    }
+                    if (fin.turnover >= 0) d.st("成交金額", n0(fin.turnover) + " 億");
+                    if (fin.taiexHi > 0 && fin.taiexLo > 0) {
+                        d.st("最高", nd(fin.taiexHi, 2)).st("最低", nd(fin.taiexLo, 2));
+                        if (q != null && q.prev > 0) d.st("振幅", nd((fin.taiexHi - fin.taiexLo) / q.prev * 100.0, 2) + "%");
+                    }
+                } else {
+                    double p = span(d, h, 0, "區間");
+                    if (!Double.isNaN(p)) {
+                        r.value = sg(p, 2) + "%";
+                        r.vcol = d.ccol = tone(p);
+                        d.st("區間漲跌", sg(p, 2) + "%");
+                    } else {
+                        r.value = "讀取中";
+                        r.vcol = FAINT;
+                    }
+                }
+            }
+            double[] inst = fin.inst;
+            if (inst != null) {
+                String[] in = {"外資", "投信", "自營商"};
+                for (int i = 0; i < 3; i++) {
+                    Row r = t1.add(in[i] + "買賣超", "三大法人・" + fin.instDate, sg(inst[i], 1) + " 億", tone(inst[i]));
+                    r.d.title = in[i] + (inst[i] >= 0 ? "買超" : "賣超");
+                    r.d.big = nd(Math.abs(inst[i]), 1);
+                    r.d.unit = "億元";
+                    r.d.line = fin.instDate + " 收盤後公布";
+                    for (int j = 0; j < 3; j++) r.d.st(in[j], sg(inst[j], 1) + " 億");
+                    r.d.st("三大法人合計", sg(inst[3], 1) + " 億");
+                    if (fin.turnover > 0) r.d.st("佔成交金額", nd(Math.abs(inst[3]) / fin.turnover * 100.0, 1) + "%");
+                    r.d.text = i == 0 ? "外資是台股最大的單一買賣力道，買賣超金額常和當天指數方向、台幣匯率一起看。"
+                            : i == 1 ? "投信是國內基金公司，季底和月底常有作帳行情，買賣集中在中小型股。"
+                            : "自營商是券商自己的部位，含避險交易，短線進出多，金額通常比外資小。";
+                }
+            }
+            String[][] sec = fin.sectors;
+            if (sec != null && sec.length >= 6) {
+                for (int side = 0; side < 2; side++) {
+                    String[] top = side == 0 ? sec[0] : sec[sec.length - 1];
+                    double tp = Double.parseDouble(top[1]);
+                    Row r = t1.add(side == 0 ? "最強類股" : "最弱類股", top[0], sg(tp, 2) + "%", tone(tp));
+                    r.d.title = side == 0 ? "漲最多的類股" : "跌最多的類股";
+                    r.d.big = top[0];
+                    r.d.line = sg(tp, 2) + "%";
+                    r.d.lineCol = tone(tp);
+                    for (int k = 0; k < 8 && k < sec.length; k++) {
+                        String[] s = side == 0 ? sec[k] : sec[sec.length - 1 - k];
+                        r.d.st(s[0], sg(Double.parseDouble(s[1]), 2) + "%");
+                    }
+                    int upN = 0;
+                    for (String[] s : sec) if (Double.parseDouble(s[1]) > 0) upN++;
+                    r.d.text = sec.length + " 個類股指數裡 " + upN + " 個上漲、" + (sec.length - upN) + " 個沒漲。這是前一個交易日收盤的資料，盤中不會變。";
+                }
+            }
+            String[][] act = fin.active;
+            if (act != null) {
+                Row r = t1.add("成交量排行", "前一個交易日・前 " + act.length + " 名", act[0][0], SOFT);
+                r.d.title = "成交量最大的股票";
+                for (String[] s : act) r.d.st(s[0], s[1] + "（" + s[2] + "）");
+                r.d.text = "照成交股數排，所以股價低的 ETF 容易排在前面。括號裡是當天漲跌。";
+            }
+            // 2. 台指期
+            Tab t2 = new Tab("台指期", "臺灣期貨交易所・近月合約");
+            q = fin.txf;
+            Row r2 = t2.add(fin.txNight ? "夜盤" : "日盤", fin.txName, q == null ? "" : sg(q.pct(), 2) + "%", q == null ? SOFT : tone(q.diff()));
+            r2.d.title = "台指期";
+            quote(r2.d, q, 0);
+            r2.d.chart = fin.txfH;
+            r2.d.base = q == null ? 0 : q.prev;
+            r2.d.cap = "這一盤的走勢・琉璃開著時每分鐘記一點，剛開機還沒有線";
+            if (q != null) {
+                r2.d.st("參考價", n0(q.prev)).st("狀態", fin.txClosed ? "已收盤" : "交易中");
+                Finance.Q ix = fin.taiex;
+                if (ix != null && !fin.txNight) r2.d.st(q.last >= ix.last ? "正價差" : "逆價差", n0(Math.abs(q.last - ix.last)) + " 點");
+            }
+            // 3. 匯率與美股：上下換標的
+            Tab t3 = new Tab("匯率與美股", "Yahoo Finance・今日走勢每 5 分鐘一點");
+            String[] nm = {"美元／台幣", "道瓊工業", "標普 500", "那斯達克", "費城半導體", "台積電 ADR", "VIX 恐慌指數", "美國 10 年期公債殖利率", "美元指數", "黃金", "原油（西德州）", "日圓／台幣", "歐元／台幣", "人民幣／台幣"};
+            Finance.Q[] qs = {fin.twd, fin.dji, fin.spx, fin.ndq, fin.sox, fin.tsm, fin.vix, fin.tnx, fin.dxy, fin.gold, fin.oil, fin.jpy, fin.eur, fin.cny};
+            int[] dc = {2, 0, 0, 0, 0, 2, 2, 3, 2, 1, 2, 4, 2, 3};
+            String[] why = {"台幣升值（數字變小）通常伴隨外資匯入，貶值時進口物價和出國花費會變貴。",
+                    "美國 30 家大型企業，偏傳統產業。", "美國 500 家大型企業，最常用來代表美股整體。", "科技股比重高，和台股電子股的連動比較明顯。",
+                    "30 家半導體公司的指數，台積電、聯發科等台灣半導體股常跟著它走。", "",
+                    "用選擇權價格算出來的市場波動預期：20 以下算平靜，30 以上表示市場很緊張。",
+                    "全球資金的定價基準：殖利率走高通常對成長股和債券價格不利。",
+                    "美元對六種主要貨幣的強弱。美元走強時，新興市場（包含台股）的資金常會流出。",
+                    "紐約期貨・美元／盎司。避險情緒高或實質利率下降時通常走強。",
+                    "紐約期貨・美元／桶。會影響國內油價（中油每週依國際油價調整）和通膨。",
+                    "1 日圓換多少台幣。", "1 歐元換多少台幣。", "1 人民幣換多少台幣。"};
+            for (int i = 0; i < nm.length; i++) {
+                Finance.Q x = qs[i];
+                Row r = t3.add(nm[i], x == null ? "讀取中" : nd(x.last, dc[i]), x == null ? "" : sg(x.pct(), 2) + "%", x == null ? SOFT : tone(x.diff()));
+                quote(r.d, x, dc[i]);
+                if (x != null) {
+                    r.d.chart = x.h;
+                    r.d.base = x.prev;
+                    r.d.cap = "今日走勢・虛線是昨收";
+                    r.d.st("昨收", nd(x.prev, dc[i]));
+                    span(r.d, x.h, dc[i], "今日");
+                    r.d.text = why[i];
+                    if (i == 5 && fin.twd != null && fin.tsmc > 0) {          // 1 單位 ADR＝5 股台積電
+                        double fair = x.last * fin.twd.last / 5.0, prem = (fair / fin.tsmc - 1.0) * 100.0;
+                        r.d.st("換算台股", nd(fair, 0) + " 元").st("台積電現股", nd(fin.tsmc, 0) + " 元").st(prem >= 0 ? "ADR 溢價" : "ADR 折價", nd(Math.abs(prem), 1) + "%");
+                        r.d.text = "1 單位 ADR 等於 5 股台積電。用美元匯率換算回台股價格後，比現股貴就是溢價、便宜就是折價；美股收盤的 ADR 漲跌常被拿來看隔天台積電的開盤方向。";
+                    }
+                }
+            }
+            // 4. 開收盤、除息、公開申購
+            Tab t4 = new Tab("開收盤與除息", "臺灣證券交易所的公告");
+            long[] tw = g.session(java.util.TimeZone.getTimeZone("Asia/Taipei"), 9 * 60, 13 * 60 + 30, true);
+            long[] us = g.session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60, false);
+            for (int i = 0; i < 2; i++) {
+                long[] m = i == 0 ? tw : us;
+                Row r = t4.add(i == 0 ? "台股" : "美股", Geek.words(m[1]) + (m[0] == 1 ? "後收盤" : "後開盤"), m[0] == 1 ? "開盤中" : "休市", m[0] == 1 ? GOLD : FAINT);
+                r.d.big = Geek.words(m[1]);
+                r.d.line = m[0] == 1 ? "後收盤" : "後開盤";
+                r.d.text = i == 0 ? "台股交易時間：週一到週五 09:00–13:30（臺北時間），國定假日與颱風停班日休市。"
+                        : "美股交易時間：美東 09:30–16:00，換算臺北時間是晚上 9 點半或 10 點半開盤（依夏令時間）。";
+            }
+            String[] dv = fin.exDiv, sb = fin.subs;
+            if (dv != null) for (String s : dv) {
+                int sp = s.lastIndexOf(' ');
+                boolean amt = money(s, sp);
+                Row r = t4.add(amt ? s.substring(0, sp) : s, "除息", amt ? s.substring(sp + 1) + " 元" : "未公布", SOFT);
+                r.d.big = amt ? s.substring(sp + 1) : "未公布";
+                r.d.unit = amt ? "元" : "";
+                r.d.line = "每股現金股利";
+                r.d.text = "除息日當天才買進就領不到這次股利。資料是證交所公告的除權除息預告，只列近期的。";
+            }
+            if (sb != null) for (String s : sb) {
+                int sp = s.lastIndexOf(' ');
+                boolean amt = money(s, sp);
+                Row r = t4.add(amt ? s.substring(0, sp) : s, "公開申購", amt ? s.substring(sp + 1) + " 元" : "", SOFT);
+                r.d.big = amt ? s.substring(sp + 1) : "—";
+                r.d.unit = amt ? "元" : "";
+                r.d.line = "承銷價";
+                r.d.text = "日期是申購期間。資料是證交所的公開申購公告，實際辦法以承銷商公告為準。";
+            }
+            // 5. 加密貨幣
+            Tab t5 = new Tab("加密貨幣", "CoinGecko 報價；走勢來自 Yahoo Finance");
+            Finance.Q[] cs = {fin.btc, fin.eth};
+            String[] cn = {"比特幣", "以太幣"};
+            for (int i = 0; i < 2; i++) {
+                Finance.Q x = cs[i];
+                Row r = t5.add(cn[i], x == null ? "讀取中" : n0(x.last) + " 美元", x == null ? "" : sg(x.pct(), 2) + "%", x == null ? SOFT : tone(x.diff()));
+                quote(r.d, x, 0);
+                r.d.unit = "美元";
+                if (x != null) {
+                    r.d.line = "24 小時 " + sg(x.pct(), 2) + "%";
+                    r.d.chart = x.h;
+                    r.d.cap = "今日走勢";
+                    span(r.d, x.h, 0, "今日");
+                }
+            }
+            if (fin.fng >= 0) {
+                int v = fin.fng;
+                String w = v < 25 ? "極度恐懼" : v < 45 ? "恐懼" : v < 55 ? "中性" : v < 75 ? "貪婪" : "極度貪婪";
+                Row r = t5.add("恐懼與貪婪指數", "alternative.me・每天更新", v + "・" + w, v < 25 || v >= 75 ? GOLD : SOFT);
+                r.d.big = String.valueOf(v);
+                r.d.unit = "／100";
+                r.d.line = w;
+                r.d.gauge = v / 100f;
+                r.d.text = "用波動、成交量、社群熱度等算出來的市場情緒：0 是極度恐懼，100 是極度貪婪。只是情緒的溫度計，不代表接下來的漲跌。";
+            }
+            if (fin.btcDom >= 0) {
+                Row r = t5.add("比特幣市佔", "CoinGecko", nd(fin.btcDom, 1) + "%", SOFT);
+                r.d.big = nd(fin.btcDom, 1);
+                r.d.unit = "%";
+                r.d.gauge = (float) (fin.btcDom / 100.0);
+                if (fin.capUsd > 0) r.d.st("加密貨幣總市值", nd(fin.capUsd, 2) + " 兆美元");
+                r.d.text = "比特幣佔全部加密貨幣市值的比例。市佔上升通常表示資金從其他幣回到比特幣。";
+            }
+            return new Tab[]{t1, t2, t3, t4, t5};
+        }
+
+        // ---------------------------------------------------------- 技術宅
+
+        private Tab[] geek(final Launcher l) {
+            Geek g = l.geek();
+            if (g == null) return new Tab[]{new Tab("技術宅", "資料讀取中")};
+            // 1. CPU
+            Tab t1 = new Tab("CPU", "每秒取樣一次");
+            float[] hc = g.hist(g.hCpu);
+            String freq = g.ghz > 0f ? nd(g.ghz, 2) + " GHz" : "";
+            String temp = Pages.temp();
+            Row r = t1.add("整體", android.os.Build.HARDWARE + "・" + g.cores + " 核", Math.round(g.cpu) + "%", g.cpu > 85f ? GOLD : SOFT);
+            r.d.title = "CPU 使用率";
+            r.d.big = String.valueOf(Math.round(g.cpu));
+            r.d.unit = "%";
+            r.d.plot(hc, 0f, 100f, "最近一分鐘");
+            r.d.st("晶片", android.os.Build.HARDWARE).st("核心", g.cores + " 個").st("頻率", freq).st("溫度", temp);
+            if (g.cpuByFreq) r.d.text = "這台裝置不讓 App 讀取真正的使用率，這裡是用各核心目前頻率佔最高頻率的比例估的。";
+            for (int k = 0; k < g.cores && k < g.core.length; k++) {
+                Row rk = t1.add("核心 " + (k + 1), "", Math.round(g.core[k]) + "%", g.core[k] > 85f ? GOLD : SOFT);
+                rk.d.big = String.valueOf(Math.round(g.core[k]));
+                rk.d.unit = "%";
+                rk.d.gauge = g.core[k] / 100f;
+                rk.d.plot(hc, 0f, 100f, "整體使用率・最近一分鐘");
+            }
+            // 2. GPU
+            Tab t2 = new Tab("GPU", "琉璃自己畫面的更新率");
+            float[] hf = g.hist(g.hFps);
+            Row a = t2.add("畫面更新率", g.gpuName, g.fps + " fps", SOFT);
+            a.d.big = String.valueOf(g.fps);
+            a.d.unit = "fps";
+            a.d.plot(hf, 0f, 62f, "最近一分鐘");
+            a.d.st("繪圖晶片", g.gpuName).st("解析度", l.r.W + " × " + l.r.H).st("背景", Backdrop.NAMES[l.conf.bg]);
+            Row b = t2.add("每格時間", "超過 25 毫秒就會覺得卡", nd(g.frameMs, 1) + " ms", g.frameMs > 25f ? GOLD : SOFT);
+            b.d.big = nd(g.frameMs, 1);
+            b.d.unit = "毫秒";
+            b.d.plot(hf, 0f, 62f, "畫面更新率・最近一分鐘");
+            if (g.bgDiv > 1) {
+                Row c2 = t2.add("背景動畫", "背景每 " + g.bgDiv + " 格才重算一次", g.fps / g.bgDiv + " fps", SOFT);
+                c2.d.big = String.valueOf(g.fps / g.bgDiv);
+                c2.d.unit = "fps";
+                c2.d.text = "背景比較吃效能時會自動降低更新率，前景的文字和焦點動畫不受影響。可以在「設定 → 背景」調整。";
+            }
+            if (g.gpu >= 0f) {
+                Row c3 = t2.add("GPU 使用率", "", Math.round(g.gpu) + "%", g.gpu > 90f ? GOLD : SOFT);
+                c3.d.big = String.valueOf(Math.round(g.gpu));
+                c3.d.unit = "%";
+                c3.d.gauge = g.gpu / 100f;
+            }
+            // 3. 記憶體
+            Tab t3 = new Tab("記憶體", "記憶體與儲存空間");
+            long[] m = l.act.memory();
+            float tot = m[1] / 1024f, av = m[0] / 1024f;
+            Row m1 = t3.add("記憶體", "可用 " + nd(av, 1) + " GB", nd(tot - av, 1) + " / " + nd(tot, 1) + " GB", tot > 0 && av / tot < 0.15f ? GOLD : SOFT);
+            m1.d.big = nd(tot - av, 1);
+            m1.d.unit = "GB 使用中";
+            m1.d.gauge = tot > 0 ? (tot - av) / tot : 0f;
+            m1.d.st("全部", nd(tot, 1) + " GB").st("可用", nd(av, 1) + " GB");
+            final String nt = note;
+            Row m2 = t3.add("清理記憶體", "結束背景程式", nt, GOLD);
+            m2.d.big = nt;
+            m2.d.text = "把不在前景的 App 結束掉，騰出記憶體。正在播放的音樂或下載可能會中斷；琉璃自己和系統的主畫面不會被結束。";
+            m2.d.hint = "確定：清理";
+            m2.ok = () -> {
+                note = "清理中…";
+                stale = true;
+                new Thread(() -> {
+                    long f = l.act.clean();
+                    note = "多出 " + f + " MB";
+                    stale = true;
+                }, "clean").start();
+            };
+            long[] st = Pages.storage();
+            Row m3 = t3.add("儲存空間", "可用 " + nd(st[0] / 1024f, 1) + " GB", nd((st[1] - st[0]) / 1024f, 1) + " / " + nd(st[1] / 1024f, 1) + " GB", SOFT);
+            m3.d.big = nd(st[0] / 1024f, 1);
+            m3.d.unit = "GB 可用";
+            m3.d.gauge = 1f - st[0] / (float) Math.max(1, st[1]);
+            m3.d.st("全部", nd(st[1] / 1024f, 1) + " GB").st("已用", nd((st[1] - st[0]) / 1024f, 1) + " GB");
+            // 4. 網路
+            Tab t4 = new Tab("網路", "延遲是連到外部伺服器的來回時間");
+            float[] hp = g.hist(g.hPing);
+            String ip = l.act.ip();
+            Row n1 = t4.add("延遲", "", g.ping >= 0f ? Math.round(g.ping) + " ms" : "斷線", g.ping < 0f || g.ping > 80f ? GOLD : SOFT);
+            n1.d.big = g.ping >= 0f ? String.valueOf(Math.round(g.ping)) : "—";
+            n1.d.unit = "毫秒";
+            n1.d.plot(hp, 0f, 120f, "最近一分鐘");
+            if (g.gate >= 0f) n1.d.st("到路由器", Math.round(g.gate) + " ms");
+            n1.d.st("抖動", nd(g.jitter, 1) + " ms").st("位址", ip);
+            Row n2 = t4.add("下載", "這台裝置目前的流量", nd(g.down, 1) + " Mbps", SOFT);
+            n2.d.big = nd(g.down, 1);
+            n2.d.unit = "Mbps";
+            n2.d.text = "這是裝置現在實際在傳的量，不是測速；沒有在看影片或下載時接近 0 是正常的。";
+            Row n3 = t4.add("上傳", "這台裝置目前的流量", nd(g.up, 1) + " Mbps", SOFT);
+            n3.d.big = nd(g.up, 1);
+            n3.d.unit = "Mbps";
+            n3.d.text = n2.d.text;
+            Row n4 = t4.add("網路設定", ip, "", SOFT);
+            n4.d.text = "打開系統的 Wi‑Fi 與網路設定。";
+            n4.d.hint = "確定：打開";
+            n4.ok = () -> l.act.openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS);
+            // 5. 系統
+            Tab t5 = new Tab("系統", "這台裝置");
+            long up = android.os.SystemClock.elapsedRealtime() / 60000L;
+            String upS = (up >= 1440 ? up / 1440 + " 天 " : "") + (up % 1440) / 60 + " 小時 " + up % 60 + " 分";
+            String ver = "";
+            try {
+                ver = l.act.getPackageManager().getPackageInfo(l.act.getPackageName(), 0).versionName;
+            } catch (Throwable ignored) {
+            }
+            String[][] sys = {{"型號", android.os.Build.MODEL}, {"廠牌", android.os.Build.MANUFACTURER}, {"Android 版本", android.os.Build.VERSION.RELEASE}, {"開機時間", upS},
+                    {"溫度", temp == null ? "" : temp}, {"畫面", l.r.W + " × " + l.r.H}, {"琉璃版本", ver}};
+            for (String[] s : sys) {
+                if (s[1] == null || s[1].isEmpty()) continue;
+                Row rs = t5.add(s[0], "", s[1], SOFT);
+                rs.d.big = s[1];
+                rs.d.st("型號", android.os.Build.MODEL).st("Android", android.os.Build.VERSION.RELEASE + "（API " + android.os.Build.VERSION.SDK_INT + "）").st("晶片", android.os.Build.HARDWARE)
+                        .st("開機", upS).st("琉璃", ver);
+            }
+            return new Tab[]{t1, t2, t3, t4, t5};
+        }
+
+        // ---------------------------------------------------------- 生活通
+
+        private Tab[] life(Launcher l) {
+            Life lf = l.life;
+            lf.touch();
+            String home = Weather.NAMES[Weather.index(l.conf.city)];
+            // 1. 災防假
+            Tab t1 = new Tab("災防假", "行政院人事行政總處" + (lf.leaveAt.isEmpty() ? "" : "・" + lf.leaveAt + " 更新") + "；以各縣市政府宣布為準");
+            Leave.Row[] lv = lf.leave;
+            if (lv == null) t1.add(lf.leaveTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            else if (lv.length == 0) {
+                Row r = t1.add("無放假區域", "目前沒有任何縣市宣布停班停課", "", SOFT);
+                r.d.big = "無放假區域";
+                r.d.text = "颱風或豪雨時各縣市會陸續宣布，宣布之後到隔天早上都可能再更改。這一頁每 5 分鐘自動更新一次。";
+            } else for (int pass = 0; pass < 2; pass++) {
+                for (Leave.Row r0 : lv) {
+                    if (r0.city.replace('台', '臺').equals(home) != (pass == 0)) continue;
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < r0.text.size(); i++) sb.append(sb.length() > 0 ? "\n" : "").append(r0.area.get(i).isEmpty() ? "" : r0.area.get(i) + "：").append(r0.text.get(i));
+                    String ln = Leave.line(r0);
+                    int k = ln.indexOf('：');
+                    Row r = t1.add(r0.city + (pass == 0 ? "（你的地點）" : ""), k >= 0 ? ln.substring(k + 1) : ln, "", SOFT);
+                    if (r0.notable()) {
+                        r.value = "有異動";
+                        r.vcol = GOLD;
+                    }
+                    r.d.title = r0.city;
+                    r.d.text = sb.toString();
+                }
+            }
+            // 2. 油價
+            Tab t2 = new Tab("油價", "台灣中油" + (lf.oilDate.isEmpty() ? "" : "・" + lf.oilDate + " 起"));
+            float[] oil = lf.oil;
+            String[] on = {"92 無鉛汽油", "95 無鉛汽油", "98 無鉛汽油", "超級柴油"};
+            if (oil == null) t2.add(lf.oilTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            else for (int i = 0; i < 4 && i < oil.length; i++) {
+                Row r = t2.add(on[i], "", nd(oil[i], 1) + " 元", SOFT);
+                r.d.big = nd(oil[i], 1);
+                r.d.unit = "元／公升";
+                r.d.text = "中油參考零售價，每週日公布、週一凌晨起生效。各加油站實際售價和會員折扣可能不同。";
+                for (int j = 0; j < 4 && j < oil.length; j++) r.d.st(on[j], nd(oil[j], 1) + " 元");
+            }
+            // 3. 用電
+            Tab t3 = new Tab("用電", "台灣電力公司・今日電力資訊");
+            if (lf.load < 0f) t3.add(lf.powerTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            else {
+                int li = java.util.Arrays.asList("G", "Y", "O", "R", "B").indexOf(lf.light);
+                String lamp = li < 0 ? "" : new String[]{"供電充裕", "供電吃緊", "供電警戒", "限電警戒", "限電準備"}[li];
+                String[][] rows = {{"目前用電", n0(lf.load) + " 萬瓩", "全臺現在的用電量"}, {"使用率", Math.round(lf.util) + " %", "目前用電佔供電能力的比例"},
+                        {"今日尖峰預估", n0(lf.peak) + " 萬瓩", "預估今天最高會用到多少"}, {"供電能力", n0(lf.cap) + " 萬瓩", "今天最多能供應多少"},
+                        {"備轉容量率", nd(lf.resvRate, 1) + " %", lamp}};
+                for (String[] s : rows) {
+                    Row r = t3.add(s[0], s[2], s[1], SOFT);
+                    int sp = s[1].indexOf(' ');
+                    r.d.big = sp > 0 ? s[1].substring(0, sp) : s[1];
+                    r.d.unit = sp > 0 ? s[1].substring(sp + 1) : "";
+                    r.d.line = lamp;
+                    r.d.lineCol = li > 0 ? GOLD : SOFT;
+                    r.d.gauge = lf.util / 100f;
+                    r.d.cap = "使用率 " + Math.round(lf.util) + "%";
+                    for (String[] x : rows) r.d.st(x[0], x[1]);
+                    r.d.text = "備轉容量率 10% 以上是供電充裕（綠燈），6–10% 吃緊（黃燈），6% 以下警戒（橘燈），再低就是限電警戒與限電準備。";
+                }
+            }
+            // 4. 統一發票
+            Tab t4 = new Tab("統一發票", "財政部・中獎號碼");
+            Life.Invoice[] inv = lf.invoices;
+            if (inv == null) t4.add(lf.invTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            else for (Life.Invoice iv : inv) {
+                String cl = Geek.claim(iv.term);
+                StringBuilder f = new StringBuilder(), tl = new StringBuilder();
+                for (String x : iv.first) {
+                    f.append(f.length() > 0 ? "　" : "").append(x);
+                    tl.append(tl.length() > 0 ? "　" : "").append(x.substring(Math.max(0, x.length() - 3)));
+                }
+                String[][] pz = {{"特別獎", iv.special, "1,000 萬元・8 碼全中"}, {"特獎", iv.grand, "200 萬元・8 碼全中"}, {"頭獎", "@", "20 萬元・8 碼全中"},
+                        {"二獎", "頭獎末 7 碼", "4 萬元"}, {"三獎", "頭獎末 6 碼", "1 萬元"}, {"四獎", "頭獎末 5 碼", "4 千元"}, {"五獎", "頭獎末 4 碼", "1 千元"}, {"六獎", tl.toString(), "200 元・頭獎末 3 碼"}};
+                java.util.ArrayList<String[]> pl = new java.util.ArrayList<>();
+                for (String[] s : pz) {
+                    if ("@".equals(s[1])) for (String x : iv.first) pl.add(new String[]{"頭獎", x, s[2]});
+                    else pl.add(s);
+                }
+                for (String[] s : pl) {
+                    boolean many = s[1].contains("　");
+                    Row r = t4.add(iv.term + "　" + s[0], s[2], s[1].length() > 12 ? "" : s[1], s[0].equals("特別獎") ? GOLD : SOFT);
+                    r.d.big = many ? "" : s[1];
+                    r.d.line = s[2];
+                    r.d.text = (many ? s[1].replace("　", "\n") + "\n\n" : "") + (cl.isEmpty() ? "" : "領獎期間：" + cl + "\n") + "中獎的發票要在領獎期間內兌領，逾期無效。";
+                    r.d.st("特別獎", iv.special).st("特獎", iv.grand);
+                    for (String x : iv.first) r.d.st("頭獎", x);
+                }
+            }
+            // 5. 蔬果批發
+            Tab t5 = new Tab("蔬果批發", "農業部・台北一批發市場" + (lf.cropDate.isEmpty() ? "" : "・" + lf.cropDate) + "・元／公斤");
+            Life.Crop[] cr = lf.crops;
+            if (cr == null) t5.add(lf.cropTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            else for (Life.Crop c1 : cr) {
+                double df = c1.prev > 0 ? c1.price - c1.prev : 0;
+                Row r = t5.add(c1.name, c1.prev > 0 ? "前一交易日 " + nd(c1.prev, 1) : "", nd(c1.price, 1) + (c1.prev > 0 && df != 0 ? "　" + (df > 0 ? "▲" : "▼") + nd(Math.abs(df), 1) : ""), c1.prev > 0 ? tone(df) : SOFT);
+                r.d.big = nd(c1.price, 1);
+                r.d.unit = "元／公斤";
+                if (c1.prev > 0) {
+                    r.d.line = df > 0 ? "比前一交易日貴 " + nd(df, 1) + " 元（" + sg(df / c1.prev * 100.0, 1) + "%）"
+                            : df < 0 ? "比前一交易日便宜 " + nd(-df, 1) + " 元（" + sg(df / c1.prev * 100.0, 1) + "%）" : "跟前一交易日一樣";
+                    r.d.lineCol = tone(df);
+                    r.d.st("今天", nd(c1.price, 1) + " 元").st("前一交易日", nd(c1.prev, 1) + " 元");
+                }
+                r.d.text = "批發市場的平均成交價，不是零售價；菜市場和超市通常會再貴一些。颱風或豪雨前後波動會比較大。";
+            }
+            return new Tab[]{t1, t2, t3, t4, t5};
+        }
+
+        // ---------------------------------------------------------- 畫
+
+        private static void chart(Canvas c, Ctx l, Det d, float x, float y, float w, float h) {
+            float u = l.u;
+            box(c, l, x, y, w, h, 10f, 0x14FFFFFF, false);
+            float[] v = d.chart;
+            if (v == null || v.length < 2) {
+                ct(c, l, "還沒有走勢資料", x + w * 0.5f, y + h * 0.5f - 8f, 13f, 0, FAINT, Paint.Align.CENTER, 0f);
+                return;
+            }
+            float lo, hi;
+            if (!Float.isNaN(d.lo)) {
+                lo = d.lo;
+                hi = d.hi;
+            } else {
+                lo = hi = v[0];
+                for (float f : v) {
+                    lo = Math.min(lo, f);
+                    hi = Math.max(hi, f);
+                }
+                if (d.base > 0) {
+                    lo = Math.min(lo, (float) d.base);
+                    hi = Math.max(hi, (float) d.base);
+                }
+                float pad = (hi - lo) * 0.08f;
+                lo -= pad;
+                hi += pad;
+            }
+            if (hi - lo < 1e-6f) hi = lo + 1f;
+            final float x0 = x + 10f, x1 = x + w - 10f, y0 = y + 10f, y1 = y + h - 10f;
+            android.graphics.Path p = new android.graphics.Path();
+            for (int i = 0; i < v.length; i++) {
+                float px = (x0 + (x1 - x0) * i / (v.length - 1)) * u, py = (y1 - (y1 - y0) * Math.max(0f, Math.min(1f, (v[i] - lo) / (hi - lo)))) * u;
+                if (i == 0) p.moveTo(px, py);
+                else p.lineTo(px, py);
+            }
+            PB.setShader(null);
+            PB.setStyle(Paint.Style.STROKE);
+            PB.setStrokeWidth(1.8f * u);
+            PB.setStrokeJoin(Paint.Join.ROUND);
+            PB.setColor(d.ccol & 0xFFFFFF | 0xE6000000);
+            c.drawPath(p, PB);
+            p.lineTo(x1 * u, y1 * u);
+            p.lineTo(x0 * u, y1 * u);
+            p.close();
+            PB.setStyle(Paint.Style.FILL);
+            PB.setColor(d.ccol & 0xFFFFFF | 0x1F000000);
+            c.drawPath(p, PB);
+            if (d.base > 0) {
+                float py = (y1 - (y1 - y0) * (((float) d.base - lo) / (hi - lo))) * u;
+                PB.setColor(0x55FFFFFF);
+                for (float px = x0; px < x1; px += 7f) c.drawRect(px * u, py, (px + 3.5f) * u, py + 0.8f * u, PB);
+            }
+        }
+
+        @Override
+        void paint(Canvas c, Ctx l, Object snap, int layer) {
+            Snap sn = (Snap) snap;
+            if (sn.tabs.length == 0) return;
+            Tab t = sn.tabs[sn.tab];
+            int n = t.rows.size(), cur = Math.min(sn.row, Math.max(0, n - 1));
+            if (layer == 0) {
+                float w = ct(c, l, t.name, AX, 34f, 24f, 1, WHITE, Paint.Align.LEFT, 0f);
+                ct(c, l, t.from, AX, 68f, 12.5f, 0, FAINT, Paint.Align.LEFT, 700f);
+                box(c, l, AX, 92f, w, 2.5f, 1.25f, GOLD, false);
+                float x = AX + w + 34f;
+                for (int i = sn.tab + 1, d = 1; i < sn.tabs.length; i++, d++)
+                    x += ct(c, l, sn.tabs[i].name, x, 41f, 16f, 0, NewsScreen.fade(WHITE, Math.max(0.22f, 0.62f - 0.12f * (d - 1))), Paint.Align.LEFT, 0f) + 26f;
+                x = AX - 34f;
+                for (int i = sn.tab - 1, d = 1; i >= 0; i--, d++)
+                    x -= ct(c, l, sn.tabs[i].name, x, 41f, 16f, 0, NewsScreen.fade(WHITE, Math.max(0.22f, 0.62f - 0.2f * (d - 1))), Paint.Align.RIGHT, 0f) + 26f;
+                int end = Math.min(n, sn.top + VIS);
+                for (int i = sn.top; i < end; i++) {
+                    Row r = t.rows.get(i);
+                    float y = LY + (i - sn.top) * RH;
+                    TP.setTypeface(l.faces[1]);
+                    TP.setTextSize(14f * l.u);
+                    float vw = r.value.isEmpty() ? 0f : TP.measureText(r.value) / l.u + 12f;
+                    if (r.sub.isEmpty()) ct(c, l, r.label, LX, y + 10f, 16.5f, 0, WHITE, Paint.Align.LEFT, LW - vw);
+                    else {
+                        ct(c, l, r.label, LX, y + 2f, 16f, 0, WHITE, Paint.Align.LEFT, LW - vw);
+                        ct(c, l, r.sub, LX, y + 24f, 11.5f, 0, FAINT, Paint.Align.LEFT, LW - vw);
+                    }
+                    ct(c, l, r.value, LX + LW, y + 11f, 14f, 1, r.vcol, Paint.Align.RIGHT, 0f);
+                }
+                ct(c, l, end < n ? "▼ 還有 " + (n - end) + " 項" : "", LX, 506f, 12f, 0, FAINT, Paint.Align.LEFT, 0f);
+                ct(c, l, "←→ 分頁　↑↓ 選擇　返回鍵回主畫面", 904f, 506f, 12f, 0, DIM, Paint.Align.RIGHT, 0f);
+                return;
+            }
+            if (n == 0) return;
+            Det d = t.rows.get(cur).d;
+            float y = PY, bottom = PY + PH;
+            ct(c, l, d.title, PX, y, 15f, 1, SOFT, Paint.Align.LEFT, PW);
+            y += 24f;
+            if (!d.big.isEmpty()) {
+                float size = 46f;
+                TP.setTypeface(l.faces[2]);
+                TP.setTextSize(size * l.u);
+                float bw0 = TP.measureText(d.big) / l.u;
+                if (bw0 > PW - 110f) size = Math.max(20f, size * (PW - 110f) / bw0);
+                float bw = ct(c, l, d.big, PX, y, size, 2, WHITE, Paint.Align.LEFT, 0f);
+                ct(c, l, d.unit, PX + bw + 6f, y + size * 0.52f, 15f, 0, FAINT, Paint.Align.LEFT, 0f);
+                y += size * 1.2f + 2f;
+            }
+            if (!d.line.isEmpty()) {
+                ct(c, l, d.line, PX, y, 15f, 1, d.lineCol, Paint.Align.LEFT, PW);
+                y += 26f;
+            }
+            if (d.gauge >= 0f) {
+                box(c, l, PX, y + 4f, PW, 8f, 4f, 0x33FFFFFF, false);
+                box(c, l, PX, y + 4f, Math.max(8f, PW * Math.min(1f, d.gauge)), 8f, 4f, d.gauge > 0.85f ? GOLD : 0xE6FFFFFF, false);
+                y += 24f;
+            }
+            float hintH = d.hint.isEmpty() ? 0f : 26f;
+            int ns = d.stats.size(), srows = (ns + 1) / 2;
+            float statH = srows * 22f + (srows > 0 ? 8f : 0f);
+            TP.setTypeface(l.faces[0]);
+            TP.setTextSize(13.5f * l.u);
+            java.util.ArrayList<String> tl = new java.util.ArrayList<>();
+            if (!d.text.isEmpty()) for (String para : d.text.split("\n")) {
+                if (para.isEmpty()) tl.add("");
+                else tl.addAll(NewsScreen.split(para, PW * l.u));
+            }
+            if (d.graph) {
+                float textH = Math.min(tl.size(), 3) * 19.5f + (tl.isEmpty() ? 0f : 6f);
+                float ch = Math.max(90f, bottom - hintH - statH - textH - y - 22f);
+                chart(c, l, d, PX, y, PW, ch);
+                y += ch + 4f;
+                ct(c, l, d.cap, PX, y, 11.5f, 0, FAINT, Paint.Align.LEFT, PW);
+                y += 22f;
+            } else if (!d.cap.isEmpty()) {
+                ct(c, l, d.cap, PX, y - 4f, 11.5f, 0, FAINT, Paint.Align.LEFT, PW);
+                y += 18f;
+            }
+            for (int i = 0; i < ns; i++) {
+                String[] s = d.stats.get(i);
+                float sx = PX + (i % 2) * (PW * 0.5f + 8f), sy = y + (i / 2) * 22f, sw = PW * 0.5f - 8f;
+                float lw = ct(c, l, s[0], sx, sy + 1f, 12.5f, 0, FAINT, Paint.Align.LEFT, sw * 0.5f);
+                ct(c, l, s[1], sx + sw, sy, 14f, 1, SOFT, Paint.Align.RIGHT, sw - lw - 8f);
+            }
+            y += statH;
+            int room = Math.max(0, (int) ((bottom - hintH - y) / 19.5f));
+            for (int i = 0; i < tl.size() && i < room; i++) ct(c, l, tl.get(i), PX, y + i * 19.5f, 13.5f, 0, SOFT, Paint.Align.LEFT, PW);
+            if (!d.hint.isEmpty()) ct(c, l, d.hint, PX + PW, bottom - 18f, 13f, 1, GOLD, Paint.Align.RIGHT, 0f);
+        }
+    }
 }

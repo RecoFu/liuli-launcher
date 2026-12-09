@@ -193,6 +193,9 @@ public class MainActivity extends Activity {
                 ui.openFull(ui.calScreen);
             } else if ("news".equals(what)) {
                 ui.openFull(ui.newsScreen);
+            } else if ("panel".equals(what)) {      // 除錯：直接開資訊列的詳細頁（type 1 技術宅、2 金融圈、5 生活通；tab、row）
+                final int ty = in.getIntExtra("type", 2), tb = in.getIntExtra("tab", 0), rw = in.getIntExtra("row", 0);
+                glView.queueEvent(() -> ui.dbgPanel(ty, tb, rw));
             } else if ("arts".equals(what)) {
                 ui.openFull(ui.artsScreen);
                 ui.artsScreen.cat = Math.max(0, Math.min(3, in.getIntExtra("cat", 0)));

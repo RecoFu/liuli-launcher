@@ -55,7 +55,7 @@ final class Geek {
     volatile Weather.Now wx;
     volatile String city = "taipei";
     private final Feeds feeds = new Feeds();
-    private final Finance fin = new Finance();
+    final Finance fin = new Finance();
     /** 生活資料（和設定裡的災防假頁共用同一份，Launcher 給的）。 */
     volatile Life life = new Life();
     /** 藝文資料（和藝文頁共用同一份，Launcher 給的）。 */
@@ -87,17 +87,25 @@ final class Geek {
     private Bitmap back;
     private Thread sampler, pinger;
 
-    private final float[] hCpu = new float[N], hFps = new float[N], hPing = new float[N];
-    private int hn;
+    final float[] hCpu = new float[N], hFps = new float[N], hPing = new float[N];
+    private volatile int hn;
+
+    /** 一條歷史線照時間排好的副本（舊到新），給詳細頁畫大圖。 */
+    float[] hist(float[] h) {
+        int n0 = hn, n = Math.min(n0, N);
+        float[] o = new float[n];
+        for (int i = 0; i < n; i++) o[i] = h[(n0 - n + i) % N];
+        return o;
+    }
     private long pIdle = -1, pTotal;
     private final long[][] pCore = new long[8][2];
-    private final float[] core = new float[8];
-    private int cores;
-    private float cpu, ghz, gpu = -1f;
-    private boolean cpuByFreq;
+    final float[] core = new float[8];
+    volatile int cores;
+    volatile float cpu, ghz, gpu = -1f;
+    volatile boolean cpuByFreq;
     private long rx = -1, tx, netAt;
-    private float down, up;
-    private volatile float ping = -1f, gate = -1f, jitter;
+    volatile float down, up;
+    volatile float ping = -1f, gate = -1f, jitter;
     private volatile long offlineSince;
     private final float[] lastPing = new float[10];
     private int pingN;
@@ -147,6 +155,8 @@ final class Geek {
                     Thread.sleep(300);
                     continue;
                 }
+                if (probe && m != GEEK) sample();          // 技術宅的詳細頁開著：資訊列雖然不是這一類，數字還是要更新
+                else if (probe && hold && !fresh) sample();
                 if (hold && !fresh) continue;
                 int wm = warm | 1 << m;        // 輪播：排到的模式資料先抓著
                 if ((wm >> FINANCE & 1) != 0) fin.touch();
@@ -421,6 +431,8 @@ final class Geek {
 
     /** 焦點停在資訊列上的時候卡片裡不翻頁：翻頁用的時間停在那一刻。 */
     volatile long freezeAt;
+    /** 技術宅的詳細頁開著。 */
+    volatile boolean probe;
 
     private long ms() {
         long f = freezeAt;
@@ -517,7 +529,7 @@ final class Geek {
     }
 
     /** 「6 小時 46 分」這種寫法（不用 6:46，會被看成幾點幾分）。 */
-    private static String words(long min) {
+    static String words(long min) {
         return min >= 48 * 60 ? min / 1440 + " 天" : min >= 60 ? min / 60 + " 小時 " + min % 60 + " 分" : min + " 分";
     }
 
@@ -529,7 +541,7 @@ final class Geek {
      * 這個市場現在開著嗎、離下一次開盤或收盤還有幾分鐘。回傳 {開著?1:0, 分鐘}。
      * [tw]：台股，休市看週末＋證交所的休市日表；否則只看週末（美股的休市日沒有資料來源，不扣）。
      */
-    private long[] session(java.util.TimeZone tz, int open, int close, boolean tw) {
+    long[] session(java.util.TimeZone tz, int open, int close, boolean tw) {
         java.util.Calendar c = java.util.Calendar.getInstance(tz);
         int min = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
         boolean off = shut(c, tw);
@@ -911,7 +923,7 @@ final class Geek {
     }
 
     /** 領獎期間：開獎（期別最後一個月的下個月 25 日）的次月 6 日起，到再三個月後的 5 日。「115年09–10月」→「12/6–3/5」。 */
-    private static String claim(String term) {
+    static String claim(String term) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]{1,2})[^0-9]+([0-9]{1,2})月").matcher(term);
         if (!m.find()) return "";
         int last = Integer.parseInt(m.group(2)), from = (last + 1) % 12 + 1, to = (last + 4) % 12 + 1;

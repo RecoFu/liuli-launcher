@@ -998,7 +998,7 @@ final class Pages {
         return String.format(java.util.Locale.US, "%.1f GB", mb / 1024f);
     }
 
-    private static long[] storage() {
+    static long[] storage() {
         try {
             android.os.StatFs s = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
             return new long[]{s.getAvailableBytes() >> 20, s.getTotalBytes() >> 20};
@@ -1007,7 +1007,7 @@ final class Pages {
         }
     }
 
-    private static String temp() {
+    static String temp() {
         for (int i = 0; i < 4; i++) {
             try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/sys/class/thermal/thermal_zone" + i + "/temp"))) {
                 float v = Float.parseFloat(r.readLine().trim());
