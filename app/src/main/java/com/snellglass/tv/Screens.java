@@ -924,22 +924,6 @@ final class Screens {
         }
 
         @Override
-        void ok() {
-            if (reading || count() == 0) return;
-            reading = true;
-            page = 0;
-            all();
-        }
-
-        @Override
-        boolean back() {
-            if (!reading) return false;
-            reading = false;
-            all();
-            return true;
-        }
-
-        @Override
         void tap(Launcher l, float x, float y) {
             if (n == 0) return;
             if (reading) {                       // 內文：點上半往前翻、下半往後翻
@@ -952,10 +936,9 @@ final class Screens {
             } else if (x >= LX - 12f && x <= LX + LW + 12f && y >= LY) {
                 int i = top + (int) ((y - LY) / RH), c = count();
                 if (i < c) {
-                    if (i == item) ok();         // 再點一次選到的那一則：看內文
-                    else pick(i, i > item ? 1 : -1);
+                    if (i != item) pick(i, i > item ? 1 : -1);
                 } else if (i == c) move(0, c - item);       // 「載入更多」那一列
-            } else if (x >= PX) ok();
+            }
         }
 
         // 觸控：上下拖換前後則、左右拖換來源，右邊預覽跟著手走（跟天氣頁、農民曆同一套）
@@ -1082,8 +1065,8 @@ final class Screens {
                 qr = link.isEmpty() ? null : Qr.encode(link);
             }
             if (qr == null) return;
-            float u = l.u, pad = size * 0.06f;
-            box(c, l, x, y, size, size, 9f, 0xF2FFFFFF, false);
+            float u = l.u, pad = size * 0.075f;
+            box(c, l, x, y, size, size, size * 0.11f, 0xF7FFFFFF, false);
             int nq = qr.length;
             float cell = (size - pad * 2f) * u / nq, ox = (x + pad) * u, oy = (y + pad) * u;
             PB.setColor(0xFF15161A);
@@ -1112,10 +1095,6 @@ final class Screens {
             News.Src s = News.SRC[sn.ids[sn.src]];
             News.Item[] a = sn.lists[sn.src];
             int na = a == null ? 0 : a.length, cur = Math.min(sn.item, Math.max(0, na - 1));
-            if (sn.reading) {
-                if (layer == 0 && na > 0) article(c, l, sn, s, a[cur], cur, na);
-                return;
-            }
             if (layer == 0) {
                 // 上排：來源。選中的固定在 AX，前面的往左排、後面的往右排，離越遠越淡
                 float w = ct(c, l, s.country + "・" + s.name, AX, 34f, 24f, 1, WHITE, Paint.Align.LEFT, 0f);
@@ -1161,88 +1140,50 @@ final class Screens {
                 }
                 String foot = sn.loading ? "正在載入更多…" : end < na ? "▼ 還有 " + (na - end) + " 則" : sn.ended ? "" : "▼ 到最後一則再按下：載入更多";
                 ct(c, l, foot, LX, 506f, 12f, 0, sn.loading ? GOLD : FAINT, Paint.Align.LEFT, 0f);
-                ct(c, l, "←→ 來源　↑↓ 新聞　確定：內文", LX + LW, 506f, 12f, 0, DIM, Paint.Align.RIGHT, 0f);
+                ct(c, l, "←→ 來源　↑↓ 新聞　返回鍵回主畫面", LX + LW, 506f, 12f, 0, DIM, Paint.Align.RIGHT, 0f);
                 return;
             }
             if (na == 0) return;
             // 右邊：選到那一則的預覽
             News.Item it = a[cur];
-            float y = PY;
-            if (sn.picSlot) {
-                float ih = PW * 9f / 16f;
-                picture(c, l, sn.pic, PX, y, PW, ih);
-                y += ih + 12f;
-            }
+            float y = PY, bottom = PY + PH;
             if (!it.tag.isEmpty()) {
                 chip(c, l, it.tag, PX, y);
                 y += 30f;
             }
-            float bottom = PY + PH, qs = sn.picSlot ? 84f : 116f;
-            boolean big = !sn.picSlot;
-            int tl = wrap(c, l, it.title, PX, y, big ? 25f : 21f, 1, WHITE, PW, big ? 4 : 2, big ? 34f : 28f);
-            y += tl * (big ? 34f : 28f) + 6f;
+            int tl = wrap(c, l, it.title, PX, y, 23f, 1, WHITE, PW, sn.picSlot ? 3 : 4, 31f);
+            y += tl * 31f + 6f;
             String meta = sn.meta ? (it.time > 0 ? stamp(it.time, false) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by) : "";
             if (!meta.isEmpty()) {
                 ct(c, l, meta, PX, y, 12.5f, 0, GOLD, Paint.Align.LEFT, PW);
-                y += 20f;
-            }
-            // 最下面一塊：左邊 RSS 附的摘要，右邊 QR code
-            float qy = bottom - qs, room = bottom - y;
-            boolean beside = qy - 10f - y < 3f * 19.5f;      // QR 上面排不到三行：摘要改排在 QR 左邊；夠的話用整個寬度、排到 QR 上面為止
-            if (!it.text.isEmpty()) {
-                if (beside) wrap(c, l, it.text.replace('\n', ' '), PX, Math.max(y, qy - 2f), 13f, 0, SOFT, PW - qs - 14f, Math.max(1, (int) ((bottom - Math.max(y, qy - 2f)) / 18.5f)), 18.5f);
-                else wrap(c, l, it.text.replace('\n', ' '), PX, y + 2f, 13.5f, 0, SOFT, PW, Math.max(1, (int) ((qy - 10f - y) / 19.5f)), 19.5f);
-            }
-            code(c, l, it.link, PX + PW - qs, qy, qs);
-            if (!beside || it.text.isEmpty()) ct(c, l, "手機掃描看原文", PX + PW - qs - 10f, bottom - 16f, 11.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
-        }
-
-        /** 內文：只顯示 RSS 給的文字。左邊標題和內文（上下翻頁），右邊配圖和大一點的 QR code。 */
-        private void article(Canvas c, Ctx l, Snap sn, News.Src s, News.Item it, int cur, int na) {
-            float u = l.u, x = 70f, tw = 560f, rx = 668f, rw = 222f;
-            ct(c, l, s.country + "・" + s.name + "　" + (s.lang == News.ZH ? "" : s.lang + "・") + s.kind, x, 34f, 14f, 0, FAINT, Paint.Align.LEFT, tw);
-            float y = 60f;
-            if (!it.tag.isEmpty()) {
-                chip(c, l, it.tag, x, y);
-                y += 30f;
-            }
-            y += wrap(c, l, it.title, x, y, 25f, 1, WHITE, tw, 3, 34f) * 34f + 4f;
-            String meta = sn.meta ? (it.time > 0 ? stamp(it.time, false) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by) : "";
-            if (!meta.isEmpty()) {
-                ct(c, l, meta, x, y, 13f, 0, GOLD, Paint.Align.LEFT, tw);
                 y += 22f;
             }
-            box(c, l, x, y + 4f, tw, 1f, 0f, 0x33FFFFFF, false);
-            y += 16f;
-            float lineH = 28f, bottom = 488f;
-            int per = Math.max(1, (int) ((bottom - y) / lineH));
-            if (it.text.isEmpty()) {
-                pages = 1;
-                ct(c, l, "這一則的 RSS 沒有附內文。", x, y, 17f, 0, SOFT, Paint.Align.LEFT, 0f);
-                ct(c, l, "用手機掃右邊的 QR code 看原文。", x, y + lineH, 17f, 0, FAINT, Paint.Align.LEFT, 0f);
-            } else {
-                TP.setTypeface(l.faces[0]);
-                TP.setTextSize(17f * u);
-                TP.setColor(0xF2FFFFFF);
-                TP.setTextAlign(Paint.Align.LEFT);
-                java.util.ArrayList<String> ls = split(it.text, tw * u);
-                int np = Math.max(1, (ls.size() + per - 1) / per), pg = Math.min(sn.page, np - 1);
-                pages = np;
-                float asc = -TP.getFontMetrics().ascent;
-                for (int i = pg * per, k = 0; i < ls.size() && k < per; i++, k++) c.drawText(ls.get(i), x * u, (y + k * lineH) * u + asc, TP);
-                if (pg == np - 1) ct(c, l, "— RSS 提供的內容到這裡，全文請看原文 —", x, Math.min(bottom - 4f, y + (ls.size() - pg * per) * lineH + 8f), 12f, 0, DIM, Paint.Align.LEFT, 0f);
-                if (np > 1) ct(c, l, "第 " + (pg + 1) + " ／ " + np + " 頁", x + tw, 506f, 12f, 0, FAINT, Paint.Align.RIGHT, 0f);
-            }
-            ct(c, l, "↑↓ 翻頁　←→ 前後則（" + (cur + 1) + "／" + na + "）　返回：回列表", x, 506f, 12f, 0, DIM, Paint.Align.LEFT, 0f);
-            // 右邊：配圖、QR code
-            float ry = 96f;
+            String text = it.text.replace('\n', ' ');
             if (sn.picSlot) {
-                picture(c, l, sn.pic, rx, ry, rw, rw * 9f / 16f);
-                ry += rw * 9f / 16f + 18f;
+                // 有圖：圖放最下面，摘要只排到圖上面為止（所以比較短）；QR code 壓在圖的右下角
+                float ih = PW * 9f / 16f, iy = bottom - ih, qs = 82f;
+                if (!text.isEmpty() && iy - 8f - y >= 19.5f) wrap(c, l, text, PX, y, 13.5f, 0, SOFT, PW, (int) ((iy - 8f - y) / 19.5f), 19.5f);
+                picture(c, l, sn.pic, PX, iy, PW, ih);
+                code(c, l, it.link, PX + PW - qs - 8f, bottom - qs - 8f, qs);
+            } else {
+                // 沒圖：摘要用整個寬度往下排，最後幾行讓出右下角給 QR code
+                float qs = 112f, qy = bottom - qs;
+                if (!text.isEmpty()) {
+                    TP.setTypeface(l.faces[0]);
+                    TP.setTextSize(14f * l.u);
+                    java.util.ArrayList<String> ls = split(text, PW * l.u);
+                    int full = Math.max(0, (int) ((qy - 8f - y) / 20.5f)), k = Math.min(full, ls.size());
+                    StringBuilder head = new StringBuilder(), rest = new StringBuilder();
+                    for (int i = 0; i < ls.size(); i++) {
+                        if (i < k) head.append(ls.get(i)).append(i < k - 1 ? "\n" : "");
+                        else rest.append(ls.get(i));
+                    }
+                    if (k > 0) wrap(c, l, head.toString(), PX, y, 14f, 0, SOFT, PW, k, 20.5f);
+                    float y2 = y + k * 20.5f;
+                    if (rest.length() > 0) wrap(c, l, rest.toString(), PX, y2, 14f, 0, SOFT, PW - qs - 14f, Math.max(1, (int) ((bottom - y2) / 20.5f)), 20.5f);
+                } else ct(c, l, "手機掃描看原文", PX + PW - qs - 10f, bottom - 16f, 11.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                code(c, l, it.link, PX + PW - qs, qy, qs);
             }
-            float qs = 168f;
-            code(c, l, it.link, rx + (rw - qs) * 0.5f, ry, qs);
-            ct(c, l, "手機掃描看原文", rx + rw * 0.5f, ry + qs + 8f, 12.5f, 0, FAINT, Paint.Align.CENTER, 0f);
         }
     }
 
