@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
             if (bg >= 0 && bg < Backdrop.COUNT) conf.bg = bg;
             if (in.hasExtra("hue")) conf.hue = in.getFloatExtra("hue", conf.hue);      // 除錯：背景色相、鮮豔度（--ef）
             if (in.hasExtra("sat")) conf.sat = in.getFloatExtra("sat", conf.sat);
+            if (in.hasExtra("fakeopen")) Geek.fakeOpen = in.getIntExtra("fakeopen", 0);      // 除錯：假裝台股（1）或美股（2）開盤中
             if (in.hasExtra("fakesrc")) {         // 除錯：塞幾個假的訊號源（模擬器沒有電視輸入）
                 java.util.ArrayList<String[]> fs = new java.util.ArrayList<>();
                 for (int i = 1; i <= in.getIntExtra("fakesrc", 6); i++) {

@@ -19,7 +19,7 @@ import java.util.TimeZone;
 /**
  * 金融圈資訊列的資料：只抓指標、只顯示，不做自選、不給任何買賣建議。
  * 來源都不用金鑰，由電視直接連：加權指數（證交所基本市況）、台指期日夜盤（期交所行情）、
- * 美股三大指數與美元台幣（Yahoo Finance 的圖表接口，非正式）、加密貨幣（CoinGecko）、除息預告（證交所開放資料）。
+ * 美股三大指數、VIX、台積電 ADR 與美元台幣（Yahoo Finance 的圖表接口，非正式）、加密貨幣（CoinGecko）、除息預告（證交所開放資料）。
  * 沒人看金融圈模式就不抓；抓不到就留著舊的。
  */
 final class Finance {
@@ -42,7 +42,9 @@ final class Finance {
 
     volatile long touched;
     volatile int seq;
-    volatile Q taiex, txf, dji, spx, ndq, twd, btc, eth;
+    volatile Q taiex, txf, dji, spx, ndq, twd, btc, eth, vix, tsm;
+    /** 加權指數今天的最高、最低；0＝沒有。 */
+    volatile double taiexHi, taiexLo;
     /** 加權指數的累計成交金額（億元）；-1＝沒有。 */
     volatile double turnover = -1;
     volatile boolean txNight, txClosed;
@@ -146,6 +148,8 @@ final class Finance {
                     if ((q = yahoo("%5EDJI")) != null) dji = q;
                     if ((q = yahoo("%5EGSPC")) != null) spx = q;
                     if ((q = yahoo("%5EIXIC")) != null) ndq = q;
+                    if ((q = yahoo("%5EVIX")) != null) vix = q;
+                    if ((q = yahoo("TSM")) != null) tsm = q;
                     if ((q = yahoo("TWD=X")) != null) {
                         twd = q;
                         slowOk = now;
@@ -196,6 +200,11 @@ final class Finance {
             idxOk = SystemClock.elapsedRealtime();
         }
         if (!Double.isNaN(m)) turnover = m / 1000.0;
+        double h = num(o.optString("h")), l = num(o.optString("l"));
+        if (!Double.isNaN(h) && !Double.isNaN(l)) {
+            taiexHi = h;
+            taiexLo = l;
+        }
     }
 
     /** 台指期近月：日盤或夜盤；順便拿現貨當加權指數的備援。 */

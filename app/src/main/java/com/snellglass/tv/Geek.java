@@ -508,29 +508,81 @@ final class Geek {
         mini(2, 19f, "道瓊", fin.dji);
         mini(2, 31f, "標普", fin.spx);
         mini(2, 43f, "那指", fin.ndq);
-        // 4. 開收盤倒數與除息
+        // 4. 開收盤倒數，右半邊是盤中數據／除息／公開申購
         long[] tw = session(java.util.TimeZone.getTimeZone("Asia/Taipei"), 9 * 60, 13 * 60 + 30, true);
         long[] us = session(java.util.TimeZone.getTimeZone("America/New_York"), 9 * 60 + 30, 16 * 60, false);
-        // 右半邊輪流列「除息」和「公開申購」：一頁三筆、每 5 秒換一頁。兩種都有就一頁除息、一頁申購交替，
-        // 各自翻自己的下一頁，所以不管申購有幾檔，除息每隔一頁就會回來
+        if (fakeOpen == 1) tw = new long[]{1, 135};
+        if (fakeOpen == 2) us = new long[]{1, 200};
+        // 大字給現在最該看的市場：開盤中的優先，都休市就給比較快開盤的；另一個市場縮成底下一行
+        boolean usMain = tw[0] != 1 && (us[0] == 1 || us[1] < tw[1]);
+        long[] mk = usMain ? us : tw, ot = usMain ? tw : us;
+        // 盤中才有的三行（只列指標）：台股＝期現價差、今日高低、振幅；美股＝VIX、台積電 ADR、標普
+        String[] lvL = new String[3], lvV = new String[3];
+        int[] lvC = new int[3];
+        int nl = 0;
+        if (mk[0] == 1 && !usMain) {
+            Finance.Q ix = fin.taiex, fx = fin.txf;
+            if (ix != null && fx != null && !fin.txNight && !fin.txClosed) {
+                double basis = fx.last - ix.last;
+                lvL[nl] = basis >= 0 ? "期貨正價差" : "期貨逆價差";
+                lvV[nl] = String.format(Locale.US, "%,.0f 點", Math.abs(basis));
+                lvC[nl++] = SOFT;
+            }
+            double hi = fin.taiexHi, lo = fin.taiexLo;
+            if (ix != null && hi > 0 && lo > 0) {
+                lvL[nl] = "最高／最低";
+                lvV[nl] = String.format(Locale.US, "%,.0f／%,.0f", hi, lo);
+                lvC[nl++] = SOFT;
+                lvL[nl] = "振幅";
+                lvV[nl] = String.format(Locale.US, "%.2f%%", ix.prev > 0 ? (hi - lo) / ix.prev * 100.0 : 0.0);
+                lvC[nl++] = SOFT;
+            }
+        } else if (mk[0] == 1) {
+            Finance.Q v = fin.vix, ad = fin.tsm, sp = fin.spx;
+            if (v != null) {
+                lvL[nl] = "VIX 恐慌指數";
+                lvV[nl] = String.format(Locale.US, "%.2f", v.last);
+                lvC[nl++] = SOFT;
+            }
+            if (ad != null) {
+                lvL[nl] = "台積電 ADR";
+                lvV[nl] = sgn(ad.pct(), 2) + "%";
+                lvC[nl++] = tone(ad.diff());
+            }
+            if (sp != null) {
+                lvL[nl] = "標普 500";
+                lvV[nl] = sgn(sp.pct(), 2) + "%";
+                lvC[nl++] = tone(sp.diff());
+            }
+        }
+        // 右半邊一頁三行、每 5 秒換一頁：盤中數據每隔一頁出現一次；除息和公開申購一頁一頁交替、各自翻自己的下一頁，
+        // 所以不管申購有幾檔，除息都會回來
         String[] dv0 = fin.exDiv, sb0 = fin.subs;
         int nd = dv0 == null ? 0 : dv0.length, nsb = sb0 == null ? 0 : sb0.length;
         int pd = (nd + 2) / 3, ps = (nsb + 2) / 3;
-        divRoll = pd + ps > 1;
+        divRoll = pd + ps + (nl > 0 ? 1 : 0) > 1;
         long tick = System.currentTimeMillis() / DIV_MS;
+        boolean livePage = nl > 0 && (pd + ps == 0 || tick % 2 == 0);
+        if (nl > 0) tick /= 2;
         boolean both = pd > 0 && ps > 0, subPage = pd == 0 || (both && tick % 2 == 1);
         String[] dv = subPage ? sb0 : dv0;
         int page = (int) ((both ? tick / 2 : tick) % Math.max(1, subPage ? ps : pd));
-        boolean hasDv = dv != null && dv.length > 0;
+        boolean hasDv = livePage || (dv != null && dv.length > 0);
         // 抬頭直接寫現在開著還是休市；大字是「還有多久」，數字大、單位小，後面接「後開盤／後收盤」
-        float hx = cx[3] + 10f + t("台股", cx[3] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
-        t(tw[0] == 1 ? "開盤中" : "休市", hx + 6f, 6.5f, 9f, 0, tw[0] == 1 ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+        float hx = cx[3] + 10f + t(usMain ? "美股" : "台股", cx[3] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+        t(mk[0] == 1 ? "開盤中" : "休市", hx + 6f, 6.5f, 9f, 0, mk[0] == 1 ? GOLD : FAINT, Paint.Align.LEFT, 0f);
         final float dvW = 122f;
-        if (hasDv) {
-            float rx = cx[3] + cw[3] - 10f;
+        float rx = cx[3] + cw[3] - 10f;
+        if (livePage) {
+            t("盤中", rx, 6.5f, 9f, 0, GOLD, Paint.Align.RIGHT, 0f);
+            for (int k = 0; k < nl; k++) {
+                float y = 20.5f + k * 12.5f, aw = t(lvV[k], rx, y, 9.5f, 1, lvC[k], Paint.Align.RIGHT, 0f) + 5f;
+                t(lvL[k], rx - aw, y, 9.5f, 0, FAINT, Paint.Align.RIGHT, dvW - aw);
+            }
+        } else if (hasDv) {
             t((subPage ? "公開申購" : "除息") + (dv.length > 3 ? "・" + (page + 1) + "/" + (subPage ? ps : pd) + " 頁" : dv.length > 1 ? "・共 " + dv.length + " 檔" : ""), rx, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
             for (int k = 0; k < 3 && page * 3 + k < dv.length; k++) {
-                // 「12/10 台積電 7.00」：金額靠右寫完整，日期和名稱排在它左邊，太長就截名稱；沒公布金額的只寫日期和名稱
+                // 「12/10 台積電 7.00」：金額靠右寫完整，日期和名稱排在它左邊，太長就截名稱；沒公布金額的寫「未公布」
                 String d = dv[page * 3 + k];
                 int sp = d.lastIndexOf(' ');
                 boolean amt = sp > 0 && sp < d.length() - 1 && d.substring(sp + 1).matches("[0-9.]+");
@@ -540,7 +592,7 @@ final class Geek {
             }
         }
         float px = cx[3] + 10f;
-        long mins = tw[1];
+        long mins = mk[1];
         if (mins >= 48 * 60) {
             px += t(String.valueOf(mins / 1440), px, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f) + 2f;
             px += t("天", px, 30f, 10f, 0, SOFT, Paint.Align.LEFT, 0f) + 3f;
@@ -552,8 +604,8 @@ final class Geek {
             px += t(String.valueOf(mins % 60), px, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f) + 2f;
             px += t("分", px, 30f, 10f, 0, SOFT, Paint.Align.LEFT, 0f) + 3f;
         }
-        t(tw[0] == 1 ? "後收盤" : "後開盤", px + 2f, 30f, 10f, 0, FAINT, Paint.Align.LEFT, 0f);
-        line("美股 " + words(us[1]) + (us[0] == 1 ? "後收盤" : "後開盤"), 3, us[0] == 1 ? SOFT : FAINT, hasDv ? dvW + 6f : 0f);
+        t(mk[0] == 1 ? "後收盤" : "後開盤", px + 2f, 30f, 10f, 0, FAINT, Paint.Align.LEFT, 0f);
+        line((usMain ? "台股 " : "美股 ") + words(ot[1]) + (ot[0] == 1 ? "後收盤" : "後開盤"), 3, ot[0] == 1 ? SOFT : FAINT, hasDv ? dvW + 6f : 0f);
         // 5. 加密貨幣
         q = fin.btc;
         float br = head(cx[4], cw[4], "比特幣", "USD・24 小時", q == null ? "—" : String.format(Locale.US, "%,.0f", q.last), "", false);
@@ -607,6 +659,8 @@ final class Geek {
     /** 除息、申購不只一頁：金融圈那一列也要每 5 秒重畫來換頁。 */
     private volatile boolean divRoll;
     private static final long DIV_MS = 5000L;
+    /** 除錯：假裝某個市場開盤中（1 台股、2 美股），用來看盤中那一頁的版面。 */
+    static volatile int fakeOpen;
 
     private void paintWeather(Weather.Now w) {
         Bitmap b = begin();
