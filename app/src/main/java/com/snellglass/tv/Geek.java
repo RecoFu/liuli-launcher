@@ -681,7 +681,7 @@ final class Geek {
         float[] oil = lf.oil;
         Life.Invoice[] inv = lf.invoices;
         // 發票：每一期兩頁（大獎號碼、其他獎項的對法），兩期輪流
-        Life.Invoice iv = inv == null ? null : inv[(int) (tick / 2 % inv.length)];
+        Life.Invoice iv = inv == null ? null : inv[(int) (tick / 2 % inv.length)];      // 每一期停兩拍（10 秒）
         final boolean invMore = tick % 2 == 1;
         Life.Crop[] cr = lf.crops;
         int n = 0;
@@ -698,7 +698,16 @@ final class Geek {
         }
         want[cPow] = lf.load < 0f ? 130f : Math.max(10f + mw("用電", 11f, 1) + 12f + mw(powSub, 9f, 0) + 10f, mw(powLine, 9f, 0) + 20f);
         float invLab = mw("特別獎", 9.5f, 0) + 8f;
-        if (cInv >= 0) want[cInv] = iv == null ? 140f : Math.max(10f + invLab + mw(join(iv.first), 10.5f, 1) + 12f + mw("1,000 萬", 9f, 0) + 10f,
+        // 發票：左半是三個大獎，右半是其他獎的對法，兩半並排（整列太擠放不下時才分成兩頁輪流）
+        final String[] invR = {"五獎 末 4 碼 1 千・四獎 末 5 碼 4 千", "三獎 末 6 碼 1 萬・二獎 末 7 碼 4 萬"};
+        float invL = 0f, invRW = 0f;
+        if (iv != null) {
+            invL = invLab + mw(join(iv.first), 10.5f, 1) + 8f + mw("1,000 萬", 9f, 0);
+            invRW = Math.max(mw(invR[0], 9.5f, 0), mw("六獎 末 3 碼", 9.5f, 0) + 8f + mw(tails(iv), 10.5f, 1) + 8f + mw("200 元", 9f, 0));
+        }
+        final float invBoth = 20f + invL + 25f + invRW;
+        // 並排要將近 500dp，一般放不下：這張卡只要「一頁的內容」那麼寬，不留空白；整列真的有剩才會並排
+        if (cInv >= 0) want[cInv] = iv == null ? 140f : Math.max(Math.max(20f + invL, 20f + invRW),
                 10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term + "・領獎 " + claim(iv.term), 9f, 0) + 10f);
         // 蔬果：一欄三樣；整列還有空間就排兩欄
         float nameW = 0f, priceW = 0f, dMax = 0f;
@@ -793,23 +802,28 @@ final class Geek {
             } else {
                 String cl = claim(iv.term);
                 t(iv.term + (cl.isEmpty() ? "" : "・領獎 " + cl), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("統一發票", 11f, 1));
-                float xr = cx[i] + cw[i] - 10f, xv = cx[i] + 10f + invLab;
-                if (!invMore) {
+                boolean both = cw[i] >= invBoth - 1f;
+                float xv = cx[i] + 10f + invLab, xr = both ? cx[i] + 10f + invL : cx[i] + cw[i] - 10f;
+                if (both || !invMore) {
                     String[] lab = {"特別獎", "特獎", "頭獎"}, val = {iv.special, iv.grand, join(iv.first)}, amt = {"1,000 萬", "200 萬", "20 萬"};
                     for (int k = 0; k < 3; k++) {
                         float y = 20.5f + k * 12.5f, aw = t(amt[k], xr, y + 0.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
                         t(lab[k], cx[i] + 10f, y, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
                         t(val[k], xv, y - 0.5f, 10.5f, 1, k == 0 ? GOLD : WHITE, Paint.Align.LEFT, xr - aw - 8f - xv);
                     }
-                } else {
-                    // 六獎：頭獎末 3 碼，最常中的，號碼直接列出來；二到五獎只寫對幾碼和獎金
-                    StringBuilder tail = new StringBuilder();
-                    for (String f : iv.first) tail.append(tail.length() > 0 ? "　" : "").append(f.substring(f.length() - 3));
-                    float aw = t("200 元", xr, 21f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
-                    t("末 3 碼", cx[i] + 10f, 20.5f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
-                    t(tail.toString(), xv, 20f, 10.5f, 1, GOLD, Paint.Align.LEFT, xr - aw - 8f - xv);
-                    t("頭獎末 4 碼 1 千・末 5 碼 4 千", cx[i] + 10f, 33f, 9.5f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
-                    t("末 6 碼 1 萬・末 7 碼 4 萬", cx[i] + 10f, 45.5f, 9.5f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
+                }
+                if (both || invMore) {
+                    // 六獎（頭獎末 3 碼）最常中，號碼直接列出來；二到五獎只寫對幾碼和獎金
+                    float x0 = both ? xr + 25f : cx[i] + 10f, x1 = cx[i] + cw[i] - 10f;
+                    if (both) {
+                        P.setColor(0x26FFFFFF);
+                        c.drawRect((xr + 12f) * s, 21f * s, (xr + 12.6f) * s, 55f * s, P);
+                    }
+                    float lw = t("六獎 末 3 碼", x0, 20.5f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    float tw = t(tails(iv), x0 + lw + 8f, 20f, 10.5f, 1, GOLD, Paint.Align.LEFT, 0f);
+                    t("200 元", x0 + lw + 16f + tw, 21f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    t(invR[0], x0, 33f, 9.5f, 0, SOFT, Paint.Align.LEFT, x1 - x0);
+                    t(invR[1], x0, 45.5f, 9.5f, 0, SOFT, Paint.Align.LEFT, x1 - x0);
                 }
             }
         }
@@ -844,6 +858,13 @@ final class Geek {
         if (!m.find()) return "";
         int last = Integer.parseInt(m.group(2)), from = (last + 1) % 12 + 1, to = (last + 4) % 12 + 1;
         return from + "/6–" + to + "/5";
+    }
+
+    /** 三個頭獎的末 3 碼。 */
+    private static String tails(Life.Invoice iv) {
+        StringBuilder sb = new StringBuilder();
+        for (String f : iv.first) sb.append(sb.length() > 0 ? "　" : "").append(f.substring(f.length() - 3));
+        return sb.toString();
     }
 
     private static String join(String[] a) {

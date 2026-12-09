@@ -1895,6 +1895,19 @@ final class Launcher {
                 }
             }
         }
+        // 有開的主題（現在的模式＋輪播清單裡勾的）資料在背景先讀好，切過去或輪到時不用從「讀取中」開始
+        {
+            int use = conf.mode == Conf.CAROUSEL ? 0 : 1 << conf.mode;
+            for (int cm : conf.carList) use |= 1 << cm;
+            if ((use >> Geek.LIFE & 1) != 0) life.touch();
+            if ((use >> Geek.ARTS & 1) != 0) {
+                int ci = Weather.index(conf.city);
+                arts.lat = Weather.LAT[ci];
+                arts.lon = Weather.LON[ci];
+                arts.cityName = Weather.NAMES[ci];
+                arts.touch();
+            }
+        }
         // 藝文頁開著：資料照設定的縣市抓；有新的一批、或配圖抓好了就重畫
         if (full == artsScreen) {
             int ci = Weather.index(conf.city);
