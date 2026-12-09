@@ -19,7 +19,7 @@ android {
         minSdk 21
         targetSdk 34
         versionCode buildNumber
-        versionName System.getenv("LIULI_VERSION_NAME") ?: "2.0.7"
+        versionName System.getenv("LIULI_VERSION_NAME") ?: "2.1.0"
         // 正式版才登記成主畫面（HOME）；本機建置的不搶電視的主畫面
         manifestPlaceholders = [homeEnabled: keystorePath != null ? "true" : "false"]
         // 名稱一律「琉璃 Launcher」（本機建置也一樣，不加別的字樣）

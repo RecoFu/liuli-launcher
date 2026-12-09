@@ -437,6 +437,8 @@ final class Geek {
     volatile boolean probe;
     /** 目前地點的 {緯度, 經度}（選了鄉鎮就是鄉鎮的）；null＝用縣市的。 */
     volatile float[] at;
+    /** 設定的鄉鎮（空字串＝全區）。 */
+    volatile String town = "";
 
     private long ms() {
         long f = freezeAt;
@@ -473,6 +475,19 @@ final class Geek {
         return begin(w, 5);
     }
 
+    /** 卡片照 [order] 的順序由左排到右（order[第幾格]＝原本第幾張）；畫的程式照舊用原本的編號，位置在這裡換好。 */
+    private Bitmap begin(int[] order) {
+        float[] w = weight(painting), want = new float[5];
+        for (int k = 0; k < 5; k++) want[k] = w[order[k]];
+        Bitmap b = begin(want, 5);
+        float[] x = cx.clone(), ww = cw.clone();
+        for (int k = 0; k < 5; k++) {
+            cx[order[k]] = x[k];
+            cw[order[k]] = ww[k];
+        }
+        return b;
+    }
+
     /** [want]：每張卡片想要的寬度（任何單位，只看比例）；整列的寬度固定，照比例分給 [n] 張。 */
     private Bitmap begin(float[] want, int n) {
         s = u;
@@ -500,6 +515,14 @@ final class Geek {
             frontN = cn;
             System.arraycopy(cx, 0, frontX, 0, cn);
             System.arraycopy(cw, 0, frontW, 0, cn);
+            // 交出去的位置一律由左到右排好（卡片順序可能換過）：點擊要靠它判斷是第幾張
+            for (int i = 1; i < cn; i++) for (int j = i; j > 0 && frontX[j] < frontX[j - 1]; j--) {
+                float tx = frontX[j], tw = frontW[j];
+                frontX[j] = frontX[j - 1];
+                frontW[j] = frontW[j - 1];
+                frontX[j - 1] = tx;
+                frontW[j - 1] = tw;
+            }
             seq++;
         }
     }
@@ -569,8 +592,11 @@ final class Geek {
         return tried ? "暫時抓不到" : "讀取中";
     }
 
+    /** 金融圈由左到右：加權、台指期、開收盤與除息（都是台股），再來匯率與美股、加密貨幣。 */
+    private static final int[] FIN_ORDER = {0, 1, 3, 2, 4};
+
     private void paintFinance() {
-        Bitmap b = begin();
+        Bitmap b = begin(FIN_ORDER);
         // 走勢線先畫，字壓在上面
         Finance.Q q = fin.taiex;
         if (q != null) trend(cx[0], cw[0], fin.taiexH, q.prev, tone(q.diff()));
@@ -748,12 +774,13 @@ final class Geek {
         float[] oil = lf.oil;
         Life.Invoice[] inv = lf.invoices;
         // 發票：每一期兩頁（大獎號碼、其他獎項的對法），兩期輪流
-        Life.Invoice iv = inv == null ? null : inv[(int) (tick / 2 % inv.length)];      // 每一期停兩拍（10 秒）
-        final boolean invMore = tick % 2 == 1;
+        Life.Invoice iv = inv == null ? null : inv[(int) (tick / 3 % inv.length)];      // 每一期三頁，一頁停一拍
+        final int invPg = (int) (tick % 3);
         Life.Crop[] cr = lf.crops;
         int n = 0;
         // 有縣市宣布時讓出發票那一張（五張擠在一列放不下；颱風豪雨時菜價比較要緊）
-        final int cOff = n++, cOil = n++, cPow = n++, cInv = off ? -1 : n++, cCrop = n++;
+        // 由左到右照關聯排：災防假和蔬果（颱風豪雨最先影響菜價）、油價（物價）、用電和水庫（水電供應）、最後發票；發票排最後，讓位時其他卡的位置不會變
+        final int cOff = n++, cCrop = n++, cOil = n++, cPow = n++, cRes = n++, cInv = off ? -1 : n++;
         float[] want = new float[n];
         final String offAt = lv == null ? wait(lf.leaveTried) : lf.leaveAt.isEmpty() ? "人事行政總處" : lf.leaveAt + " 更新";
         want[cOff] = off ? 170f : Math.max(10f + mw("無放假區域", 12f, 1) + 10f, Math.max(10f + mw("災防假", 11f, 1) + 10f, mw(offAt, 9f, 0) + 20f));
@@ -767,17 +794,24 @@ final class Geek {
         }
         want[cPow] = lf.load < 0f ? 130f : Math.max(10f + mw("用電", 11f, 1) + 12f + mw(powSub, 9f, 0) + 10f, mw(powLine, 9f, 0) + 20f);
         float invLab = mw("特別獎", 9.5f, 0) + 8f;
-        // 發票：左半是三個大獎，右半是其他獎的對法，兩半並排（整列太擠放不下時才分成兩頁輪流）
-        final String[] invR = {"五獎 末 4 碼 1 千・四獎 末 5 碼 4 千", "三獎 末 6 碼 1 萬・二獎 末 7 碼 4 萬"};
-        float invL = 0f, invRW = 0f;
-        if (iv != null) {
-            invL = invLab + mw(join(iv.first), 10.5f, 1) + 8f + mw("1,000 萬", 9f, 0);
-            invRW = Math.max(mw(invR[0], 9.5f, 0), mw("六獎 末 3 碼", 9.5f, 0) + 8f + mw(tails(iv), 10.5f, 1) + 8f + mw("200 元", 9f, 0));
+        // 發票：一頁只放一組號碼那麼寬，分三頁輪流（特別獎與特獎、三組頭獎、六獎與其他獎的對法），不讓它佔掉半列
+        if (cInv >= 0) want[cInv] = iv == null ? 130f : Math.max(20f + invLab + mw("00000000", 10.5f, 1) + 8f + mw("1,000 萬", 9f, 0),
+                10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term, 9f, 0) + 10f);
+        // 水庫：你那個縣市主要靠的那一座；沒有對應的縣市顯示全臺蓄水率最低的
+        Life.Res[] rsv = lf.reservoirs;
+        Life.Res rMain = null, rNext = null;
+        boolean rMine = false;
+        if (rsv != null && rsv.length > 0) {
+            for (String m0 : Life.supply(Weather.NAMES[Weather.index(city)], town)) for (Life.Res x : rsv) if (x.name.startsWith(m0)) {
+                if (rMain == null) rMain = x;
+                else if (rNext == null) rNext = x;
+            }
+            rMine = rMain != null;
+            if (rMain == null) for (Life.Res x : rsv) if (rMain == null || x.pct < rMain.pct) rMain = x;
         }
-        final float invBoth = 20f + invL + 25f + invRW;
-        // 並排要將近 500dp，一般放不下：這張卡只要「一頁的內容」那麼寬，不留空白；整列真的有剩才會並排
-        if (cInv >= 0) want[cInv] = iv == null ? 140f : Math.max(Math.max(20f + invL, 20f + invRW),
-                10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term + "・領獎 " + claim(iv.term), 9f, 0) + 10f);
+        final String resSub = rMain == null ? "" : rMain.name.replace("水庫", ""), resLine = rMain == null ? wait(lf.resTried)
+                : rNext != null ? rNext.name.replace("水庫", "") + " " + Math.round(rNext.pct) + "%" : rMine ? "有效蓄水率" : "全臺最低";
+        want[cRes] = rMain == null ? 90f : Math.max(Math.max(10f + mw("水庫", 11f, 1) + 10f + mw(resSub, 9f, 0) + 10f, 10f + mw(f1(rMain.pct), 20f, 2) + 2f + mw("%", 10f, 0) + 10f), mw(resLine, 9f, 0) + 20f);
         // 蔬果：一欄三樣；整列還有空間就排兩欄
         float nameW = 0f, priceW = 0f, dMax = 0f;
         if (cr != null) for (Life.Crop c1 : cr) {
@@ -789,6 +823,7 @@ final class Geek {
         float colW = nameW + 10f + numW;
         float used = GAP * (n - 1);
         for (int i = 0; i < n; i++) if (i != cCrop) used += want[i];
+        final String cropHead = "台北一・" + lf.cropDate;
         int cols = cr == null ? 1 : W - used >= 20f + colW * 2f + 16f ? 2 : 1;
         want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("蔬果批發", 11f, 1) + 12f + mw("台北一・" + lf.cropDate, 9f, 0) + 10f);
         if (off) {                 // 災防假拿其他卡片排完剩下的寬度（其他卡片的數字不能被擠掉），最多 300
@@ -875,31 +910,39 @@ final class Geek {
                 line(wait(lf.invTried), i, FAINT, 0f);
             } else {
                 String cl = claim(iv.term);
-                t(iv.term + (cl.isEmpty() ? "" : "・領獎 " + cl), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("統一發票", 11f, 1));
-                boolean both = cw[i] >= invBoth - 1f;
-                float xv = cx[i] + 10f + invLab, xr = both ? cx[i] + 10f + invL : cx[i] + cw[i] - 10f;
-                if (both || !invMore) {
-                    String[] lab = {"特別獎", "特獎", "頭獎"}, val = {iv.special, iv.grand, join(iv.first)}, amt = {"1,000 萬", "200 萬", "20 萬"};
-                    for (int k = 0; k < 3; k++) {
-                        float y = 20.5f + k * 12.5f, aw = t(amt[k], xr, y + 0.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                t(iv.term, cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("統一發票", 11f, 1));
+                float xv = cx[i] + 10f + invLab, xr = cx[i] + cw[i] - 10f;
+                if (invPg < 2) {
+                    String[] lab = invPg == 0 ? new String[]{"特別獎", "特獎"} : new String[]{"頭獎", "", ""};
+                    String[] val = invPg == 0 ? new String[]{iv.special, iv.grand} : iv.first;
+                    String[] amt = invPg == 0 ? new String[]{"1,000 萬", "200 萬"} : new String[]{"20 萬", "", ""};
+                    for (int k = 0; k < val.length && k < 3; k++) {
+                        float y = 20.5f + k * 12.5f, aw = amt[k].isEmpty() ? 0f : t(amt[k], xr, y + 0.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
                         t(lab[k], cx[i] + 10f, y, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
-                        t(val[k], xv, y - 0.5f, 10.5f, 1, k == 0 ? GOLD : WHITE, Paint.Align.LEFT, xr - aw - 8f - xv);
+                        t(val[k], xv, y - 0.5f, 10.5f, 1, invPg == 0 && k == 0 ? GOLD : WHITE, Paint.Align.LEFT, xr - aw - 8f - xv);
                     }
-                }
-                if (both || invMore) {
-                    // 六獎（頭獎末 3 碼）最常中，號碼直接列出來；二到五獎只寫對幾碼和獎金
-                    float x0 = both ? xr + 25f : cx[i] + 10f, x1 = cx[i] + cw[i] - 10f;
-                    if (both) {
-                        P.setColor(0x26FFFFFF);
-                        c.drawRect((xr + 12f) * s, 21f * s, (xr + 12.6f) * s, 55f * s, P);
-                    }
-                    float lw = t("六獎 末 3 碼", x0, 20.5f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
-                    float tw = t(tails(iv), x0 + lw + 8f, 20f, 10.5f, 1, GOLD, Paint.Align.LEFT, 0f);
-                    t("200 元", x0 + lw + 16f + tw, 21f, 9f, 0, FAINT, Paint.Align.LEFT, 0f);
-                    t(invR[0], x0, 33f, 9.5f, 0, SOFT, Paint.Align.LEFT, x1 - x0);
-                    t(invR[1], x0, 45.5f, 9.5f, 0, SOFT, Paint.Align.LEFT, x1 - x0);
+                    if (invPg == 0 && !cl.isEmpty()) t("領獎 " + cl, cx[i] + 10f, 45.5f, 9.5f, 0, FAINT, Paint.Align.LEFT, cw[i] - 20f);
+                } else {
+                    // 六獎（頭獎末 3 碼）最常中，號碼直接列出來；二到五獎只寫對幾碼
+                    float x0 = cx[i] + 10f, lw = t("六獎", x0, 20.5f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    t(tails(iv).replace("　", " "), x0 + lw + 8f, 20f, 10.5f, 1, GOLD, Paint.Align.LEFT, xr - x0 - lw - 8f);
+                    t("頭獎末 3 碼・200 元", x0, 33f, 9.5f, 0, SOFT, Paint.Align.LEFT, xr - x0);
+                    t("末 4～7 碼：1 千～4 萬", x0, 45.5f, 9.5f, 0, SOFT, Paint.Align.LEFT, xr - x0);
                 }
             }
+        }
+        // 水庫
+        {
+            int i = cRes;
+            t("水庫", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+            if (rMain == null) {
+                t("—", cx[i] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
+            } else {
+                t(resSub, cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("水庫", 11f, 1));
+                float bw = t(f1(rMain.pct), cx[i] + 10f, 19f, 20f, 2, rMain.pct < 30f ? GOLD : WHITE, Paint.Align.LEFT, 0f);
+                t("%", cx[i] + 12f + bw, 30f, 10f, 0, FAINT, Paint.Align.LEFT, 0f);
+            }
+            line(resLine, i, rMain != null && rMain.pct < 30f ? GOLD : FAINT, 0f);
         }
         // 蔬果批發
         {
@@ -1057,8 +1100,11 @@ final class Geek {
     /** 除錯：假裝某個市場開盤中（1 台股、2 美股），用來看盤中那一頁的版面。 */
     static volatile int fakeOpen;
 
+    /** 氣象通由左到右：降雨、體感、特報（跟現在的天氣直接有關的排一起），再來紫外線、日出日落。 */
+    private static final int[] WX_ORDER = {0, 3, 4, 1, 2};
+
     private void paintWeather(Weather.Now w) {
-        Bitmap b = begin();
+        Bitmap b = begin(WX_ORDER);
         if (w == null || w.hours < 24 || w.days < 1) {
             String[] names = {"降雨", "紫外線", "日出日落", "體感", "特報"};
             for (int i = 0; i < 5; i++) {

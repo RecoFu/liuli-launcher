@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
         });
 
         weather = new Weather(now -> glView.queueEvent(() -> ui.setWeather(now)));
+        Life.dir = getFilesDir();
         weather.setCity(conf.city, Towns.find(Weather.index(conf.city), conf.town), conf.town);
 
         IntentFilter f = new IntentFilter();

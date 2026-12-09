@@ -2190,7 +2190,7 @@ final class Screens {
                 if (fin.capUsd > 0) r.d.st("加密貨幣總市值", nd(fin.capUsd, 2) + " 兆美元");
                 r.d.text = "比特幣佔全部加密貨幣市值的比例。市佔上升通常表示資金從其他幣回到比特幣。";
             }
-            return new Tab[]{t1, t2, t3, t4, t5};
+            return new Tab[]{t1, t2, t4, t3, t5};        // 跟資訊列卡片同順序：加權、台指期、開收盤與除息、匯率與美股、加密貨幣
         }
 
         // ---------------------------------------------------------- 技術宅
@@ -2484,7 +2484,7 @@ final class Screens {
                     r.d.text = "這裡是各縣市政府所在地附近的天氣。要長期看別的地方，到「設定 → 地點」換縣市。";
                 }
             }
-            return new Tab[]{t1, t2, t3, t4, t5, t6, t7};
+            return new Tab[]{t1, t4, t5, t2, t3, t6, t7};        // 跟資訊列卡片同順序：降雨、體感、特報、紫外線、日出日落，再來一週、全臺
         }
 
         // ---------------------------------------------------------- 生活通
@@ -2670,7 +2670,7 @@ final class Screens {
                 }
             }
             // 5. 蔬果批發
-            Tab t5 = new Tab("蔬果批發", "農業部・台北一批發市場" + (lf.cropDate.isEmpty() ? "" : "・" + lf.cropDate) + "・元／公斤");
+            Tab t5 = new Tab("蔬果批發", "農業部・台北一批發市場" + (lf.cropDate.isEmpty() ? "" : "・" + lf.cropDate + " 的行情") + (lf.cropSaved.isEmpty() ? "" : "・" + lf.cropSaved) + "・元／公斤");
             Life.Crop[] cr = lf.crops;
             if (cr == null) t5.add(lf.cropTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
             else for (Life.Crop c1 : cr) {
@@ -2689,14 +2689,14 @@ final class Screens {
             // 6. 水庫：你的縣市靠的那幾座排前面
             Tab t6 = new Tab("水庫", lf.resFrom.isEmpty() ? "水庫蓄水情形" : lf.resFrom + "・蓄水率＝有效蓄水量÷有效容量");
             Life.Res[] rs = lf.reservoirs;
-            String[] mine = Life.supply(home);
+            String[] mine = Life.supply(home, l.conf.town);
             if (rs == null) t6.add(lf.resTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
             else for (int pass = 0; pass < 2; pass++) {
                 for (Life.Res x : rs) {
                     boolean own = false;
                     for (String m : mine) if (x.name.startsWith(m)) own = true;
                     if (own != (pass == 0)) continue;
-                    Row r = t6.add(x.name, own ? "供應" + home + "・" + x.at : x.at, nd(x.pct, 1) + "%", x.pct < 30f ? GOLD : SOFT);
+                    Row r = t6.add(x.name, own ? "供應" + home + l.conf.town + "・" + x.at : x.at, nd(x.pct, 1) + "%", x.pct < 30f ? GOLD : SOFT);
                     r.d.big = nd(x.pct, 1);
                     r.d.unit = "%";
                     r.d.line = x.pct < 30f ? "水位偏低" : x.pct < 50f ? "不到一半" : x.pct >= 90f ? "接近滿庫" : "";
@@ -2705,11 +2705,11 @@ final class Screens {
                     r.d.st("有效蓄水量", n0(x.vol) + " 萬立方公尺").st("資料時間", x.at);
                     if (x.pct > 0f) r.d.st("有效容量", n0(x.vol / x.pct * 100f) + " 萬立方公尺");
                     for (Life.Res y : rs) for (String m : mine) if (y != x && y.name.startsWith(m)) r.d.st(y.name, nd(y.pct, 1) + "%");
-                    r.d.text = own ? home + "的自來水主要來自這座水庫。這是依主要供水區整理的概略對應，實際上各區之間會互相調度支援。"
-                            : mine.length == 0 && pass == 1 ? home + "主要靠河川、地下水或小型水庫供水，這裡列的是全臺主要水庫。" : "";
+                    r.d.text = own ? home + l.conf.town + "的自來水主要來自這座水庫。這是依主要供水區整理的概略對應，實際上各區之間會互相調度支援。"
+                            : mine.length == 0 && pass == 1 ? home + l.conf.town + "主要靠" + (TownWater.other(home, l.conf.town).isEmpty() ? "河川、地下水或小型水庫" : TownWater.other(home, l.conf.town)) + "供水，這裡列的是全臺主要水庫。" : "";
                 }
             }
-            return new Tab[]{t1, t2, t3, t4, t5, t6};
+            return new Tab[]{t1, t5, t2, t3, t6, t4};        // 跟資訊列卡片同順序：災防假、蔬果批發、油價、用電、水庫、統一發票
         }
 
         // ---------------------------------------------------------- 畫

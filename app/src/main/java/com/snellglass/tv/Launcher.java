@@ -1379,7 +1379,7 @@ final class Launcher {
             if (panelScreen.type != m) panelScreen.tab = 0;
             panelScreen.type = m;
             // 生活通有縣市宣布災防假時，發票那張卡讓位：後面的卡往前遞補了一格
-            if (card >= 0) panelScreen.tab = m == Geek.LIFE && barN == 4 && card >= 3 ? card + 1 : card;
+            if (card >= 0) panelScreen.tab = card;
             openFull(panelScreen);
         }
     }
@@ -2020,6 +2020,7 @@ final class Launcher {
             geek.wx = now;
             geek.city = conf.city;
             geek.at = conf.at();
+            geek.town = conf.town;
             geek.fps = r.fps;
             geek.frameMs = r.frameMs;
             geek.bgDiv = r.bgDiv;

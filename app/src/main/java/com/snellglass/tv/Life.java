@@ -64,6 +64,51 @@ final class Life {
     static volatile String fakeLeave;
 
     private long oilAt, powerAt, invAt, cropAt, offAt;
+    /** 存快取的資料夾（MainActivity 一開始就設好）。 */
+    static volatile java.io.File dir;
+    /** 蔬果行情是什麼時候抓的（「12/9 更新」）；空字串＝還沒有。 */
+    volatile String cropSaved = "";
+    private long cropTime;         // 上次成功抓到的時間（System.currentTimeMillis）
+    private boolean cropLoaded;
+
+    /** 蔬果行情一天只抓一次（農業部的主機常常連不上，抓太勤也沒有意義：一天只有一個交易日）。抓到就存起來，下次開機、或主機連不上時先用存的。 */
+    private void cropLoad() {
+        cropLoaded = true;
+        try {
+            java.io.File fl = new java.io.File(dir, "crops.txt");
+            if (dir == null || !fl.exists()) return;
+            byte[] b = new byte[(int) fl.length()];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(fl)) {
+                int n = 0, k;
+                while (n < b.length && (k = in.read(b, n, b.length - n)) > 0) n += k;
+            }
+            String[] ln = new String(b, "UTF-8").split("\n");
+            String[] h = ln[0].split("\\|");
+            ArrayList<Crop> out = new ArrayList<>();
+            for (int i = 1; i < ln.length; i++) {
+                String[] c = ln[i].split(",");
+                if (c.length == 3) out.add(new Crop(c[0], Float.parseFloat(c[1]), Float.parseFloat(c[2])));
+            }
+            if (out.isEmpty() || h.length < 2) return;
+            cropTime = Long.parseLong(h[0]);
+            cropDate = h[1];
+            cropSaved = new java.text.SimpleDateFormat("M/d", java.util.Locale.US).format(new java.util.Date(cropTime)) + " 更新";
+            crops = out.toArray(new Crop[0]);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void cropSave() {
+        try {
+            if (dir == null || crops == null) return;
+            StringBuilder sb = new StringBuilder().append(cropTime).append('|').append(cropDate);
+            for (Crop c : crops) sb.append('\n').append(c.name).append(',').append(c.price).append(',').append(c.prev);
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, "crops.txt"))) {
+                o.write(sb.toString().getBytes("UTF-8"));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
     private Thread thread;
 
     synchronized void touch() {
@@ -133,6 +178,11 @@ final class Life {
     volatile boolean resTried;
 
     /** 各縣市主要靠哪幾座水庫供水（概略；沒列的縣市以河川、地下水或小型水庫為主）。 */
+    static String[] supply(String city, String town) {
+        String[] t = TownWater.find(city, town);
+        return t != null ? t : supply(city);
+    }
+
     static String[] supply(String city) {
         String c = city.replace('台', '臺');
         if (c.startsWith("基隆")) return new String[]{"新山"};
@@ -244,11 +294,6 @@ final class Life {
         if (due(oilHT, now, oilH != null, 24 * 3600_000L)) {
             oilHT = now;
             oilHistory();
-            seq++;
-        }
-        if (due(resT, now, reservoirs != null, 30 * 60_000L)) {
-            resT = now;
-            reservoirs();
             seq++;
         }
         if (due(histT, now, resvH != null && mixH != null, 12 * 3600_000L)) {
@@ -369,13 +414,23 @@ final class Life {
                     invTried = true;
                     seq++;
                 }
-                if (due(cropAt, now, crops != null, 3 * 3600_000L)) {
+                if (!cropLoaded) {
+                    cropLoad();
+                    if (crops != null) seq++;
+                }
+                // 距離上次成功滿 20 小時才再抓；失敗的話 30 分鐘後再試，這段時間照樣顯示存著的
+                if (System.currentTimeMillis() - cropTime > 20 * 3600_000L && (cropAt == 0 || now - cropAt > 30 * 60_000L)) {
                     cropAt = now;
                     try {
                         crops();
                     } catch (Throwable ignored) {
                     }
                     cropTried = true;
+                    seq++;
+                }
+                if (due(resT, now, reservoirs != null, 30 * 60_000L)) {
+                    resT = now;
+                    reservoirs();
                     seq++;
                 }
             } catch (InterruptedException e) {
@@ -494,12 +549,19 @@ final class Life {
                 }
                 if (day.compareTo(latest) > 0) latest = day;
                 out.add(new Crop(c[1], (float) price, (float) prev));
+                Thread.sleep(600);
+            } catch (InterruptedException e) {
+                throw e;
             } catch (Throwable ignored) {
             }
         }
-        if (out.isEmpty()) return;
+        Crop[] old = crops;
+        if (out.isEmpty() || (old != null && out.size() < old.length * 2 / 3)) return;      // 只抓到零星幾樣：當作失敗，留著原本那一份
         String[] p = latest.split("\\.");
         cropDate = p.length == 3 ? Integer.parseInt(p[1]) + "/" + Integer.parseInt(p[2]) : "";
         crops = out.toArray(new Crop[0]);
+        cropTime = System.currentTimeMillis();
+        cropSaved = new java.text.SimpleDateFormat("M/d", java.util.Locale.US).format(new java.util.Date(cropTime)) + " 更新";
+        cropSave();
     }
 }
