@@ -28,7 +28,8 @@ final class Launcher {
     private static final int TOP = 0, DOCK = 1, DRAWER = 2, SRC = 3, BAR = 4;
     private static final int MAX_SRC = 6;
     // 主畫面
-    private static final float TILE_W = 150f, TILE_H = 84f, DOCK_X = 48f, DOCK_Y = 304f, DOCK_PITCH = 172f;
+    private static final float TILE_W = 150f, TILE_H = 84f, DOCK_X = 48f, DOCK_Y = 304f, DOCK_PITCH = 172f,
+            SRC_Y = 241f;          // 日期（到 170）、新聞輪播（191–221）、訊號源（241–281）、常用列（304）之間各留 20dp 左右
     // 抽屜
     private static final float DR_TOP = 100f, DR_X = 20f, DR_W = 920f, DR_H = 440f, CELL_W = 124f, CELL_H = 70f,
             GRID_X = 53f, GRID_Y = DR_TOP + 64f, PITCH_X = 146f, PITCH_Y = 114f;
@@ -933,7 +934,7 @@ final class Launcher {
             dragKind = DG_DOCK;
             dragBase = dockScroll.x;
             dockFree = true;
-        } else if (horiz && !sources.isEmpty() && downY > 232f - 18f && downY < 232f + 58f) {
+        } else if (horiz && !sources.isEmpty() && downY > SRC_Y - 18f && downY < SRC_Y + 58f) {
             dragKind = DG_SRC;
             dragBase = srcScroll.x;
             srcFree = true;
@@ -1780,7 +1781,7 @@ final class Launcher {
             prep(tg);
             it.fs = 1.08f;
             it.x = sx - srcScroll.x;
-            it.y = 232f;
+            it.y = SRC_Y;
             it.w = 24f + nm.w + (tg.w > 0f ? tg.w + 8f : 0f) + 32f;      // 圖示 18 ＋ 間距 6 ＋ 文字
             it.h = 40f;
             sx += it.w + 10f;
@@ -1806,7 +1807,7 @@ final class Launcher {
             prep(tickSrc);
             prep(tickTitle);
             tickI.x = 44f;                           // 焦點只落在這顆小圓鈕上，文字排在它右邊、不算進焦點框
-            tickI.y = 194f;
+            tickI.y = 191f;
             tickI.w = tickI.h = TICK_BTN;
         } else {
             tickI.w = 0f;
@@ -2522,7 +2523,7 @@ final class Launcher {
         else text(hintTxt, ox - hintTxt.w, oy + 120f, al * 0.5f);
         // 訊號源
         if (!sources.isEmpty()) {
-            text(srcLabel, DOCK_X - srcScroll.x, 232f + 12f, al * 0.5f);
+            text(srcLabel, DOCK_X - srcScroll.x, SRC_Y + 12f, al * 0.5f);
             for (int i = 0; i < sources.size(); i++) {
                 Item it = srcItems.get(i);
                 if (it.fa < 0.98f) frost(pillTex[i], it.x, it.y, it.w, it.h, al * (1f - it.fa));
