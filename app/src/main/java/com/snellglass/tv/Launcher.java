@@ -1248,6 +1248,26 @@ final class Launcher {
             focusChanged(dx, dy);
             return;
         }
+        // 天氣區塊按下：到它正下方的那個常用 App。照距離找會先碰到旁邊的火箭鈕（它比天氣低一點、又剛好重疊到邊）
+        if (cur == weatherI && dy > 0 && dx == 0 && !dock.isEmpty()) {
+            int pick = -1;
+            float near = 1e9f;
+            for (int i = 0; i < dockItems.size() && i < dock.size(); i++) {
+                Item c = dockItems.get(i);
+                if (c.w <= 0f || c.x + c.w < 0f || c.x > DW) continue;
+                float d = Math.abs(c.cx() - cur.cx());
+                if (d < near) {
+                    near = d;
+                    pick = i;
+                }
+            }
+            if (pick >= 0) {
+                zone = DOCK;
+                dockSel = pick;
+                focusChanged(0, 1);
+                return;
+            }
+        }
         int bz = -1, bi = 0;
         float best = 1e9f;
         int nTop = nTop(), nSrc = sources.size(), nDock = dock.size();
