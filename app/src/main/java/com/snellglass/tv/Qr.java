@@ -1,179 +1,23 @@
 package com.snellglass.tv;
 
-import java.nio.charset.StandardCharsets;
-
 /**
- * QR code（位元組模式、容錯等級 L、版本 1～5：單一區塊，最多 106 個位元組），給「關於」頁的專案網址用。
- * 回傳每個模組是黑是白的方陣；畫的時候一格一個矩形。
+ * QR code 編碼（位元組模式、容錯等級 L、第 1～20 版），給新聞頁的「掃描看原文」用。
+ * 自己寫是因為整個 App 才幾百 KB，不想為一個方塊帶進大型函式庫。遮罩固定用第 0 種（不評分挑選）。
  */
 final class Qr {
-    private static final int[] DATA = {0, 19, 34, 55, 80, 108}, ECC = {0, 7, 10, 15, 20, 26};
+    private static final int[] ECC = {-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28};
+    private static final int[] BLK = {-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8};
 
-    private final int size;
-    private final boolean[][] dark, func;
-
-    private Qr(int version) {
-        size = 17 + version * 4;
-        dark = new boolean[size][size];
-        func = new boolean[size][size];
-    }
-
-    /** 編不下（太長）回傳 null。 */
-    static boolean[][] encode(String text) {
-        byte[] raw = text.getBytes(StandardCharsets.UTF_8);
-        int ver = 0;
-        for (int v = 1; v <= 5 && ver == 0; v++) if (raw.length + 2 <= DATA[v]) ver = v;
-        if (ver == 0) return null;
-        // 資料：模式 0100、長度 8 位元、內容、結尾 0000、補滿
-        int n = DATA[ver];
-        byte[] data = new byte[n];
-        int bit = 0;
-        bit = put(data, bit, 4, 4);
-        bit = put(data, bit, raw.length, 8);
-        for (byte b : raw) bit = put(data, bit, b & 255, 8);
-        bit = put(data, bit, 0, Math.min(4, n * 8 - bit));
-        int at = (bit + 7) / 8;
-        for (int k = 0; at < n; at++, k++) data[at] = (byte) ((k & 1) == 0 ? 0xEC : 0x11);
-        byte[] ecc = remainder(data, divisor(ECC[ver]));
-        byte[] all = new byte[n + ecc.length];
-        System.arraycopy(data, 0, all, 0, n);
-        System.arraycopy(ecc, 0, all, n, ecc.length);
-
-        Qr q = new Qr(ver);
-        q.patterns(ver);
-        q.place(all);
-        int best = 0;
-        long bestScore = Long.MAX_VALUE;
-        for (int m = 0; m < 8; m++) {
-            q.mask(m);
-            q.format(m);
-            long s = q.penalty();
-            if (s < bestScore) {
-                bestScore = s;
-                best = m;
-            }
-            q.mask(m);       // 再套一次＝還原
-        }
-        q.mask(best);
-        q.format(best);
-        return q.dark;
-    }
-
-    private static int put(byte[] d, int bit, int v, int len) {
-        for (int i = len - 1; i >= 0; i--, bit++) if (((v >>> i) & 1) != 0) d[bit >>> 3] |= (byte) (0x80 >>> (bit & 7));
-        return bit;
-    }
-
-    private void fn(int x, int y, boolean on) {
-        if (x < 0 || y < 0 || x >= size || y >= size) return;
-        dark[y][x] = on;
-        func[y][x] = true;
-    }
-
-    private void patterns(int ver) {
-        for (int i = 0; i < size; i++) {
-            fn(6, i, i % 2 == 0);
-            fn(i, 6, i % 2 == 0);
-        }
-        int[][] f = {{3, 3}, {size - 4, 3}, {3, size - 4}};
-        for (int[] c : f) {
-            for (int dy = -4; dy <= 4; dy++) {
-                for (int dx = -4; dx <= 4; dx++) {
-                    int d = Math.max(Math.abs(dx), Math.abs(dy));
-                    fn(c[0] + dx, c[1] + dy, d != 2 && d != 4);
-                }
-            }
-        }
+    /** 資料區有幾個模組（扣掉定位、校正、時序、格式、版本）。 */
+    private static int raw(int ver) {
+        int r = (16 * ver + 128) * ver + 64;
         if (ver >= 2) {
-            int p = 4 * ver + 10;
-            for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) fn(p + dx, p + dy, Math.max(Math.abs(dx), Math.abs(dy)) != 1);
+            int n = ver / 7 + 2;
+            r -= (25 * n - 10) * n - 55;
+            if (ver >= 7) r -= 36;
         }
-        format(0);       // 先佔位
+        return r;
     }
-
-    private void format(int mask) {
-        int data = 1 << 3 | mask, rem = data;       // 容錯等級 L＝01
-        for (int i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
-        int bits = (data << 10 | rem) ^ 0x5412;
-        for (int i = 0; i <= 5; i++) fn(8, i, bit(bits, i));
-        fn(8, 7, bit(bits, 6));
-        fn(8, 8, bit(bits, 7));
-        fn(7, 8, bit(bits, 8));
-        for (int i = 9; i < 15; i++) fn(14 - i, 8, bit(bits, i));
-        for (int i = 0; i < 8; i++) fn(size - 1 - i, 8, bit(bits, i));
-        for (int i = 8; i < 15; i++) fn(8, size - 15 + i, bit(bits, i));
-        fn(8, size - 8, true);
-    }
-
-    private static boolean bit(int v, int i) {
-        return ((v >>> i) & 1) != 0;
-    }
-
-    private void place(byte[] data) {
-        int i = 0;
-        for (int right = size - 1; right >= 1; right -= 2) {
-            if (right == 6) right = 5;
-            for (int vert = 0; vert < size; vert++) {
-                for (int j = 0; j < 2; j++) {
-                    int x = right - j;
-                    boolean up = ((right + 1) & 2) == 0;
-                    int y = up ? size - 1 - vert : vert;
-                    if (!func[y][x] && i < data.length * 8) {
-                        dark[y][x] = bit(data[i >>> 3], 7 - (i & 7));
-                        i++;
-                    }
-                }
-            }
-        }
-    }
-
-    private void mask(int m) {
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                if (func[y][x]) continue;
-                boolean inv;
-                switch (m) {
-                    case 0: inv = (x + y) % 2 == 0; break;
-                    case 1: inv = y % 2 == 0; break;
-                    case 2: inv = x % 3 == 0; break;
-                    case 3: inv = (x + y) % 3 == 0; break;
-                    case 4: inv = (x / 3 + y / 2) % 2 == 0; break;
-                    case 5: inv = x * y % 2 + x * y % 3 == 0; break;
-                    case 6: inv = (x * y % 2 + x * y % 3) % 2 == 0; break;
-                    default: inv = ((x + y) % 2 + x * y % 3) % 2 == 0; break;
-                }
-                if (inv) dark[y][x] = !dark[y][x];
-            }
-        }
-    }
-
-    /** 挑遮罩用的扣分：同色連續五格以上、2×2 同色方塊、黑白比例偏離一半。 */
-    private long penalty() {
-        long s = 0;
-        int black = 0;
-        for (int y = 0; y < size; y++) {
-            int runX = 1, runY = 1;
-            for (int x = 0; x < size; x++) {
-                if (dark[y][x]) black++;
-                if (x > 0) {
-                    if (dark[y][x] == dark[y][x - 1]) {
-                        if (++runX == 5) s += 3;
-                        else if (runX > 5) s++;
-                    } else runX = 1;
-                    if (dark[x][y] == dark[x - 1][y]) {
-                        if (++runY == 5) s += 3;
-                        else if (runY > 5) s++;
-                    } else runY = 1;
-                    if (y > 0 && dark[y][x] == dark[y][x - 1] && dark[y][x] == dark[y - 1][x] && dark[y][x] == dark[y - 1][x - 1]) s += 3;
-                }
-            }
-        }
-        int total = size * size;
-        s += 10L * (Math.abs(black * 20 - total * 10) / total);
-        return s;
-    }
-
-    // ---------------------------------------------------------------- Reed–Solomon（GF(256)，多項式 0x11D）
 
     private static int mul(int x, int y) {
         int z = 0;
@@ -184,28 +28,128 @@ final class Qr {
         return z;
     }
 
-    private static byte[] divisor(int degree) {
-        byte[] r = new byte[degree];
-        r[degree - 1] = 1;
-        int root = 1;
-        for (int i = 0; i < degree; i++) {
-            for (int j = 0; j < degree; j++) {
-                r[j] = (byte) mul(r[j] & 255, root);
-                if (j + 1 < degree) r[j] ^= r[j + 1];
+    /** 回傳 [y][x]，true＝黑；太長（超過第 20 版）回傳 null。 */
+    static boolean[][] encode(String text) {
+        byte[] in;
+        try {
+            in = text.getBytes("UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+        int ver = 1, cap = 0;
+        for (; ver <= 20; ver++) {
+            cap = raw(ver) / 8 - ECC[ver] * BLK[ver];
+            if (4 + (ver < 10 ? 8 : 16) + in.length * 8 <= cap * 8) break;
+        }
+        if (ver > 20) return null;
+        // 資料碼字：模式 0100、長度、內容、結尾、補滿
+        byte[] cw = new byte[cap];
+        int[] bit = {0};
+        put(cw, bit, 4, 4);
+        put(cw, bit, in.length, ver < 10 ? 8 : 16);
+        for (byte b : in) put(cw, bit, b & 0xFF, 8);
+        put(cw, bit, 0, Math.min(4, cap * 8 - bit[0]));
+        bit[0] = (bit[0] + 7) / 8 * 8;
+        for (int pad = 0xEC; bit[0] < cap * 8; pad ^= 0xEC ^ 0x11) put(cw, bit, pad, 8);
+        // 分塊、算 Reed–Solomon、交錯
+        int nb = BLK[ver], ecLen = ECC[ver], rawCw = raw(ver) / 8, nShort = nb - rawCw % nb, shortLen = rawCw / nb;
+        int[] div = new int[ecLen];
+        div[ecLen - 1] = 1;
+        for (int i = 0, root = 1; i < ecLen; i++) {
+            for (int j = 0; j < ecLen; j++) {
+                div[j] = mul(div[j], root);
+                if (j + 1 < ecLen) div[j] ^= div[j + 1];
             }
             root = mul(root, 2);
         }
-        return r;
+        int[][] blocks = new int[nb][shortLen + 1];
+        for (int i = 0, k = 0; i < nb; i++) {
+            int len = shortLen - ecLen + (i < nShort ? 0 : 1);
+            int[] rem = new int[ecLen];
+            for (int j = 0; j < len; j++) {
+                int d = cw[k + j] & 0xFF, f = d ^ rem[0];
+                blocks[i][j] = d;
+                System.arraycopy(rem, 1, rem, 0, ecLen - 1);
+                rem[ecLen - 1] = 0;
+                for (int q = 0; q < ecLen; q++) rem[q] ^= mul(div[q], f);
+            }
+            k += len;
+            System.arraycopy(rem, 0, blocks[i], shortLen + 1 - ecLen, ecLen);
+        }
+        int[] all = new int[rawCw];
+        for (int i = 0, k = 0; i <= shortLen; i++)
+            for (int j = 0; j < nb; j++) if (i != shortLen - ecLen || j >= nShort) all[k++] = blocks[j][i];
+        // 畫功能圖形
+        int size = ver * 4 + 17;
+        boolean[][] m = new boolean[size][size], fn = new boolean[size][size];
+        for (int i = 0; i < size; i++) {
+            set(m, fn, 6, i, i % 2 == 0);
+            set(m, fn, i, 6, i % 2 == 0);
+        }
+        int[][] fc = {{3, 3}, {size - 4, 3}, {3, size - 4}};
+        for (int[] f : fc)
+            for (int dy = -4; dy <= 4; dy++)
+                for (int dx = -4; dx <= 4; dx++) {
+                    int d = Math.max(Math.abs(dx), Math.abs(dy)), x = f[0] + dx, y = f[1] + dy;
+                    if (x >= 0 && x < size && y >= 0 && y < size) set(m, fn, x, y, d != 2 && d != 4);
+                }
+        if (ver >= 2) {
+            int n = ver / 7 + 2, step = (ver * 4 + n * 2 + 1) / (n * 2 - 2) * 2;
+            int[] pos = new int[n];
+            pos[0] = 6;
+            for (int i = n - 1, p = size - 7; i >= 1; i--, p -= step) pos[i] = p;
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++) {
+                    if ((i == 0 && j == 0) || (i == 0 && j == n - 1) || (i == n - 1 && j == 0)) continue;
+                    for (int dy = -2; dy <= 2; dy++)
+                        for (int dx = -2; dx <= 2; dx++) set(m, fn, pos[i] + dx, pos[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) != 1);
+                }
+        }
+        // 格式資訊：容錯 L（01）、遮罩 0
+        int fd = 1 << 3, rem = fd;
+        for (int i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+        int fb = (fd << 10 | rem) ^ 0x5412;
+        for (int i = 0; i <= 5; i++) set(m, fn, 8, i, (fb >>> i & 1) != 0);
+        set(m, fn, 8, 7, (fb >>> 6 & 1) != 0);
+        set(m, fn, 8, 8, (fb >>> 7 & 1) != 0);
+        set(m, fn, 7, 8, (fb >>> 8 & 1) != 0);
+        for (int i = 9; i < 15; i++) set(m, fn, 14 - i, 8, (fb >>> i & 1) != 0);
+        for (int i = 0; i < 8; i++) set(m, fn, size - 1 - i, 8, (fb >>> i & 1) != 0);
+        for (int i = 8; i < 15; i++) set(m, fn, 8, size - 15 + i, (fb >>> i & 1) != 0);
+        set(m, fn, 8, size - 8, true);
+        if (ver >= 7) {
+            int vr = ver;
+            for (int i = 0; i < 12; i++) vr = (vr << 1) ^ ((vr >>> 11) * 0x1F25);
+            int vb = ver << 12 | vr;
+            for (int i = 0; i < 18; i++) {
+                boolean b = (vb >>> i & 1) != 0;
+                int a = size - 11 + i % 3, c = i / 3;
+                set(m, fn, a, c, b);
+                set(m, fn, c, a, b);
+            }
+        }
+        // 資料：從右下角往上蛇行；遮罩 0＝(x + y) 是偶數的反相
+        int i = 0;
+        for (int right = size - 1; right >= 1; right -= 2) {
+            if (right == 6) right = 5;
+            for (int vert = 0; vert < size; vert++)
+                for (int j = 0; j < 2; j++) {
+                    int x = right - j, y = ((right + 1) & 2) == 0 ? size - 1 - vert : vert;
+                    if (fn[y][x]) continue;
+                    boolean b = i < all.length * 8 && (all[i >>> 3] >>> (7 - (i & 7)) & 1) != 0;
+                    i++;
+                    m[y][x] = b ^ ((x + y) % 2 == 0);
+                }
+        }
+        return m;
     }
 
-    private static byte[] remainder(byte[] data, byte[] div) {
-        byte[] r = new byte[div.length];
-        for (byte b : data) {
-            int factor = (b ^ r[0]) & 255;
-            System.arraycopy(r, 1, r, 0, r.length - 1);
-            r[r.length - 1] = 0;
-            for (int i = 0; i < r.length; i++) r[i] ^= (byte) mul(div[i] & 255, factor);
-        }
-        return r;
+    private static void put(byte[] cw, int[] bit, int val, int len) {
+        for (int i = len - 1; i >= 0; i--, bit[0]++) if ((val >>> i & 1) != 0) cw[bit[0] >>> 3] |= 0x80 >>> (bit[0] & 7);
+    }
+
+    private static void set(boolean[][] m, boolean[][] fn, int x, int y, boolean dark) {
+        m[y][x] = dark;
+        fn[y][x] = true;
     }
 }

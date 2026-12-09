@@ -235,12 +235,12 @@ final class Launcher {
 
     // 焦點
     private int zone = DOCK, topSel, dockSel, gridSel, gridRow;
-    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item(), rocketI = new Item();
-    private final Item[] topItems = {clockI, weatherI, netI, gearI, rocketI};
+    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item(), rocketI = new Item(), newsI = new Item();
+    private final Item[] topItems = {clockI, weatherI, netI, gearI, rocketI, newsI};
 
     /** 上排可以對焦的有幾個：時鐘、天氣、網路、設定、火箭（每個模式都有）。 */
     private int nTop() {
-        return 5;
+        return 6;
     }
 
     // 資訊列（技術宅／金融圈／氣象通）：換模式時舊的往下淡出，新的那一張畫好了才淡入
@@ -254,7 +254,10 @@ final class Launcher {
 
     // 技術宅模式
     private Geek geek;
-    private GlassRenderer.Tex geekTex, rocketTex, resTex;
+    private GlassRenderer.Tex geekTex, rocketTex, resTex, newsTex;
+    private final GlassRenderer.Glass newsG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
+    News news;
+    private int newsSeq = -1;
     private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     /** 清理結果卡底下的毛玻璃：跟側邊面板同一組（同樣的霧度和壓暗）。 */
     private final GlassRenderer.Glass resG = new GlassRenderer.Glass(Conf.SIDE, 12000);
@@ -397,6 +400,8 @@ final class Launcher {
         glasses.add(netG);
         glasses.add(gearG);
         glasses.add(rocketG);
+        glasses.add(newsG);
+        news = new News(act);
         glasses.add(drawerG);
         glasses.add(panelG);
         glasses.add(fullG);
@@ -530,6 +535,7 @@ final class Launcher {
     Screens.Full full;
     final Screens.WeatherScreen wxScreen = new Screens.WeatherScreen();
     final Screens.CalendarScreen calScreen = new Screens.CalendarScreen();
+    final Screens.NewsScreen newsScreen = new Screens.NewsScreen();
     private final Spring fullS = new Spring(300f, 1f);
     private final GlassRenderer.Glass fullG = new GlassRenderer.Glass(Conf.DRAWER, 40000);
     private final Screens.Host host = new Screens.Host();
@@ -1291,6 +1297,7 @@ final class Launcher {
             else if (topSel == 2) act.openSettings(android.provider.Settings.ACTION_WIFI_SETTINGS);
             else if (topSel == 3) open(pages.root());
             else if (topSel == 4) rocket();
+            else if (topSel == 5) openFull(newsScreen);
         }
     }
 
@@ -1630,7 +1637,7 @@ final class Launcher {
         gridScroll.step(dt);
         contentA = Math.min(1f, contentA + dt / 0.17f);
 
-        for (int i = 0; i < 5; i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
+        for (int i = 0; i < nTop(); i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
         for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
         boolean drawerVisible = drawerS.x > 0.01f;
         if (drawerVisible) for (int i = 0; i < grid.size(); i++) gridItems.get(i).step(dt, !panel && zone == DRAWER && gridSel == i);
@@ -1686,6 +1693,9 @@ final class Launcher {
         rocketI.x = 888f;
         rocketI.y = 134f;
         rocketI.w = rocketI.h = 44f;
+        newsI.x = 888f;
+        newsI.y = 184f;
+        newsI.w = newsI.h = 44f;
         // 常用列：焦點那一張要整張在畫面裡
         if (zone == DOCK && dockSel < dock.size() && !dockFree) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
@@ -1772,6 +1782,7 @@ final class Launcher {
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
         place(rocketG, rocketI, 22f, home);
+        place(newsG, newsI, 22f, home);
         // 技術宅儀表：取樣和畫圖在它自己的執行緒，這裡只在有新的一張時上傳
         boolean busy = drawerOpen || panel || full != null;
         if (busy != geekWas) {
@@ -1826,6 +1837,37 @@ final class Launcher {
                     }
                 }
             }
+        }
+        // 新聞頁開著才抓；有新的一批就重畫
+        if (full == newsScreen && news != null) {
+            news.mask = conf.newsMask;
+            news.touch();
+            if (news.seq != newsSeq) {
+                newsSeq = news.seq;
+                newsScreen.stale = true;
+            }
+        }
+        if (newsTex == null || newsTex.epoch != r.epoch) {           // 新聞鈕的圖示：一張報紙（標題一條粗的、內文三條細的、左下一塊圖）
+            int rn = Math.round(44f * u);
+            Bitmap rb = Bitmap.createBitmap(rn, rn, Bitmap.Config.ARGB_8888);
+            Canvas rc = new Canvas(rb);
+            Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            rp.setColor(0xFFFFFFFF);
+            rp.setStyle(Paint.Style.STROKE);
+            rp.setStrokeWidth(1.7f * u);
+            float rm = rn * 0.5f, k = u;
+            rc.drawRoundRect(new android.graphics.RectF(rm - 9.5f * k, rm - 8.5f * k, rm + 9.5f * k, rm + 8.5f * k), 2.4f * k, 2.4f * k, rp);
+            rp.setStrokeCap(Paint.Cap.ROUND);
+            rp.setStrokeWidth(2.2f * k);
+            rc.drawLine(rm - 5.5f * k, rm - 4.2f * k, rm + 5.5f * k, rm - 4.2f * k, rp);
+            rp.setStrokeWidth(1.4f * k);
+            rc.drawLine(rm + 0.5f * k, rm - 0.2f * k, rm + 5.5f * k, rm - 0.2f * k, rp);
+            rc.drawLine(rm + 0.5f * k, rm + 2.4f * k, rm + 5.5f * k, rm + 2.4f * k, rp);
+            rc.drawLine(rm + 0.5f * k, rm + 5f * k, rm + 5.5f * k, rm + 5f * k, rp);
+            rp.setStyle(Paint.Style.FILL);
+            rc.drawRect(rm - 5.8f * k, rm - 0.8f * k, rm - 1.6f * k, rm + 5.4f * k, rp);
+            newsTex = r.tex(rb);
+            rb.recycle();
         }
         {
             if (rocketTex == null || rocketTex.epoch != r.epoch) {
@@ -1883,6 +1925,9 @@ final class Launcher {
         if (netI.fa < 0.02f) netG.visible = false;
         if (gearI.fa < 0.02f) gearG.visible = false;
         if (rocketI.fa < 0.02f) rocketG.visible = false;
+        if (newsI.fa < 0.02f) newsG.visible = false;
+        newsG.alpha = home * newsI.fa;
+        newsG.haze = 0.14f * newsI.fa;
         netG.alpha = home * netI.fa;
         gearG.alpha = home * gearI.fa;
         rocketG.alpha = home * rocketI.fa;
@@ -2103,6 +2148,7 @@ final class Launcher {
         if ("inputs".equals(what)) open(pages.byName("sources"));
         else if ("calendar".equals(what)) openFull(calScreen);
         else if ("weather".equals(what)) openFull(wxScreen);
+        else if ("news".equals(what)) openFull(newsScreen);
         else if (what.startsWith("source:")) {
             String id = what.substring(7);
             for (String[] src : allSources) if (src[0].equals(id)) act.openSource(src);
@@ -2295,6 +2341,8 @@ final class Launcher {
         round(gearG, gearI, al);
         round(rocketG, rocketI, al);
         icon(rocketTex, rocketI, al);
+        round(newsG, newsI, al);
+        icon(newsTex, newsI, al);
         if (barA > 0.003f && geekTex != null) {
             if (geekMask == null || geekMask.epoch != r.epoch || geekMaskMode != barTexMode) {      // 每個模式的卡片寬度不一樣
                 r.free(geekMask);

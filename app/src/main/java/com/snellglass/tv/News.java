@@ -60,6 +60,8 @@ final class News {
     private final long[] at = new long[SRC.length];
     /** 各家輪流排：每家第一則、每家第二則…；null＝還沒抓到任何一則。 */
     volatile Item[] items;
+    /** 每一家自己的那幾則（[來源][第幾則]，還沒抓到的是 null）；每次更新換一份新的陣列。 */
+    volatile Item[][] lists = new Item[SRC.length][];
     volatile int seq;
     volatile long touched;
     private Thread thread;
@@ -122,6 +124,7 @@ final class News {
         ArrayList<Item> out = new ArrayList<>();
         for (int r = 0; r < PER; r++) for (Item[] a : bySrc) if (a != null && r < a.length) out.add(a[r]);
         items = out.toArray(new Item[0]);
+        lists = bySrc.clone();
         seq++;
     }
 

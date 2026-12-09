@@ -166,6 +166,8 @@ public class MainActivity extends Activity {
                 ui.openFull(ui.wxScreen);
             } else if ("calendar".equals(what)) {
                 ui.openFull(ui.calScreen);
+            } else if ("news".equals(what)) {
+                ui.openFull(ui.newsScreen);
             } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
                     || "texture".equals(what) || "frame".equals(what) || "glass".equals(what) || "clock".equals(what) || "keys".equals(what)
                     || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {

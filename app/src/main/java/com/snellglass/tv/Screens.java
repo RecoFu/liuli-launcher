@@ -728,6 +728,235 @@ final class Screens {
         }
     }
 
+    // ------------------------------------------------------------------ 新聞
+
+    /**
+     * 各國公共媒體的中文標題。骨架跟天氣頁一樣：右欄選來源（上下）、左邊上半是這一則的大標題和原文 QR code（左右換前後則）、
+     * 最下面一排是這個來源的幾則標題。標題照原樣顯示，只標來源，不改寫、不摘要。
+     */
+    static final class NewsScreen extends Full {
+        int src, item;
+        private int n;                       // 目前訂閱幾家（snap 時更新）
+        private final int[] cnt = new int[News.SRC.length];
+        private static final float X = 70f, LW = 500f, RX = 620f, RW = 280f, QR = 132f;
+        private static final int PER = 6;
+
+        private static final class Snap {
+            int[] ids;                       // 訂閱中的來源（News.SRC 的索引）
+            News.Item[][] lists;
+            int src, item;
+            boolean online;
+        }
+
+        @Override
+        void open(Launcher l) {
+            src = item = 0;
+            all();
+        }
+
+        @Override
+        Object snap(Launcher l) {
+            Snap s = new Snap();
+            News.Item[][] ls = l.news.lists;
+            int mask = l.news.mask, k = 0;
+            s.ids = new int[Integer.bitCount(mask & News.ALL)];
+            s.lists = new News.Item[s.ids.length][];
+            for (int i = 0; i < News.SRC.length; i++) {
+                if ((mask >> i & 1) == 0) continue;
+                s.ids[k] = i;
+                s.lists[k] = ls[i];
+                cnt[k] = ls[i] == null ? 0 : Math.min(PER, ls[i].length);
+                k++;
+            }
+            n = k;
+            src = Math.max(0, Math.min(n - 1, src));
+            item = Math.max(0, Math.min(Math.max(0, (n > 0 ? cnt[src] : 0) - 1), item));
+            s.src = src;
+            s.item = item;
+            s.online = l.online;
+            return s;
+        }
+
+        @Override
+        float[] detailRect() {
+            return new float[]{X - 10f, 30f, LW + 30f, 456f};
+        }
+
+        private float rowH() {
+            return Math.min(50f, 432f / Math.max(1, n));
+        }
+
+        @Override
+        int sels(Launcher l, float[][] o) {
+            if (n == 0) return 0;
+            float rh = rowH(), cw = LW / PER;
+            set(o[0], RX - 14f, 76f + src * rh, RW + 28f, rh - 4f, 14f);
+            if (cnt[src] == 0) return 1;
+            set(o[1], X + item * cw + 2f, 356f, cw - 4f, 118f, 14f);
+            return 2;
+        }
+
+        @Override
+        void tap(Launcher l, float x, float y) {
+            if (n == 0) return;
+            float rh = rowH(), cw = LW / PER;
+            if (x >= RX - 14f && x <= RX + RW + 14f && y >= 76f && y < 76f + n * rh) {
+                int s = (int) ((y - 76f) / rh);
+                if (s != src) item = 0;
+                src = s;
+            } else if (x >= X && x < X + LW && y >= 356f && y <= 474f) item = Math.max(0, Math.min(Math.max(0, cnt[src] - 1), (int) ((x - X) / cw)));
+            else return;
+            dirtyDetail = true;
+        }
+
+        @Override
+        boolean move(int dx, int dy) {
+            int ns = src + dy, ni = item + dx;
+            if (ns < 0 || ns >= n || ni < 0 || (dx != 0 && ni >= cnt[src])) return false;
+            if (ns != src) ni = 0;                  // 換一家：從它的第一則開始
+            src = ns;
+            item = ni;
+            dirtyDetail = true;
+            return true;
+        }
+
+        // 按住上下拖：左邊跟著手走，放開換來源；上半左右拖換前後則；最下面那排手指到哪選到哪（都跟天氣頁同一套）
+        @Override
+        boolean slides() {
+            return true;
+        }
+
+        @Override
+        int slideLayer() {
+            return 1;
+        }
+
+        @Override
+        boolean selSlides(int i, boolean horiz) {
+            return i == 1 && !horiz;
+        }
+
+        @Override
+        float slideSplit() {
+            return 340f;
+        }
+
+        @Override
+        boolean canSlide(int dir) {
+            return src + dir >= 0 && src + dir < n;
+        }
+
+        @Override
+        boolean canStep(int dir) {
+            return item + dir >= 0 && item + dir < cnt[Math.min(src, cnt.length - 1)];
+        }
+
+        @Override
+        boolean hsteps(float x, float y) {
+            return n > 0 && x >= X - 10f && x <= X + LW + 20f && y >= 30f && y < 344f;
+        }
+
+        @Override
+        boolean scrubs(float x, float y) {
+            return n > 0 && x >= X && x < X + LW && y >= 344f && y <= 480f;
+        }
+
+        @Override
+        void scrub(float x) {
+            int s = Math.max(0, Math.min(Math.max(0, cnt[src] - 1), (int) Math.floor((x - X) / (LW / PER))));
+            if (s == item) return;
+            item = s;
+            dirtyDetail = true;
+        }
+
+        /** 依寬度折行畫幾行字；回傳畫了幾行。最後一行放不下就加「…」。 */
+        private static int wrap(Canvas c, Ctx g, String s, float x, float top, float size, int face, int color, float maxW, int maxLines, float lineH) {
+            float u = g.u;
+            TP.setTypeface(g.faces[face]);
+            TP.setTextSize(size * u);
+            TP.setColor(color);
+            TP.setTextAlign(Paint.Align.LEFT);
+            float asc = -TP.getFontMetrics().ascent;
+            int k = 0;
+            while (!s.isEmpty() && k < maxLines) {
+                int nb = Math.max(1, TP.breakText(s, true, maxW * u, null));
+                String ln = s.substring(0, nb);
+                if (k == maxLines - 1 && nb < s.length()) ln = TextUtils.ellipsize(s, TP, maxW * u, TextUtils.TruncateAt.END).toString();
+                c.drawText(ln, x * u, (top + k * lineH) * u + asc, TP);
+                s = s.substring(nb).trim();
+                k++;
+            }
+            return k;
+        }
+
+        private String qrFor;
+        private boolean[][] qr;
+
+        @Override
+        void paint(Canvas c, Ctx l, Object snap, int layer) {
+            Snap sn = (Snap) snap;
+            float u = l.u;
+            int ns = sn.ids.length;
+            if (ns == 0) {
+                if (layer == 0) ct(c, l, "還沒有訂閱任何新聞來源", 480f, 250f, 20f, 0, SOFT, Paint.Align.CENTER, 0f);
+                return;
+            }
+            if (layer == 0) {
+                ct(c, l, "↑↓ 切換來源　←→ 前後則　返回鍵回主畫面", X, 500f, 12.5f, 0, DIM, Paint.Align.LEFT, 0f);
+                // 右欄：訂閱的來源，寫明國家和性質
+                ct(c, l, ns + " 家來源", RX, 46f, 15f, 0, FAINT, Paint.Align.LEFT, 0f);
+                float rh = Math.min(50f, 432f / ns);
+                for (int i = 0; i < ns; i++) {
+                    News.Src s = News.SRC[sn.ids[i]];
+                    float y = 76f + i * rh;
+                    ct(c, l, s.country, RX, y + rh * 0.5f - 13f, 16f, 0, WHITE, Paint.Align.LEFT, 0f);
+                    ct(c, l, s.name, RX + 44f, y + 4f, 14.5f, 0, WHITE, Paint.Align.LEFT, RW - 100f);
+                    ct(c, l, s.kind, RX + 44f, y + 24f, 10.5f, 0, FAINT, Paint.Align.LEFT, RW - 100f);
+                    News.Item[] a = sn.lists[i];
+                    ct(c, l, a == null ? (sn.online ? "讀取中" : "離線") : Math.min(PER, a.length) + " 則", RX + RW, y + rh * 0.5f - 9f, 11.5f, 0, a == null ? DIM : FAINT, Paint.Align.RIGHT, 0f);
+                }
+                return;
+            }
+            News.Src s = News.SRC[sn.ids[sn.src]];
+            News.Item[] a = sn.lists[sn.src];
+            int na = a == null ? 0 : Math.min(PER, a.length);
+            // 1. 來源
+            ct(c, l, s.country + "・" + s.name + "　" + s.kind, X, 46f, 18f, 0, SOFT, Paint.Align.LEFT, LW);
+            if (na == 0) {
+                ct(c, l, sn.online ? "這一家的標題還在讀取…" : "目前離線，無法取得新聞", X, 120f, 18f, 0, FAINT, Paint.Align.LEFT, 0f);
+                return;
+            }
+            News.Item it = a[Math.min(sn.item, na - 1)];
+            // 2. 大標題（照原文，不改寫）
+            int lines = wrap(c, l, it.title, X, 92f, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
+            ct(c, l, "第 " + (Math.min(sn.item, na - 1) + 1) + " ／ " + na + " 則" + (s.simp ? "　原文為簡體，已轉成繁體字" : ""), X, 104f + lines * 39f, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
+            // 3. 原文連結的 QR code（電視沒有瀏覽器，用手機掃）
+            if (!it.link.equals(qrFor)) {
+                qrFor = it.link;
+                qr = it.link.isEmpty() ? null : Qr.encode(it.link);
+            }
+            float qx = X + LW - QR, qy = 92f;
+            if (qr != null) {
+                box(c, l, qx, qy, QR, QR, 10f, 0xF2FFFFFF, false);
+                int nq = qr.length;
+                float cell = (QR - 16f) * u / nq, ox = (qx + 8f) * u, oy = (qy + 8f) * u;
+                PB.setColor(0xFF15161A);
+                for (int y = 0; y < nq; y++)
+                    for (int x = 0; x < nq; x++)
+                        if (qr[y][x]) c.drawRect(ox + x * cell, oy + y * cell, ox + (x + 1) * cell + 0.5f, oy + (y + 1) * cell + 0.5f, PB);
+                ct(c, l, "手機掃描看原文", qx + QR * 0.5f, qy + QR + 8f, 11.5f, 0, FAINT, Paint.Align.CENTER, 0f);
+            }
+            // 4. 分隔線＋這一家的幾則
+            box(c, l, X, 344f, LW, 1f, 0f, 0x33FFFFFF, false);
+            float cw = LW / PER;
+            for (int k = 0; k < na; k++) {
+                float x = X + k * cw;
+                ct(c, l, String.valueOf(k + 1), x + 10f, 364f, 12f, 1, k == sn.item ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+                wrap(c, l, a[k].title, x + 10f, 384f, 11.5f, 0, k == sn.item ? WHITE : SOFT, cw - 20f, 5, 16.5f);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ 月曆
 
     static final class CalendarScreen extends Full {
