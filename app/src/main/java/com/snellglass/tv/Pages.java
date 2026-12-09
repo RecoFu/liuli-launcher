@@ -29,6 +29,17 @@ final class Pages {
                 cr.val = () -> cd.text(carouselIndex(cs));
                 cr.adj = (dir, rep) -> conf.carousel = cs[Math.round(cd.step(carouselIndex(cs), dir, rep))];
             }
+            toggle(p, "新聞", "時鐘下方輪播各國公共媒體標題；選行首的圖示進新聞頁", () -> conf.newsBar, () -> {
+                conf.newsBar = !conf.newsBar;
+                ui.refresh();
+            });
+            if (conf.newsBar) {
+                final Conf.Def nd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "8 秒", "10 秒", "15 秒", "30 秒");
+                final int[] ns = {2, 3, 5, 8, 10, 15, 30};
+                Launcher.Row nr = p.add("新聞輪播間隔", "每隔多久換下一則");
+                nr.val = () -> nd.text(newsIndex(ns));
+                nr.adj = (dir, rep) -> conf.newsSec = ns[Math.round(nd.step(newsIndex(ns), dir, rep))];
+            }
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
             p.nav("顯示／隱藏 App", null, () -> ui.open(hiddenApps()));
@@ -511,14 +522,6 @@ final class Pages {
             };
             // 顏色
             toggle(p, "自動色彩", "背景顏色跟著焦點上的 App", () -> conf.follow, () -> conf.follow = !conf.follow);
-            toggle(p, "主畫面新聞輪播", "時鐘下方一行標題；選左邊的新聞圖示按確定進新聞頁", () -> conf.newsBar, () -> conf.newsBar = !conf.newsBar);
-            {
-                final Conf.Def nd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "8 秒", "10 秒", "15 秒", "30 秒");
-                final int[] ns = {2, 3, 5, 8, 10, 15, 30};
-                Launcher.Row nr = p.add("新聞輪播間隔", "每隔多久換下一則");
-                nr.val = () -> nd.text(newsIndex(ns));
-                nr.adj = (dir, rep) -> conf.newsSec = ns[Math.round(nd.step(newsIndex(ns), dir, rep))];
-            }
             p.nav("背景顏色", conf.follow ? "選了就固定用這個顏色（自動色彩會關掉）" : "色盤：色相與鮮豔度", () -> {
                 final boolean was = conf.follow;
                 final float h0 = conf.hue, s0 = conf.sat;

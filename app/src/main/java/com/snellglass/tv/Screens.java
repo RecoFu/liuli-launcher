@@ -746,7 +746,8 @@ final class Screens {
             int[] ids;                       // 訂閱中的來源（News.SRC 的索引）
             News.Item[][] lists;
             int src, item, top;
-            boolean online;
+            boolean online, picSlot;         // picSlot＝這一則有配圖（好了或還在抓），版面要留位置
+            android.graphics.Bitmap pic;
         }
 
         @Override
@@ -790,6 +791,12 @@ final class Screens {
             s.item = item;
             s.top = top;
             s.online = l.online;
+            News.Item[] cur = n > 0 ? s.lists[src] : null;
+            if (cur != null && item < cur.length) {
+                s.pic = l.news.pic(cur[item].img);
+                s.picSlot = !l.news.picFailed(cur[item].img);
+                if (item + 1 < Math.min(PER, cur.length)) l.news.pic(cur[item + 1].img);     // 下一則的先抓
+            }
             return s;
         }
 
@@ -919,6 +926,8 @@ final class Screens {
             return k;
         }
 
+        private static final Paint PIC = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private static final android.graphics.Path PIC_CLIP = new android.graphics.Path();
         private String qrFor;
         private boolean[][] qr;
 
@@ -961,8 +970,31 @@ final class Screens {
             }
             News.Item it = a[Math.min(sn.item, na - 1)];
             // 2. 大標題（照原文，不改寫）
-            int lines = wrap(c, l, it.title, X, 92f, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
-            ct(c, l, "第 " + (Math.min(sn.item, na - 1) + 1) + " ／ " + na + " 則" + (s.simp ? "　原文為簡體，已轉成繁體字" : ""), X, 104f + lines * 39f, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
+            String count = "第 " + (Math.min(sn.item, na - 1) + 1) + " ／ " + na + " 則";
+            if (sn.picSlot) {
+                // 有配圖：標題小一號、最多三行，圖放在標題下面（照比例裁成 16:9），則數寫在圖右邊
+                wrap(c, l, it.title, X, 90f, 24f, 0, WHITE, LW - QR - 28f, 3, 34f);
+                float ix = X, iy = 204f, ih = 130f, iw = ih * 16f / 9f;
+                RB.set(ix * u, iy * u, (ix + iw) * u, (iy + ih) * u);
+                c.save();
+                PIC_CLIP.reset();
+                PIC_CLIP.addRoundRect(RB, 10f * u, 10f * u, android.graphics.Path.Direction.CW);
+                c.clipPath(PIC_CLIP);
+                c.drawColor(0x22FFFFFF);
+                android.graphics.Bitmap bm = sn.pic;
+                if (bm != null && !bm.isRecycled()) {
+                    float k = Math.max(RB.width() / bm.getWidth(), RB.height() / bm.getHeight());
+                    float dw = bm.getWidth() * k, dh = bm.getHeight() * k;
+                    R.set(RB.centerX() - dw * 0.5f, RB.centerY() - dh * 0.5f, RB.centerX() + dw * 0.5f, RB.centerY() + dh * 0.5f);
+                    c.drawBitmap(bm, null, R, PIC);
+                }
+                c.restore();
+                ct(c, l, count, ix + iw + 16f, iy + ih - 34f, 12.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                if (s.simp) ct(c, l, "原文為簡體，已轉成繁體字", ix + iw + 16f, iy + ih - 16f, 11.5f, 0, DIM, Paint.Align.LEFT, 0f);
+            } else {
+                int lines = wrap(c, l, it.title, X, 92f, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
+                ct(c, l, count + (s.simp ? "　原文為簡體，已轉成繁體字" : ""), X, 104f + lines * 39f, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
+            }
             // 3. 原文連結的 QR code（電視沒有瀏覽器，用手機掃）
             if (!it.link.equals(qrFor)) {
                 qrFor = it.link;

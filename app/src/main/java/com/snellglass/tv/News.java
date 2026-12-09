@@ -51,12 +51,13 @@ final class News {
 
     static final class Item {
         final int src;
-        final String title, link;
+        final String title, link, img;       // img＝RSS 附的配圖網址，沒有就是 ""
 
-        Item(int src, String title, String link) {
+        Item(int src, String title, String link, String img) {
             this.src = src;
             this.title = title;
             this.link = link;
+            this.img = img == null ? "" : img;
         }
     }
 
@@ -70,6 +71,12 @@ final class News {
     volatile int seq;
     volatile long touched;
     private Thread thread;
+    private final java.util.concurrent.ExecutorService feedPool = java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "news-feed");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
     private final Context ctx;
 
     News(Context ctx) {
@@ -94,7 +101,6 @@ final class News {
                     continue;
                 }
                 long now = SystemClock.elapsedRealtime();
-                boolean got = false;
                 for (int i = 0; i < SRC.length; i++) {
                     if ((mask >> i & 1) == 0) {         // 沒訂閱的不連線
                         if (bySrc[i] != null) {
@@ -106,16 +112,19 @@ final class News {
                     }
                     if (at[i] != 0 && now - at[i] < (bySrc[i] == null ? 3 * 60_000L : 20 * 60_000L)) continue;
                     at[i] = now;
-                    try {
-                        Item[] a = parse(i, get(SRC[i].url));
-                        if (a.length > 0) {
-                            bySrc[i] = a;
-                            got = true;
+                    final int k = i;
+                    feedPool.execute(() -> {             // 各家同時抓：一家慢不會卡住後面的
+                        try {
+                            Item[] a = parse(k, get(SRC[k].url));
+                            if (a.length > 0) {
+                                bySrc[k] = a;
+                                mix();                   // 抓到一家就先排出來，不等全部
+                                pic(a[0].img);           // 第一則的配圖先抓好
+                            }
+                        } catch (Throwable e) {
+                            android.util.Log.w("SnellGlass", "news " + SRC[k].name + ": " + e);
                         }
-                    } catch (Throwable e) {
-                        android.util.Log.w("SnellGlass", "news " + SRC[i].name + ": " + e);
-                    }
-                    if (got) mix();           // 抓到一家就先排出來，不等八家都好
+                    });
                 }
                 Thread.sleep(2000);
             } catch (InterruptedException e) {
@@ -125,7 +134,7 @@ final class News {
         }
     }
 
-    private void mix() {
+    private synchronized void mix() {
         ArrayList<Item> out = new ArrayList<>();
         for (int r = 0; r < PER; r++) for (Item[] a : bySrc) if (a != null && r < a.length) out.add(a[r]);
         items = out.toArray(new Item[0]);
@@ -141,7 +150,10 @@ final class News {
             for (int i = 0; i < a.length() && out.size() < PER; i++) {
                 org.json.JSONObject o = a.getJSONObject(i);
                 String title = o.optString("title").trim(), url = o.optString("page_url");
-                if (!title.isEmpty()) out.add(new Item(src, title, url.startsWith("/") ? "https://www3.nhk.or.jp" + url : url));
+                org.json.JSONObject th = o.optJSONObject("thumbnails");
+                String im = th == null ? "" : th.optString("middle");
+                if (im.startsWith("/")) im = "https://www3.nhk.or.jp" + im;
+                if (!title.isEmpty()) out.add(new Item(src, title, url.startsWith("/") ? "https://www3.nhk.or.jp" + url : url, im));
             }
             return out.toArray(new Item[0]);
         }
@@ -171,9 +183,108 @@ final class News {
                 if (e > 0 && e < 8) title = title.substring(e + 1).trim();
             }
             if (SRC[src].simp) title = Zh.s2t(title);
-            out.add(new Item(src, title, link));
+            out.add(new Item(src, title, link, image(it)));
         }
         return out.toArray(new Item[0]);
+    }
+
+    private static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("<(?:media:thumbnail|media:content|enclosure)\\b[^>]*>");
+
+    /** 一則裡附的配圖：media:thumbnail／media:content／enclosure 的 url（影片、聲音的不算）。 */
+    private static String image(String it) {
+        java.util.regex.Matcher m = MEDIA.matcher(it);
+        while (m.find()) {
+            String t = m.group();
+            if (t.contains("type=\"audio") || t.contains("type=\"video") || t.contains("medium=\"video")) continue;
+            int a = t.indexOf("url=\""), b = a < 0 ? -1 : t.indexOf('"', a + 5);
+            if (b < 0) continue;
+            String u = clean(t.substring(a + 5, b));
+            if (u.startsWith("https://") || u.startsWith("http://")) return u;
+        }
+        return "";
+    }
+
+    // ---------------------------------------------------------------- 配圖
+
+    private static final Object FAIL = new Object();
+    /** 網址 → Bitmap（好了）／FAIL（連結壞了或不是圖）／LOADING；最近用的 24 張，舊的丟掉。 */
+    private final java.util.LinkedHashMap<String, Object> pics = new java.util.LinkedHashMap<String, Object>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<String, Object> e) {
+            return size() > 24;
+        }
+    };
+    private final java.util.concurrent.ExecutorService picPool = java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "news-pic");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
+    /** 這張圖：好了回傳 Bitmap；還在抓或壞了回傳 null（第一次問就開始抓，抓好會讓 seq 加一）。 */
+    android.graphics.Bitmap pic(String url) {
+        if (url == null || url.isEmpty()) return null;
+        synchronized (pics) {
+            Object o = pics.get(url);
+            if (o instanceof android.graphics.Bitmap) return (android.graphics.Bitmap) o;
+            if (o != null) return null;
+            pics.put(url, Boolean.TRUE);
+        }
+        picPool.execute(() -> {
+            Object res = FAIL;
+            try {
+                android.graphics.Bitmap b = fetchPic(url);
+                if (b != null) res = b;
+            } catch (Throwable e) {
+                android.util.Log.w("SnellGlass", "news pic: " + e);
+            }
+            synchronized (pics) {
+                pics.put(url, res);
+            }
+            seq++;
+        });
+        return null;
+    }
+
+    /** 這張圖確定沒有（沒附、連結壞了、不是圖）：版面就不用留位置。 */
+    boolean picFailed(String url) {
+        if (url == null || url.isEmpty()) return true;
+        synchronized (pics) {
+            return pics.get(url) == FAIL;
+        }
+    }
+
+    /** 下載並驗證：要回 200、內容要真的解得出圖（錯誤頁、失效連結都會在這裡被擋掉）；縮到寬 512 以內。 */
+    private static android.graphics.Bitmap fetchPic(String address) throws Exception {
+        HttpURLConnection c = Net.open(address);
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(15000);
+        c.setRequestProperty("User-Agent", "Mozilla/5.0");
+        try (InputStream in = c.getInputStream()) {
+            if (c.getResponseCode() != 200) return null;
+            String ct = c.getContentType();
+            if (ct != null && !ct.startsWith("image/") && !ct.startsWith("application/octet-stream") && !ct.startsWith("binary/")) return null;
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+                if (bo.size() > 4_000_000) return null;
+            }
+            byte[] d = bo.toByteArray();
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            if (o.outWidth < 40 || o.outHeight < 40) return null;          // 解不出來，或是 1×1 的追蹤點
+            int ss = 1;
+            while (o.outWidth / (ss * 2) >= 512) ss *= 2;
+            o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = ss;
+            o.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+            return android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length, o);
+        } finally {
+            c.disconnect();
+        }
     }
 
     private static String tag(String s, String name) {
