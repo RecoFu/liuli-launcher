@@ -121,6 +121,11 @@ final class Screens {
         boolean hsteps(float x, float y) {
             return false;
         }
+
+        /** 左右往 dir 還有沒有下一格。 */
+        boolean canStep(int dir) {
+            return true;
+        }
     }
 
     static void set(float[] o, float x, float y, float w, float h, float rad) {
@@ -178,12 +183,13 @@ final class Screens {
         private Full last;
         // 跟手滑動：第 0 層和選取框一起上下位移（dp），離原位越遠越淡。放開後舊的一頁繼續滑出去，新的一頁畫好了才從另一邊滑進來
         private final Launcher.Spring slide = new Launcher.Spring(240f, 0.92f);
-        private boolean slideHeld, slideWait;
+        private boolean slideHeld, slideWait, slideH;
         private int slideSeq;
         private float slideIn, slideT;
 
         /** 按住拖曳中：位移直接跟著手指（dp）。 */
-        void slideDrag(float dy) {
+        void slideDrag(float dy, boolean horiz) {
+            slideH = horiz;
             slideHeld = true;
             slideWait = false;
             slide.snap(dy);
@@ -194,13 +200,14 @@ final class Screens {
             if (!slideHeld) return;
             slideHeld = false;
             int dir = dy < -48f || (dy < -10f && vel < -500f) ? 1 : dy > 48f || (dy > 10f && vel > 500f) ? -1 : 0;
-            if (dir != 0 && !full.canSlide(dir)) dir = 0;
+            if (dir != 0 && !(slideH ? full.canStep(dir) : full.canSlide(dir))) dir = 0;
             slide.v = vel;
             if (dir == 0) {
                 slide.to = 0f;
                 return;
             }
-            full.wheel(dir);
+            if (slideH) full.swipe(dir, 0);
+            else full.wheel(dir);
             slideWait = true;
             slideSeq = seq;
             slideT = 0f;
@@ -349,16 +356,17 @@ final class Screens {
             float e = fo * fo * (3f - 2f * fo), a = e * readyA, oy = (1f - e) * 20f * u;
             float sl = slide.x * u, sa = a * Math.max(0f, 1f - Math.abs(slide.x) / 150f);
             int sk = full.slideLayer();
+            float slx = slideH ? sl : 0f, sly = slideH ? 0f : sl;
             for (int i = 0; i < selN; i++) {
                 if (selTex[i] == null) continue;
                 // 布丁：順著移動的方向拉長、另一個方向變瘦
                 float kx = Math.min(0.22f, Math.abs(sx[i].v) * 0.00045f), ky = Math.min(0.22f, Math.abs(sy[i].v) * 0.00045f);
                 float w = selW[i] * (1f + kx - ky * 0.5f), hh = selH[i] * (1f + ky - kx * 0.5f);
-                r.sprite(selTex[i], sx[i].x * u + kick + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (full.selSlides(i) ? sl : 0f) + (selH[i] - hh) * 0.5f, w, hh, full.selSlides(i) ? sa : a);
+                r.sprite(selTex[i], sx[i].x * u + kick + (full.selSlides(i) ? slx : 0f) + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (full.selSlides(i) ? sly : 0f) + (selH[i] - hh) * 0.5f, w, hh, full.selSlides(i) ? sa : a);
             }
             for (int i = 0; i < 2; i++) {
                 if (tex[i] == null || shownFor[i] != full || shownRect[i] == null) continue;
-                r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy + (i == sk ? sl : 0f), tex[i].w, tex[i].h, i == sk ? sa : a);
+                r.sprite(tex[i], shownRect[i][0] * u + kick + (i == sk ? slx : 0f), shownRect[i][1] * u + oy + (i == sk ? sly : 0f), tex[i].w, tex[i].h, i == sk ? sa : a);
             }
         }
     }
@@ -559,7 +567,12 @@ final class Screens {
             return days > 0 && x >= X && x < X + LW && y >= 344f && y <= 480f;
         }
 
-        // 上半那一塊（大溫度、各項數值）左右拖：每滑一段換前／後一個時段，往左＝後面的時段
+        @Override
+        boolean canStep(int dir) {
+            return slot + dir >= 0 && slot + dir <= 7;
+        }
+
+        // 上半那一塊（大溫度、各項數值）左右拖：內容跟著手走、漸淡，放開才換前／後一個時段，往左＝後面的時段
         @Override
         boolean hsteps(float x, float y) {
             return days > 0 && x >= X - 10f && x <= X + LW + 20f && y >= 30f && y < 344f;

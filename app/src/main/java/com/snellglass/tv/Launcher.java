@@ -944,18 +944,16 @@ final class Launcher {
                 full.scrub(x);
                 return;
             }
-            if (dragStep) {                      // 天氣上半那一塊：每滑 64dp 換一個時段
-                int n = (int) ((-dx - dragAcc) / 64f);
-                if (n != 0) {
-                    dragAcc += n * 64f;
-                    for (int i = 0; i < Math.abs(n); i++) full.swipe(Integer.signum(n), 0);
-                }
+            if (dragStep) {                      // 天氣上半那一塊：內容跟著手指左右走，放開才換時段
+                float s = dx - Math.signum(dx) * 12f;
+                if (!full.canStep(s < 0f ? 1 : -1)) s *= 0.3f;
+                host.slideDrag(s, true);
                 return;
             }
             if (full.slides()) {                 // 農民曆換月、天氣換日：內容跟著手指上下走，放開才換
                 float s = dy - Math.signum(dy) * 12f;
                 if (!full.canSlide(s < 0f ? 1 : -1)) s *= 0.3f;       // 已經到頭：拖起來變重
-                host.slideDrag(s);
+                host.slideDrag(s, false);
                 return;
             }
             boolean horiz = Math.abs(dx) > Math.abs(dy);
@@ -991,6 +989,8 @@ final class Launcher {
             gridSel = Math.max(0, Math.min(grid.size() - 1, sr * COLS + col));
             focusChanged(0, 0);
             gridScroll.to = gridRow * PITCH_Y;
+        } else if (dragKind == DG_FULL && full != null && dragStep) {
+            host.slideEnd(full, lastX - downX, velX);
         } else if (dragKind == DG_FULL && full != null && full.slides()) {
             host.slideEnd(full, lastY - downY, velY);
         }
