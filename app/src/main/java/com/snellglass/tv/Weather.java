@@ -164,7 +164,7 @@ final class Weather {
                 try {
                     String town = spotName;
                     Now n = fetch(index(city), spot);
-                    if (!town.isEmpty()) n.city = town;        // 選了鄉鎮：主畫面顯示鄉鎮的名字
+                    if (!town.isEmpty()) n.city = NAMES[index(city)] + town;        // 選了鄉鎮：縣市和鄉鎮都寫出來（全臺有很多「北區」）；主畫面那一行放得下最長的 7 個字，不必縮寫
                     sink.onWeather(n);
                     ok = true;
                 } catch (Throwable ignored) {
