@@ -142,6 +142,9 @@ final class Conf {
     float hue = 228f, sat = 0.5f, flow = 1f;
     boolean newsBar = true;        // 新聞：主畫面時鐘下面的一行輪播＋新聞頁；預設開（設定 → 新聞 可以關）
     int newsSec = 3;               // 輪播幾秒換一則
+    /** 輪播秒數照標題長度動態調整（預設）：最短的標題停 newsMin 秒，排滿一整行的停 newsMax 秒。關掉＝固定每 newsSec 秒換一則。 */
+    boolean newsDyn = true;
+    int newsMin = 2, newsMax = 5;
     boolean follow = true;         // 背景顏色跟著焦點上的 App
     int quality;                   // 0＝100%、1＝75%、2＝50%
     String city = "taipei";
@@ -280,6 +283,9 @@ final class Conf {
         follow = sp.getBoolean("follow", follow);
         newsBar = sp.getBoolean("newsBar", newsBar);
         newsSec = Math.max(2, Math.min(60, sp.getInt("newsSec", newsSec)));
+        newsDyn = sp.getBoolean("newsDyn", true);
+        newsMin = Math.max(1, Math.min(30, sp.getInt("newsMin", newsMin)));
+        newsMax = Math.max(newsMin, Math.min(60, sp.getInt("newsMax", newsMax)));
         quality = sp.getInt("quality", 0);
         city = sp.getString("city", city);
         dockSet = sp.contains("dock");
@@ -364,7 +370,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("barCur", mode).putBoolean("barOn", bar).putBoolean("barAuto", barAuto).putInt("barOff", barOff).putInt("carousel", carousel).putString("barOrder", listText()).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("barCur", mode).putBoolean("barOn", bar).putBoolean("barAuto", barAuto).putInt("barOff", barOff).putInt("carousel", carousel).putString("barOrder", listText()).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putBoolean("newsDyn", newsDyn).putInt("newsMin", newsMin).putInt("newsMax", newsMax).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);

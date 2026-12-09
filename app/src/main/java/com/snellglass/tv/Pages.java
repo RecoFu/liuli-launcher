@@ -59,9 +59,24 @@ final class Pages {
             toggle(p, "顯示新聞", "時鐘下方輪播標題；選行首的圖示進新聞頁。開著時會在背景先載入", () -> conf.newsBar, () -> conf.newsBar = !conf.newsBar);
             final Conf.Def nd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "8 秒", "10 秒", "15 秒", "30 秒");
             final int[] ns = {2, 3, 5, 8, 10, 15, 30};
-            Launcher.Row nr = p.add("輪播間隔", "主畫面每隔多久換下一則");
-            nr.val = () -> nd.text(newsIndex(ns));
-            nr.adj = (dir, rep) -> conf.newsSec = ns[Math.round(nd.step(newsIndex(ns), dir, rep))];
+            Launcher.Row nm = p.add("輪播方式", "照標題長度決定停多久，或每一則停一樣久");
+            nm.val = () -> conf.newsDyn ? "動態調整" : "固定循環";
+            nm.adj = (dir, rep) -> {
+                conf.newsDyn = !conf.newsDyn;
+                ui.refresh();
+            };
+            if (conf.newsDyn) {
+                Launcher.Row nx = p.add("最長", "標題排滿一整行時停幾秒");
+                nx.val = () -> conf.newsMax + " 秒";
+                nx.adj = (dir, rep) -> conf.newsMax = Math.max(conf.newsMin, Math.min(30, conf.newsMax + dir));
+                Launcher.Row nn = p.add("最短", "標題很短時至少停幾秒");
+                nn.val = () -> conf.newsMin + " 秒";
+                nn.adj = (dir, rep) -> conf.newsMin = Math.max(1, Math.min(conf.newsMax, conf.newsMin + dir));
+            } else {
+                Launcher.Row nr = p.add("輪播間隔", "主畫面每隔多久換下一則");
+                nr.val = () -> nd.text(newsIndex(ns));
+                nr.adj = (dir, rep) -> conf.newsSec = ns[Math.round(nd.step(newsIndex(ns), dir, rep))];
+            }
             toggle(p, "顯示配圖", "來源有附圖才有；連結失效或不是圖片的不顯示", () -> conf.newsPic, () -> conf.newsPic = !conf.newsPic);
             toggle(p, "顯示時間與作者", "來源有提供才有", () -> conf.newsMeta, () -> conf.newsMeta = !conf.newsMeta);
             toggle(p, "簡體轉成繁體", "只轉字形，不改用語；關掉就照原文顯示簡體", () -> conf.newsS2t, () -> conf.newsS2t = !conf.newsS2t);

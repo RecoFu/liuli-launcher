@@ -287,6 +287,8 @@ final class Launcher {
     private News.Item tickCur;
     private int tickN;
     private float tickT, tickA;
+    /** 這一則正在進場：從上面落下來淡入（有「更新了」的感覺）；淡出時留在原位。 */
+    private boolean tickIn;
     private static final float TICK_FADE = 0.22f, TICK_BTN = 30f;       // 淡出淡入各多久；左邊那顆新聞圖示鈕的直徑
     private int newsSeq = -1, artsSeq = -1;
     private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
@@ -2476,7 +2478,9 @@ final class Launcher {
             return;
         }
         tickT += dt;
-        float sec = conf.newsSec;
+        // 停多久：固定秒數，或照這一則標題佔一整行（640dp）的比例，在最短和最長之間
+        float sec = !conf.newsDyn ? conf.newsSec
+                : conf.newsMin + (conf.newsMax - conf.newsMin) * Math.max(0f, Math.min(1f, tickTitle.w / 640f));
         boolean swap = tickCur == null || tickT >= sec;
         if (swap && (tickCur == null || tickA <= 0f)) {
             if (tickCur != null) tickN++;
@@ -2488,9 +2492,11 @@ final class Launcher {
             tickTitle.dirty = true;
             tickT = 0f;
             swap = false;
+            tickIn = true;
         }
         boolean focused = zone == TOP && topSel == 5;         // 選在上面時不換，免得按下去是另一則
         if (focused) tickT = Math.min(tickT, sec - 1f);
+        if (swap && !focused) tickIn = false;          // 開始淡出：留在原位淡掉
         tickA = Math.max(0f, Math.min(1f, tickA + (swap && !focused ? -dt : dt) / TICK_FADE));
     }
 
@@ -2498,7 +2504,7 @@ final class Launcher {
         if (tickI.w > 0f) {
             round(tickG, tickI, al);
             icon(newsTex, tickI, al);
-            float ty = tickI.y + tickI.h * 0.5f, tx = tickI.x + tickI.w + 12f, ta = al * tickA;
+            float te = 1f - tickA, ty = tickI.y + tickI.h * 0.5f - (tickIn ? te * te * 9f : 0f), tx = tickI.x + tickI.w + 12f, ta = al * tickA;
             text(tickSrc, tx, ty - tickSrc.h * 0.5f + 1f, ta * 0.6f);
             text(tickTitle, tx + (tickSrc.w > 0f ? tickSrc.w + 12f : 0f), ty - tickTitle.h * 0.5f, ta * 0.92f);
         }
