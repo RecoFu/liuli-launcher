@@ -102,6 +102,7 @@ final class Weather {
     private volatile String city = "taipei";
     /** 鄉鎮的座標；null＝用縣市的。 */
     private volatile float[] spot;
+    private volatile String spotName = "";
     private Thread thread;
     private final Sink sink;
 
@@ -147,9 +148,10 @@ final class Weather {
         return 1;
     }
 
-    void setCity(String key, float[] at) {
+    void setCity(String key, float[] at, String town) {
         city = key;
         spot = at;
+        spotName = at == null || town == null ? "" : town;
         if (thread != null) thread.interrupt();
     }
 
@@ -160,7 +162,9 @@ final class Weather {
             while (running) {
                 boolean ok = false;
                 try {
+                    String town = spotName;
                     Now n = fetch(index(city), spot);
+                    if (!town.isEmpty()) n.city = town;        // 選了鄉鎮：主畫面顯示鄉鎮的名字
                     sink.onWeather(n);
                     ok = true;
                 } catch (Throwable ignored) {

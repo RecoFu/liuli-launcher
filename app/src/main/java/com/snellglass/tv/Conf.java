@@ -150,6 +150,13 @@ final class Conf {
     String city = "taipei";
     /** 鄉鎮市區的名字；空字串＝全區（用縣市的座標）。換縣市時清空。 */
     String town = "";
+
+    /** 目前地點的 {緯度, 經度}：選了鄉鎮用鄉鎮的中心點，否則用縣市的。 */
+    float[] at() {
+        int i = Weather.index(city);
+        float[] t = Towns.find(i, town);
+        return t != null ? t : new float[]{Weather.LAT[i], Weather.LON[i]};
+    }
     final List<String> dock = new ArrayList<>();
     final Set<String> hidden = new HashSet<>();
     /** 不顯示在主畫面的訊號源（訊號源的 id）。 */

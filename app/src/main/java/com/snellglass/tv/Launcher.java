@@ -1970,6 +1970,7 @@ final class Launcher {
             }
             geek.wx = now;
             geek.city = conf.city;
+            geek.at = conf.at();
             geek.fps = r.fps;
             geek.frameMs = r.frameMs;
             geek.bgDiv = r.bgDiv;
@@ -2007,8 +2008,8 @@ final class Launcher {
             if ((use >> Geek.LIFE & 1) != 0) life.touch();
             if ((use >> Geek.ARTS & 1) != 0) {
                 int ci = Weather.index(conf.city);
-                arts.lat = Weather.LAT[ci];
-                arts.lon = Weather.LON[ci];
+                arts.lat = conf.at()[0];
+                arts.lon = conf.at()[1];
                 arts.cityName = Weather.NAMES[ci];
                 arts.touch();
             }
@@ -2024,8 +2025,8 @@ final class Launcher {
         // 藝文頁開著：資料照設定的縣市抓；有新的一批、或配圖抓好了就重畫
         if (full == artsScreen) {
             int ci = Weather.index(conf.city);
-            arts.lat = Weather.LAT[ci];
-            arts.lon = Weather.LON[ci];
+            arts.lat = conf.at()[0];
+            arts.lon = conf.at()[1];
             arts.cityName = Weather.NAMES[ci];
             arts.touch();
             int key = arts.seq * 31 + (news == null ? 0 : news.seq);

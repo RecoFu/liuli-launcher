@@ -2313,6 +2313,38 @@ final class Screens {
             return new Tab[]{t1, t2, t3, t4, t5};
         }
 
+        /** 第 k 種油最近 days 天（0＝全部）的走勢和統計；回傳這段期間的漲跌（給清單右邊用）。 */
+        private static String oilSpan(Det d, Life lf, int k, String word, int days) {
+            float[][] hh = lf.oilH;
+            String[][] dd = lf.oilHDay;
+            d.graph = true;
+            d.cap = word + "的牌價・還沒有歷史資料";
+            if (hh == null || dd == null || hh[k] == null) return "";
+            float[] h = hh[k];
+            String[] day = dd[k];
+            int from = 0;
+            if (days > 0) {
+                java.util.Calendar c = java.util.Calendar.getInstance();
+                c.add(java.util.Calendar.DAY_OF_YEAR, -days);
+                String cut = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(c.getTime());
+                while (from < h.length - 2 && day[from].compareTo(cut) < 0) from++;
+            }
+            float[] v = java.util.Arrays.copyOfRange(h, from, h.length);
+            int lo = 0, hi = 0;
+            for (int i = 0; i < v.length; i++) {
+                if (v[i] < v[lo]) lo = i;
+                if (v[i] > v[hi]) hi = i;
+            }
+            d.chart = v;
+            d.cap = day[from].replace('-', '/') + " 到 " + day[day.length - 1].replace('-', '/') + "・每次調價一點";
+            float chg = v[v.length - 1] - v[0], last = v.length >= 2 ? v[v.length - 1] - v[v.length - 2] : 0f;
+            d.line = last == 0f ? "這一週沒有調整" : "這一週" + (last > 0 ? "漲 " : "跌 ") + nd(Math.abs(last), 1) + " 元";
+            d.lineCol = tone(last);
+            d.st(word + "最高", nd(v[hi], 1) + "（" + day[from + hi].substring(2).replace('-', '/') + "）").st(word + "最低", nd(v[lo], 1) + "（" + day[from + lo].substring(2).replace('-', '/') + "）");
+            d.st(word + "漲跌", sg(chg, 1) + " 元").st("調價次數", (v.length - 1) + " 次");
+            return sg(chg, 1) + " 元";
+        }
+
         // ---------------------------------------------------------- 氣象通
 
         private static final String[] WK = {"週日", "週一", "週二", "週三", "週四", "週五", "週六"};
@@ -2497,6 +2529,18 @@ final class Screens {
                 r.d.unit = "元／公升";
                 r.d.text = "中油參考零售價，每週日公布、週一凌晨起生效。各加油站實際售價和會員折扣可能不同。";
                 for (int j = 0; j < 4 && j < oil.length; j++) r.d.st(on[j], nd(oil[j], 1) + " 元");
+                oilSpan(r.d, lf, i, "近一年", 365);
+            }
+            if (oil != null && lf.oilH != null) {
+                String[] sn = {"近 3 個月", "近 5 年", "1999 年至今"};
+                int[] sd = {92, 5 * 365, 0};
+                for (int k = 0; k < 3; k++) {
+                    Row r = t2.add("95 無鉛・" + sn[k], "每次調價一點", "", SOFT);
+                    r.d.title = "95 無鉛汽油・" + sn[k];
+                    r.d.big = nd(oil[1], 1);
+                    r.d.unit = "元／公升";
+                    r.value = oilSpan(r.d, lf, 1, sn[k], sd[k]);
+                }
             }
             // 3. 用電
             Tab t3 = new Tab("用電", "台灣電力公司・今日電力資訊");

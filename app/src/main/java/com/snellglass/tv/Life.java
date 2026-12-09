@@ -90,7 +90,36 @@ final class Life {
     volatile float[][] mixH;
     /** 各區的發電與用電：{區域, 發電（萬瓩）, 用電（萬瓩）}。 */
     volatile String[][] region;
-    private long mixT, histT, resT;
+    private long mixT, histT, resT, oilHT;
+    /** 四種油每次調價後的牌價（1999 年至今，舊到新）和生效日（yyyy-MM-dd）；順序 92、95、98、柴油。 */
+    volatile float[][] oilH;
+    volatile String[][] oilHDay;
+
+    private void oilHistory() {
+        float[][] h = new float[4][];
+        String[][] d = new String[4][];
+        Pattern p = Pattern.compile("(?s)<牌價生效時間>([0-9-]{10}).*?<參考牌價>([0-9.]+)</參考牌價>");
+        for (int k = 0; k < 4; k++) {
+            try {
+                Matcher m = p.matcher(Feeds.get("https://vipmbr.cpc.com.tw/CPCSTN/ListPriceWebService.asmx/getCPCMainProdListPrice_Historical?prodid=" + (k + 1)));
+                ArrayList<String> day = new ArrayList<>();
+                ArrayList<Float> val = new ArrayList<>();
+                while (m.find()) {
+                    day.add(m.group(1));
+                    val.add(Float.parseFloat(m.group(2)));
+                }
+                if (val.size() < 2) return;
+                h[k] = new float[val.size()];
+                for (int i = 0; i < h[k].length; i++) h[k][i] = val.get(i);
+                d[k] = day.toArray(new String[0]);
+                Thread.sleep(400);
+            } catch (Throwable e) {
+                return;
+            }
+        }
+        oilHDay = d;
+        oilH = h;
+    }
 
     /** 一座水庫：有效蓄水量（萬立方公尺）、蓄水率（%）、資料時間。 */
     static final class Res {
@@ -210,6 +239,11 @@ final class Life {
                 if (!l.isEmpty()) region = l.toArray(new String[0][]);
             } catch (Throwable ignored) {
             }
+            seq++;
+        }
+        if (due(oilHT, now, oilH != null, 24 * 3600_000L)) {
+            oilHT = now;
+            oilHistory();
             seq++;
         }
         if (due(resT, now, reservoirs != null, 30 * 60_000L)) {

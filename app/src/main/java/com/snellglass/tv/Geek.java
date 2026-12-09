@@ -164,8 +164,9 @@ final class Geek {
                 Arts ar = arts;
                 int ci0 = Weather.index(city);
                 if (ar != null && (wm >> ARTS & 1) != 0) {
-                    ar.lat = Weather.LAT[ci0];
-                    ar.lon = Weather.LON[ci0];
+                    float[] p0 = at;
+                    ar.lat = p0 != null ? p0[0] : Weather.LAT[ci0];
+                    ar.lon = p0 != null ? p0[1] : Weather.LON[ci0];
                     ar.cityName = Weather.NAMES[ci0];
                     ar.touch();
                 }
@@ -179,8 +180,9 @@ final class Geek {
                 }
                 // 其他模式：資料或分鐘變了才重畫
                 int ci = Weather.index(city);
-                feeds.lat = Weather.LAT[ci];
-                feeds.lon = Weather.LON[ci];
+                float[] p1 = at;
+                feeds.lat = p1 != null ? p1[0] : Weather.LAT[ci];
+                feeds.lon = p1 != null ? p1[1] : Weather.LON[ci];
                 feeds.cityName = Weather.NAMES[ci];
                 feeds.mode = m;
                 feeds.touch();
@@ -433,6 +435,8 @@ final class Geek {
     volatile long freezeAt;
     /** 技術宅的詳細頁開著。 */
     volatile boolean probe;
+    /** 目前地點的 {緯度, 經度}（選了鄉鎮就是鄉鎮的）；null＝用縣市的。 */
+    volatile float[] at;
 
     private long ms() {
         long f = freezeAt;

@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         });
 
         weather = new Weather(now -> glView.queueEvent(() -> ui.setWeather(now)));
-        weather.setCity(conf.city, Towns.find(Weather.index(conf.city), conf.town));
+        weather.setCity(conf.city, Towns.find(Weather.index(conf.city), conf.town), conf.town);
 
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -553,7 +553,7 @@ public class MainActivity extends Activity {
     }
 
     void setCity(String key) {
-        weather.setCity(key, Towns.find(Weather.index(key), conf.town));
+        weather.setCity(key, Towns.find(Weather.index(key), conf.town), conf.town);
     }
 
     String version() {
