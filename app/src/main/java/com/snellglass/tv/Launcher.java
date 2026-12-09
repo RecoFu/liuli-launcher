@@ -1248,6 +1248,34 @@ final class Launcher {
             focusChanged(dx, dy);
             return;
         }
+        // 新聞那一行按右：到天氣區塊（它右邊同一個高度沒有東西，照位置找會找不到）
+        if (cur == tickI && dx > 0 && weatherI.w > 0f) {
+            zone = TOP;
+            topSel = 1;
+            focusChanged(1, 0);
+            return;
+        }
+        // 常用列按上：有訊號源就先到訊號源那一排最近的一顆（天氣正下方的那個除外，它往上回天氣）。
+        // 照距離找的話，新聞整行字都算寬度，中間幾個 App 會直接跳過訊號源
+        if (zone == DOCK && dy < 0 && dx == 0 && !sources.isEmpty() && cur.cx() < weatherI.x) {
+            int pick = -1;
+            float near = 1e9f;
+            for (int i = 0; i < srcItems.size() && i < sources.size(); i++) {
+                Item c = srcItems.get(i);
+                if (c.w <= 0f) continue;
+                float d = Math.abs(c.cx() - cur.cx());
+                if (d < near) {
+                    near = d;
+                    pick = i;
+                }
+            }
+            if (pick >= 0) {
+                zone = SRC;
+                srcSel = pick;
+                focusChanged(0, -1);
+                return;
+            }
+        }
         // 天氣區塊按下：到它正下方的那個常用 App。照距離找會先碰到旁邊的火箭鈕（它比天氣低一點、又剛好重疊到邊）
         if (cur == weatherI && dy > 0 && dx == 0 && !dock.isEmpty()) {
             int pick = -1;
