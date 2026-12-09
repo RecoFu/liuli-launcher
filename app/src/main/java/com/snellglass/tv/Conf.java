@@ -140,7 +140,7 @@ final class Conf {
     float[][] bgPar = BgParams.defaults();
     int bg = Backdrop.BOKEH;
     float hue = 228f, sat = 0.5f, flow = 1f;
-    boolean newsBar;               // 主畫面時鐘下面的一行新聞輪播；預設關
+    boolean newsBar = true;        // 新聞：主畫面時鐘下面的一行輪播＋新聞頁；預設開（設定 → 新聞 可以關）
     int newsSec = 2;               // 輪播幾秒換一則
     boolean follow = true;         // 背景顏色跟著焦點上的 App
     int quality;                   // 0＝100%、1＝75%、2＝50%

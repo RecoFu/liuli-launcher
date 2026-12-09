@@ -489,6 +489,12 @@ final class Pages {
                     "「極光簾」背景的樣子參照 Subframe 的 aurora-curtain；「特魯謝緞帶」緞帶的外緣、亮面與細線參照 truchet-ribbon。\n\n"
                             + "兩個都改成在 CPU 算頂點、顏色跟著主色。Subframe 以 MIT License 授權（Copyright (c) 2026 Subframe）。")));
             p.nav("lunar", "MIT License・github.com/6tail/lunar-java", () -> ui.open(reader("lunar 授權", "licenses/lunar-LICENSE.txt")));
+            p.nav("新聞來源", "各國公共媒體、通訊社、事實查核單位", () -> {
+                StringBuilder sb = new StringBuilder("新聞由這台電視直接向各家讀取公開的 RSS，琉璃不經手、不儲存、不轉發；標題、摘要、配圖的著作權屬於各來源，照原樣顯示並標明來源，"
+                        + "只有簡體原文會轉成繁體字形（可在「設定 → 新聞」關閉）。看全文請掃 QR code 到原網站。不想看的來源可以在「設定 → 新聞」一家一家關掉。\n\n");
+                for (News.Src s : News.SRC) sb.append(s.country).append("・").append(s.name).append("（").append(s.lang == News.ZH ? "" : s.lang + "・").append(s.kind).append("）\n");
+                ui.open(note("新聞來源", sb.toString()));
+            });
             p.nav("資料來源", "天氣、警特報、地震、行情", () -> ui.open(note("資料來源",
                     "天氣、空氣品質：Open-Meteo（open-meteo.com，CC BY 4.0）。\n\n"
                             + "警特報：國家災害防救科技中心（NCDR）民生示警公開資料平台，內容來自中央氣象署等發布單位。\n\n"
