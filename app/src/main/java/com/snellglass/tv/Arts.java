@@ -51,7 +51,7 @@ final class Arts {
     private float sortedLat = Float.NaN;
     private Thread thread;
 
-    void touch() {
+    synchronized void touch() {
         touched = SystemClock.uptimeMillis();
         if (thread != null) return;
         thread = new Thread(this::loop, "arts");

@@ -60,7 +60,7 @@ final class Quake {
     private final HashMap<String, Integer> serials = new HashMap<>();
     private volatile HttpURLConnection conn;
 
-    void touch() {
+    synchronized void touch() {
         touched = SystemClock.uptimeMillis();
         if (thread != null) return;
         thread = new Thread(this::loop, "quake");

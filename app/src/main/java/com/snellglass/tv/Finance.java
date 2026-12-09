@@ -104,7 +104,7 @@ final class Finance {
     }
     private Thread thread;
 
-    void touch() {
+    synchronized void touch() {
         touched = SystemClock.uptimeMillis();
         if (thread != null) return;
         thread = new Thread(this::loop, "finance");

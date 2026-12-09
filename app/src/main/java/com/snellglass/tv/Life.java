@@ -66,7 +66,7 @@ final class Life {
     private long oilAt, powerAt, invAt, cropAt, offAt;
     private Thread thread;
 
-    void touch() {
+    synchronized void touch() {
         touched = SystemClock.uptimeMillis();
         if (thread != null) return;
         thread = new Thread(this::loop, "life");

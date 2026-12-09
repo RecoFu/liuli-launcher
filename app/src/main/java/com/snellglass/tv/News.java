@@ -168,7 +168,7 @@ final class News {
         this.ctx = ctx.getApplicationContext();
     }
 
-    void touch() {
+    synchronized void touch() {
         touched = SystemClock.uptimeMillis();
         if (thread != null) return;
         thread = new Thread(this::loop, "news");
