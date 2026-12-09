@@ -1701,6 +1701,9 @@ final class Screens {
             /** graph＝這一項有圖表（資料還沒來也留位置）。 */
             boolean graph;
             float[] chart;
+            /** 堆疊圖：[類別][天] 的佔比（%），每天加起來 100；hl＝要凸顯哪一類。 */
+            float[][] stack;
+            int hl = -1;
             double base;
             float lo = Float.NaN, hi, gauge = -1f;
             final java.util.ArrayList<String[]> stats = new java.util.ArrayList<>();
@@ -1933,6 +1936,30 @@ final class Screens {
 
         // ---------------------------------------------------------- 金融圈
 
+        /** 跟 Finance.COIN_IDS 同順序。 */
+        private static final String[] COIN_ZH = {"比特幣", "以太幣", "泰達幣", "USD Coin", "Dai", "幣安幣", "Solana", "瑞波幣", "艾達幣", "狗狗幣", "波場", "萊特幣", "比特幣現金", "Chainlink", "恆星幣", "門羅幣"};
+        private static final String[] COIN_NOTE = {
+                "2009 年上線，第一個也是市值最大的加密貨幣，總量上限 2,100 萬枚。",
+                "2015 年上線，最大的智慧合約平台，多數去中心化金融和穩定幣都在它上面運作。",
+                "流通量最大的美元穩定幣，由 Tether 公司發行，宣稱以美元資產 1:1 支撐；是加密貨幣交易最常用的計價單位。價格偏離 1 美元表示市場對它的兌付有疑慮。",
+                "由 Circle 發行的美元穩定幣，儲備以現金和短期美國公債為主，定期公布查核報告。",
+                "去中心化的美元穩定幣，由 MakerDAO（Sky）的智慧合約以超額抵押的加密資產發行，沒有單一發行公司。",
+                "幣安交易所和 BNB Chain 的平台幣，用於手續費折抵和鏈上交易。",
+                "2020 年上線的高速公鏈，交易費低，穩定幣和迷因幣的交易量大。",
+                "Ripple 公司推動的跨境支付網路 XRP Ledger 的原生貨幣，2012 年上線。",
+                "Cardano 公鏈的原生貨幣，2017 年上線，強調學術審查的開發方式。",
+                "2013 年以玩笑起家的迷因幣，沒有總量上限，價格容易受社群話題影響。",
+                "TRON 公鏈的原生貨幣；泰達幣有很大一部分在這條鏈上流通。",
+                "2011 年上線，從比特幣分支出來，出塊較快，是最老牌的加密貨幣之一。",
+                "2017 年從比特幣分叉出來，主打較大的區塊和較低的轉帳費用。",
+                "把鏈外資料（例如價格）提供給智慧合約的預言機網路的代幣。",
+                "Stellar 網路的原生貨幣，2014 年上線，定位在跨境匯款。",
+                "2014 年上線，預設隱藏交易金額與對象的隱私幣；部分交易所已下架。"};
+
+        private static String big(double usd) {
+            return usd >= 1e12 ? nd(usd / 1e12, 2) + " 兆美元" : usd >= 1e8 ? nd(usd / 1e8, 1) + " 億美元" : nd(usd / 1e4, 0) + " 萬美元";
+        }
+
         private static final String[] RG = {"今日", "近 5 日", "近 1 個月", "近 6 個月", "近 1 年"}, RK = {null, "5d", "1mo", "6mo", "1y"};
 
         private Tab[] finance(Launcher l) {
@@ -2098,19 +2125,52 @@ final class Screens {
             }
             // 5. 加密貨幣
             Tab t5 = new Tab("加密貨幣", "CoinGecko 報價；走勢來自 Yahoo Finance");
-            Finance.Q[] cs = {fin.btc, fin.eth};
-            String[] cn = {"比特幣", "以太幣"};
-            for (int i = 0; i < 2; i++) {
-                Finance.Q x = cs[i];
-                Row r = t5.add(cn[i], x == null ? "讀取中" : n0(x.last) + " 美元", x == null ? "" : sg(x.pct(), 2) + "%", x == null ? SOFT : tone(x.diff()));
-                quote(r.d, x, 0);
-                r.d.unit = "美元";
-                if (x != null) {
-                    r.d.line = "24 小時 " + sg(x.pct(), 2) + "%";
-                    r.d.chart = x.h;
-                    r.d.cap = "今日走勢";
-                    span(r.d, x.h, 0, "今日");
+            Finance.Coin[] co = fin.coins;
+            if (co == null) {
+                Finance.Q[] cs = {fin.btc, fin.eth};
+                String[] cn = {"比特幣", "以太幣"};
+                for (int i = 0; i < 2; i++) {
+                    Finance.Q x = cs[i];
+                    Row r = t5.add(cn[i], x == null ? "讀取中" : n0(x.last) + " 美元", x == null ? "" : sg(x.pct(), 2) + "%", x == null ? SOFT : tone(x.diff()));
+                    quote(r.d, x, 0);
+                    r.d.unit = "美元";
+                    if (x != null) {
+                        r.d.line = "24 小時 " + sg(x.pct(), 2) + "%";
+                        r.d.chart = x.h;
+                        r.d.cap = "今日走勢";
+                        span(r.d, x.h, 0, "今日");
+                    }
                 }
+            } else for (Finance.Coin k : co) {
+                int ci = java.util.Arrays.asList(Finance.COIN_IDS).indexOf(k.id);
+                boolean stable = ci >= 2 && ci <= 4;
+                int dec = k.price >= 1000 ? 0 : k.price >= 1 ? 2 : 4;
+                if (stable) dec = 4;
+                Row r = t5.add(COIN_ZH[ci], k.sym + (stable ? "・美元穩定幣" : "") + "・市值第 " + k.rank, stable ? nd(k.price, 4) : sg(k.p24, 2) + "%", stable ? (Math.abs(k.price - 1.0) > 0.005 ? GOLD : SOFT) : tone(k.p24));
+                r.d.title = COIN_ZH[ci] + "　" + k.sym;
+                r.d.graph = true;
+                r.d.big = nd(k.price, dec);
+                r.d.unit = "美元";
+                r.d.chart = k.spark;
+                r.d.cap = "近 7 天走勢・每小時一點";
+                if (stable) {
+                    double off = (k.price - 1.0) * 100.0;
+                    r.d.line = Math.abs(off) < 0.05 ? "緊貼 1 美元" : "偏離 1 美元 " + sg(off, 2) + "%";
+                    r.d.lineCol = Math.abs(off) > 0.5 ? GOLD : SOFT;
+                    r.d.base = 1.0;
+                } else {
+                    r.d.line = "24 小時 " + sg(k.p24, 2) + "%";
+                    r.d.lineCol = r.d.ccol = tone(k.p24);
+                    if (!Double.isNaN(k.p7)) r.d.ccol = tone(k.p7);
+                }
+                if (!Double.isNaN(k.p7)) r.d.st("7 天", sg(k.p7, 2) + "%");
+                if (!Double.isNaN(k.p30)) r.d.st("30 天", sg(k.p30, 2) + "%");
+                r.d.st("市值", big(k.cap)).st("24 小時成交", big(k.vol));
+                if (!stable) {
+                    r.d.st("24 小時最高", nd(k.hi, dec)).st("24 小時最低", nd(k.lo, dec));
+                    r.d.st("歷史最高", nd(k.ath, dec)).st("距離最高", sg(k.athPct, 1) + "%");
+                } else if (k.cap > 0) r.d.st("成交／市值", nd(k.vol / k.cap * 100.0, 1) + "%");
+                r.d.text = COIN_NOTE[ci];
             }
             if (fin.fng >= 0) {
                 int v = fin.fng;
@@ -2258,6 +2318,7 @@ final class Screens {
         private Tab[] life(Launcher l) {
             Life lf = l.life;
             lf.touch();
+            lf.extra();
             String home = Weather.NAMES[Weather.index(l.conf.city)];
             // 1. 災防假
             Tab t1 = new Tab("災防假", "行政院人事行政總處" + (lf.leaveAt.isEmpty() ? "" : "・" + lf.leaveAt + " 更新") + "；以各縣市政府宣布為準");
@@ -2317,6 +2378,83 @@ final class Screens {
                     r.d.text = "備轉容量率 10% 以上是供電充裕（綠燈），6–10% 吃緊（黃燈），6% 以下警戒（橘燈），再低就是限電警戒與限電準備。";
                 }
             }
+            // 備轉容量率的趨勢
+            float[] rh = lf.resvH;
+            String[] rd = lf.resvDay;
+            if (rh != null && rd != null && rh.length == rd.length) {
+                for (int k = 0; k < 2; k++) {
+                    int n = k == 0 ? Math.min(30, rh.length) : rh.length;
+                    float[] h = java.util.Arrays.copyOfRange(rh, rh.length - n, rh.length);
+                    int lo = 0, hi = 0, low = 0;
+                    float sum = 0f;
+                    for (int i = 0; i < n; i++) {
+                        if (h[i] < h[lo]) lo = i;
+                        if (h[i] > h[hi]) hi = i;
+                        if (h[i] < 10f) low++;
+                        sum += h[i];
+                    }
+                    Row r = t3.add(k == 0 ? "備轉趨勢・近 30 天" : "備轉趨勢・今年", rd[rd.length - n] + " – " + rd[rd.length - 1], "最低 " + nd(h[lo], 1) + "%", h[lo] < 6f ? GOLD : SOFT);
+                    r.d.title = "每日尖峰的備轉容量率";
+                    r.d.big = nd(h[n - 1], 1);
+                    r.d.unit = "%・" + rd[rd.length - 1];
+                    r.d.plot(h, 0f, 100f, "");
+                    r.d.base = 10.0;
+                    r.d.cap = rd[rd.length - n] + " 到 " + rd[rd.length - 1] + "・縱軸 0–100%・虛線是 10%（綠燈的門檻）";
+                    r.d.st("最低", nd(h[lo], 1) + "%（" + rd[rd.length - n + lo] + "）").st("最高", nd(h[hi], 1) + "%（" + rd[rd.length - n + hi] + "）");
+                    r.d.st("平均", nd(sum / n, 1) + "%").st("低於 10% 的天數", low + " 天");
+                }
+            }
+            String[][] fc = lf.fore;
+            if (fc != null) {
+                int lo = 0;
+                for (int i = 1; i < fc.length; i++) if (Float.parseFloat(fc[i][1]) < Float.parseFloat(fc[lo][1])) lo = i;
+                Row r = t3.add("未來一週預估", "台電預估的每日尖峰備轉", "最低 " + fc[lo][1] + "%", SOFT);
+                r.d.title = "未來一週的備轉容量率";
+                float[] h = new float[fc.length];
+                for (int i = 0; i < fc.length; i++) {
+                    h[i] = Float.parseFloat(fc[i][1]);
+                    r.d.st(fc[i][0], fc[i][1] + "%・" + fc[i][2] + " 萬瓩");
+                }
+                r.d.plot(h, 0f, 100f, fc[0][0] + " 到 " + fc[fc.length - 1][0] + "・縱軸 0–100%・虛線是 10%");
+                r.d.base = 10.0;
+            }
+            // 發電結構：現在各類發電佔多少，和近一年的變化
+            float[] mx = lf.mix;
+            float[][] mh = lf.mixH;
+            if (mx != null) {
+                float tot = 0f;
+                for (float v : mx) tot += Math.max(0f, v);
+                Integer[] ord = new Integer[mx.length];
+                for (int i = 0; i < ord.length; i++) ord[i] = i;
+                java.util.Arrays.sort(ord, (x, y) -> Float.compare(mx[y], mx[x]));
+                float green = tot > 0f ? (mx[3] + mx[4] + mx[5]) / tot * 100f : 0f;
+                for (int k : ord) {
+                    if (tot <= 0f || (mx[k] <= 0f && (mh == null || k >= 8))) continue;
+                    float pc = Math.max(0f, mx[k]) / tot * 100f;
+                    Row r = t3.add(Life.MIX[k] + "發電", "發電結構・" + lf.mixAt, nd(pc, 1) + "%", SOFT);
+                    r.d.title = Life.MIX[k] + "佔目前發電";
+                    r.d.big = nd(pc, 1);
+                    r.d.unit = "%";
+                    r.d.line = nd(mx[k] / 10f, 1) + " 萬瓩・" + lf.mixAt + " 的資料";
+                    if (mh != null) {
+                        r.d.graph = true;
+                        r.d.stack = mh;
+                        r.d.hl = k < 8 ? k : -1;
+                        r.d.cap = "近一年尖峰時段的發電結構（7 天平均）・堆疊到 100%";
+                    }
+                    for (int j : ord) if (mx[j] > 0f) r.d.st(Life.MIX[j], nd(mx[j] / tot * 100f, 1) + "%");
+                    r.d.st("風＋光＋水", nd(green, 1) + "%");
+                }
+            }
+            String[][] rg = lf.region;
+            if (rg != null) {
+                Row r = t3.add("各區供需", "北、中、南、東部的發電與用電", "", SOFT);
+                r.d.title = "各區的發電與用電";
+                for (String[] s : rg) {
+                    r.d.st(s[0] + "發電", s[1] + " 萬瓩").st(s[0] + "用電", s[2] + " 萬瓩");
+                }
+                r.d.text = "發電比用電少的區域要靠其他區送電過來（例如中送北、南送北）。";
+            }
             // 4. 統一發票
             Tab t4 = new Tab("統一發票", "財政部・中獎號碼");
             Life.Invoice[] inv = lf.invoices;
@@ -2362,14 +2500,65 @@ final class Screens {
                 }
                 r.d.text = "批發市場的平均成交價，不是零售價；菜市場和超市通常會再貴一些。颱風或豪雨前後波動會比較大。";
             }
-            return new Tab[]{t1, t2, t3, t4, t5};
+            // 6. 水庫：你的縣市靠的那幾座排前面
+            Tab t6 = new Tab("水庫", lf.resFrom.isEmpty() ? "水庫蓄水情形" : lf.resFrom + "・蓄水率＝有效蓄水量÷有效容量");
+            Life.Res[] rs = lf.reservoirs;
+            String[] mine = Life.supply(home);
+            if (rs == null) t6.add(lf.resTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            else for (int pass = 0; pass < 2; pass++) {
+                for (Life.Res x : rs) {
+                    boolean own = false;
+                    for (String m : mine) if (x.name.startsWith(m)) own = true;
+                    if (own != (pass == 0)) continue;
+                    Row r = t6.add(x.name, own ? "供應" + home + "・" + x.at : x.at, nd(x.pct, 1) + "%", x.pct < 30f ? GOLD : SOFT);
+                    r.d.big = nd(x.pct, 1);
+                    r.d.unit = "%";
+                    r.d.line = x.pct < 30f ? "水位偏低" : x.pct < 50f ? "不到一半" : x.pct >= 90f ? "接近滿庫" : "";
+                    r.d.lineCol = x.pct < 30f ? GOLD : SOFT;
+                    r.d.gauge = x.pct / 100f;
+                    r.d.st("有效蓄水量", n0(x.vol) + " 萬立方公尺").st("資料時間", x.at);
+                    if (x.pct > 0f) r.d.st("有效容量", n0(x.vol / x.pct * 100f) + " 萬立方公尺");
+                    for (Life.Res y : rs) for (String m : mine) if (y != x && y.name.startsWith(m)) r.d.st(y.name, nd(y.pct, 1) + "%");
+                    r.d.text = own ? home + "的自來水主要來自這座水庫。這是依主要供水區整理的概略對應，實際上各區之間會互相調度支援。"
+                            : mine.length == 0 && pass == 1 ? home + "主要靠河川、地下水或小型水庫供水，這裡列的是全臺主要水庫。" : "";
+                }
+            }
+            return new Tab[]{t1, t2, t3, t4, t5, t6};
         }
 
         // ---------------------------------------------------------- 畫
 
+        /** 發電類別的顏色，跟 Life.MIX 同順序：燃氣、燃煤、核能、風力、太陽能、水力、汽電共生、燃油。 */
+        static final int[] MIXC = {0xFFF2A65A, 0xFF9C9C9C, 0xFFB58BE0, 0xFF6FD7C4, 0xFFFFD75E, 0xFF6FA8FF, 0xFFD98FA8, 0xFF8B6B4A};
+
         private static void chart(Canvas c, Ctx l, Det d, float x, float y, float w, float h) {
             float u = l.u;
             box(c, l, x, y, w, h, 10f, 0x14FFFFFF, false);
+            if (d.stack != null && d.stack[0].length >= 2) {
+                final float x0 = x + 10f, x1 = x + w - 10f, y0 = y + 10f, y1 = y + h - 10f;
+                int n = d.stack[0].length;
+                float[] lowY = new float[n], cum = new float[n];
+                java.util.Arrays.fill(lowY, y1);
+                PB.setShader(null);
+                PB.setStyle(Paint.Style.FILL);
+                for (int k = 0; k < d.stack.length; k++) {
+                    android.graphics.Path p = new android.graphics.Path();
+                    float[] topY = new float[n];
+                    for (int i = 0; i < n; i++) {
+                        cum[i] += d.stack[k][i];
+                        topY[i] = y1 - (y1 - y0) * Math.min(1f, cum[i] / 100f);
+                        float px = (x0 + (x1 - x0) * i / (n - 1)) * u;
+                        if (i == 0) p.moveTo(px, topY[i] * u);
+                        else p.lineTo(px, topY[i] * u);
+                    }
+                    for (int i = n - 1; i >= 0; i--) p.lineTo((x0 + (x1 - x0) * i / (n - 1)) * u, lowY[i] * u);
+                    p.close();
+                    PB.setColor(MIXC[k] & 0xFFFFFF | (d.hl < 0 || d.hl == k ? 0xF0000000 : 0x59000000));
+                    c.drawPath(p, PB);
+                    lowY = topY;
+                }
+                return;
+            }
             float[] v = d.chart;
             if (v == null || v.length < 2) {
                 ct(c, l, "還沒有走勢資料", x + w * 0.5f, y + h * 0.5f - 8f, 13f, 0, FAINT, Paint.Align.CENTER, 0f);
@@ -2490,9 +2679,18 @@ final class Screens {
             }
             if (d.graph) {
                 float textH = Math.min(tl.size(), 3) * 19.5f + (tl.isEmpty() ? 0f : 6f);
-                float ch = Math.max(90f, bottom - hintH - statH - textH - y - 22f);
+                boolean stk = d.stack != null;
+                float ch = Math.max(90f, bottom - hintH - statH - textH - y - 22f - (stk ? 18f : 0f));
                 chart(c, l, d, PX, y, PW, ch);
                 y += ch + 4f;
+                if (stk) {
+                    for (int k = 0; k < 8; k++) {
+                        float lx = PX + k * (PW / 8f);
+                        box(c, l, lx, y + 4f, 8f, 8f, 2f, MIXC[k], false);
+                        ct(c, l, Life.MIX[k], lx + 11f, y, 10.5f, d.hl == k ? 1 : 0, d.hl == k ? WHITE : FAINT, Paint.Align.LEFT, PW / 8f - 12f);
+                    }
+                    y += 18f;
+                }
                 ct(c, l, d.cap, PX, y, 11.5f, 0, FAINT, Paint.Align.LEFT, PW);
                 y += 22f;
             } else if (!d.cap.isEmpty()) {

@@ -75,6 +75,216 @@ final class Life {
         thread.start();
     }
 
+    // ---- 用電的趨勢：生活通的詳細頁開著才抓（都是台電的開放資料）
+    volatile long extraTouched;
+    /** 今年每天的備轉容量率（%），舊到新；resvDay 是對應的日期（M/D）。 */
+    volatile float[] resvH;
+    volatile String[] resvDay;
+    /** 未來一週的預估：{M/D, 備轉容量率, 備轉容量（萬瓩）}。 */
+    volatile String[][] fore;
+    static final String[] MIX = {"燃氣", "燃煤", "核能", "風力", "太陽能", "水力", "汽電共生", "燃油", "儲能與其他"};
+    /** 現在各類發電的量（MW），照 MIX 的順序；mixAt 是資料時間。 */
+    volatile float[] mix;
+    volatile String mixAt = "";
+    /** 各類發電每天尖峰時段的佔比（%），[類別][天]，舊到新，最多一年。 */
+    volatile float[][] mixH;
+    /** 各區的發電與用電：{區域, 發電（萬瓩）, 用電（萬瓩）}。 */
+    volatile String[][] region;
+    private long mixT, histT, resT;
+
+    /** 一座水庫：有效蓄水量（萬立方公尺）、蓄水率（%）、資料時間。 */
+    static final class Res {
+        String name = "", at = "";
+        float vol, pct;
+    }
+
+    volatile Res[] reservoirs;
+    /** 水庫資料是從哪裡來的（畫面上要標）。 */
+    volatile String resFrom = "";
+    volatile boolean resTried;
+
+    /** 各縣市主要靠哪幾座水庫供水（概略；沒列的縣市以河川、地下水或小型水庫為主）。 */
+    static String[] supply(String city) {
+        String c = city.replace('台', '臺');
+        if (c.startsWith("基隆")) return new String[]{"新山"};
+        if (c.startsWith("臺北")) return new String[]{"翡翠"};
+        if (c.startsWith("新北")) return new String[]{"翡翠", "石門"};
+        if (c.startsWith("桃園")) return new String[]{"石門"};
+        if (c.startsWith("新竹")) return new String[]{"寶山第二", "永和山", "石門"};
+        if (c.startsWith("苗栗")) return new String[]{"永和山", "明德", "鯉魚潭"};
+        if (c.startsWith("臺中")) return new String[]{"鯉魚潭", "德基"};
+        if (c.startsWith("南投")) return new String[]{"日月潭"};
+        if (c.startsWith("雲林")) return new String[]{"湖山"};
+        if (c.startsWith("嘉義")) return new String[]{"仁義潭", "曾文"};
+        if (c.startsWith("臺南")) return new String[]{"南化", "曾文", "烏山頭"};
+        if (c.startsWith("高雄")) return new String[]{"南化", "阿公店"};
+        if (c.startsWith("屏東")) return new String[]{"牡丹"};
+        return new String[0];
+    }
+
+    private void reservoirs() {
+        java.util.ArrayList<Res> l = new java.util.ArrayList<>();
+        try {
+            // 國家災害防救科技中心：名稱、有效蓄水量、蓄水率、時間
+            for (String ln : Feeds.get("https://watch.ncdr.nat.gov.tw/php/list_reservoir_level_csv.php").split("\n")) {
+                String[] c = ln.trim().split(",");
+                if (c.length < 6 || !c[2].endsWith("水庫")) continue;
+                Res r = new Res();
+                r.name = c[2];
+                r.vol = f0(c[3]);
+                r.pct = f0(c[4]);
+                r.at = c[5].length() >= 16 ? Integer.parseInt(c[5].substring(5, 7)) + "/" + Integer.parseInt(c[5].substring(8, 10)) + " " + c[5].substring(11, 16) : c[5];
+                if (r.pct >= 0f) l.add(r);
+            }
+            if (!l.isEmpty()) resFrom = "國家災害防救科技中心";
+        } catch (Throwable ignored) {
+        }
+        if (l.isEmpty()) try {
+            // 備援：TaiwanStat 整理的水利署資料
+            org.json.JSONObject o = new org.json.JSONObject(Feeds.get("https://water.taiwanstat.com/data/data.json"));
+            for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                org.json.JSONObject x = o.getJSONObject(it.next());
+                Res r = new Res();
+                r.name = x.optString("name");
+                r.vol = f0(x.optString("volumn"));
+                r.pct = Math.min(100f, (float) x.optDouble("percentage", -1));
+                r.at = x.optString("updateAt");
+                if (r.pct >= 0f && r.name.endsWith("水庫")) l.add(r);
+            }
+            if (!l.isEmpty()) resFrom = "TaiwanStat（水利署資料）";
+        } catch (Throwable ignored) {
+        }
+        if (!l.isEmpty()) reservoirs = l.toArray(new Res[0]);
+        resTried = true;
+    }
+    private static final String TP = "https://service.taipower.com.tw/data/opendata/apply/file/";
+
+    void extra() {
+        extraTouched = SystemClock.uptimeMillis();
+    }
+
+    private static String md(String ymd) {
+        return ymd.length() == 8 ? Integer.parseInt(ymd.substring(4, 6)) + "/" + Integer.parseInt(ymd.substring(6)) : ymd;
+    }
+
+    private static float f0(String s) {
+        try {
+            return Float.parseFloat(s.trim());
+        } catch (Throwable e) {
+            return 0f;
+        }
+    }
+
+    private static int kind(String t) {
+        return t.contains("燃氣") ? 0 : t.contains("燃煤") ? 1 : t.contains("核能") ? 2 : t.contains("風力") ? 3 : t.contains("太陽能") ? 4 : t.contains("水力") ? 5 : t.contains("汽電") ? 6
+                : t.contains("油") ? 7 : 8;
+    }
+
+    private void extras(long now) {
+        if (due(mixT, now, mix != null, 10 * 60_000L)) {
+            mixT = now;
+            try {
+                String s = Feeds.get(TP + "d006001/001.json");
+                org.json.JSONObject o = new org.json.JSONObject(s.substring(s.indexOf('{')));
+                org.json.JSONArray a = o.getJSONArray("aaData");
+                float[] v = new float[MIX.length];
+                for (int i = 0; i < a.length(); i++) {
+                    org.json.JSONObject r = a.getJSONObject(i);
+                    String type = r.optString("機組類型"), val = r.optString("淨發電量(MW)");
+                    if (!r.optString("機組名稱").startsWith("小計") || type.contains("儲能負載")) continue;
+                    int p = val.indexOf('(');
+                    v[kind(type)] += f0(p > 0 ? val.substring(0, p) : val);
+                }
+                String t = o.optString("DateTime");
+                mixAt = t.length() >= 16 ? t.substring(11, 16) : "";
+                mix = v;
+            } catch (Throwable ignored) {
+            }
+            try {
+                String[] ln = Feeds.get(TP + "d006019/001.csv").replace("\uFEFF", "").split("\n");
+                java.util.ArrayList<String[]> l = new java.util.ArrayList<>();
+                for (int i = 1; i < ln.length; i++) {
+                    String[] c = ln[i].trim().split(",");
+                    if (c.length >= 4) l.add(new String[]{c[1], c[2], c[3]});
+                }
+                if (!l.isEmpty()) region = l.toArray(new String[0][]);
+            } catch (Throwable ignored) {
+            }
+            seq++;
+        }
+        if (due(resT, now, reservoirs != null, 30 * 60_000L)) {
+            resT = now;
+            reservoirs();
+            seq++;
+        }
+        if (due(histT, now, resvH != null && mixH != null, 12 * 3600_000L)) {
+            histT = now;
+            try {
+                String[] ln = Feeds.get(TP + "d006002/001.csv").split("\n");
+                float[] h = new float[ln.length];
+                String[] d = new String[ln.length];
+                int n = 0;
+                for (int i = 1; i < ln.length; i++) {
+                    String[] c = ln[i].trim().split(",");
+                    if (c.length < 3 || c[2].isEmpty()) continue;
+                    d[n] = md(c[0]);
+                    h[n++] = f0(c[2]);
+                }
+                if (n >= 2) {
+                    resvDay = java.util.Arrays.copyOf(d, n);
+                    resvH = java.util.Arrays.copyOf(h, n);
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                String[] ln = Feeds.get(TP + "d006007/001.csv").split("\n");
+                java.util.ArrayList<String[]> l = new java.util.ArrayList<>();
+                for (int i = 1; i < ln.length; i++) {
+                    String[] c = ln[i].trim().split(",");
+                    if (c.length >= 5) l.add(new String[]{md(c[0]), c[3], c[4]});
+                }
+                if (!l.isEmpty()) fore = l.toArray(new String[0][]);
+            } catch (Throwable ignored) {
+            }
+            try {
+                // 每天尖峰時段各機組的發電量；欄位照電廠排：核能 7–12、燃煤 13–36、汽電共生 37、燃氣 38–49、燃油 50–52、水力 53–68、風力 69、太陽能 70
+                String[] ln = Feeds.get(TP + "d006005/001.csv").split("\n");
+                int from = Math.max(1, ln.length - 365), n = 0;
+                float[][] h = new float[8][ln.length - from];
+                for (int i = from; i < ln.length; i++) {
+                    String[] c = ln[i].trim().split(",", -1);
+                    if (c.length < 71) continue;
+                    float[] v = new float[8];
+                    float sum = 0f;
+                    for (int k = 7; k <= 70; k++) {
+                        float x = f0(c[k]);
+                        v[k <= 12 ? 2 : k <= 36 ? 1 : k == 37 ? 6 : k <= 49 ? 0 : k <= 52 ? 7 : k <= 68 ? 5 : k == 69 ? 3 : 4] += x;
+                        sum += x;
+                    }
+                    if (sum <= 0f) continue;
+                    for (int k = 0; k < 8; k++) h[k][n] = v[k] / sum * 100f;
+                    n++;
+                }
+                if (n >= 2) {
+                    // 每天的佔比跳動很大（假日、天氣），取 7 天平均才看得出趨勢
+                    for (int k = 0; k < 8; k++) {
+                        float[] o = new float[n];
+                        for (int i = 0; i < n; i++) {
+                            float sm = 0f;
+                            int cnt = 0;
+                            for (int j = Math.max(0, i - 6); j <= i; j++, cnt++) sm += h[k][j];
+                            o[i] = sm / cnt;
+                        }
+                        h[k] = o;
+                    }
+                    mixH = h;
+                }
+            } catch (Throwable ignored) {
+            }
+            seq++;
+        }
+    }
+
     private static boolean due(long at, long now, boolean ok, long every) {
         return at == 0 || now - at > (ok ? every : 3 * 60_000L);
     }
@@ -106,6 +316,7 @@ final class Life {
                     powerTried = true;
                     seq++;
                 }
+                if (SystemClock.uptimeMillis() - extraTouched < 8000) extras(now);
                 if (due(oilAt, now, oil != null, 6 * 3600_000L)) {
                     oilAt = now;
                     try {

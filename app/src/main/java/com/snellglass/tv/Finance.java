@@ -315,7 +315,53 @@ final class Finance {
     /** 加密貨幣恐懼與貪婪指數 0–100（-1＝沒有）、比特幣市佔 %、整體市值（兆美元）。 */
     volatile int fng = -1;
     volatile double btcDom = -1, capUsd = -1;
-    private long extraAt, worldAt;
+    private long extraAt, worldAt, coinAt;
+
+    /** 一種加密貨幣（CoinGecko 的市場資料）。 */
+    static final class Coin {
+        String id = "", sym = "";
+        double price, p24, p7, p30, cap, vol, hi, lo, ath, athPct;
+        int rank;
+        float[] spark;         // 近 7 天，每小時一點
+    }
+
+    /** 市值大、上市久的幾種，加上主要的美元穩定幣；順序就是顯示順序。 */
+    static final String[] COIN_IDS = {"bitcoin", "ethereum", "tether", "usd-coin", "dai", "binancecoin", "solana", "ripple", "cardano", "dogecoin", "tron", "litecoin", "bitcoin-cash", "chainlink", "stellar", "monero"};
+    volatile Coin[] coins;
+
+    private void coins() throws Exception {
+        StringBuilder ids = new StringBuilder();
+        for (String s : COIN_IDS) ids.append(ids.length() > 0 ? "," : "").append(s);
+        JSONArray a = new JSONArray(http("https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=" + ids + "&sparkline=true&price_change_percentage=24h,7d,30d", null));
+        java.util.HashMap<String, Coin> m = new java.util.HashMap<>();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            Coin c = new Coin();
+            c.id = o.optString("id");
+            c.sym = o.optString("symbol").toUpperCase(java.util.Locale.US);
+            c.price = o.optDouble("current_price", 0);
+            c.p24 = o.optDouble("price_change_percentage_24h_in_currency", o.optDouble("price_change_percentage_24h", 0));
+            c.p7 = o.optDouble("price_change_percentage_7d_in_currency", Double.NaN);
+            c.p30 = o.optDouble("price_change_percentage_30d_in_currency", Double.NaN);
+            c.cap = o.optDouble("market_cap", 0);
+            c.vol = o.optDouble("total_volume", 0);
+            c.hi = o.optDouble("high_24h", 0);
+            c.lo = o.optDouble("low_24h", 0);
+            c.ath = o.optDouble("ath", 0);
+            c.athPct = o.optDouble("ath_change_percentage", 0);
+            c.rank = o.optInt("market_cap_rank", 0);
+            JSONObject sp = o.optJSONObject("sparkline_in_7d");
+            JSONArray pr = sp == null ? null : sp.optJSONArray("price");
+            if (pr != null && pr.length() >= 2) {
+                c.spark = new float[pr.length()];
+                for (int k = 0; k < pr.length(); k++) c.spark[k] = (float) pr.optDouble(k, 0);
+            }
+            m.put(c.id, c);
+        }
+        java.util.ArrayList<Coin> out = new java.util.ArrayList<>();
+        for (String s : COIN_IDS) if (m.containsKey(s)) out.add(m.get(s));
+        if (!out.isEmpty()) coins = out.toArray(new Coin[0]);
+    }
 
     void extra() {
         extraTouched = SystemClock.uptimeMillis();
@@ -341,6 +387,14 @@ final class Finance {
             if ((q = yahoo("JPYTWD=X")) != null) jpy = q;
             if ((q = yahoo("EURTWD=X")) != null) eur = q;
             if ((q = yahoo("CNYTWD=X")) != null) cny = q;
+            seq++;
+        }
+        if (coinAt == 0 || now - coinAt > (coins == null ? 60_000L : 5 * 60_000L)) {
+            coinAt = now;
+            try {
+                coins();
+            } catch (Throwable ignored) {
+            }
             seq++;
         }
         if (extraAt != 0 && now - extraAt < (inst == null ? 60_000L : 10 * 60_000L)) return;
