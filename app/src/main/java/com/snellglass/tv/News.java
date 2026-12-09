@@ -49,6 +49,7 @@ final class News {
             // 事實查核：查的是網路上流傳的訊息，不是替上面各家的新聞打分數；判定是查核單位自己寫的
             new Src("事實查核中心", "台灣", "事實查核・非營利基金會", "https://tfc-taiwan.org.tw/fact-check-reports/feed/", false),
             new Src("MyGoPen", "台灣", "事實查核・民間", "https://www.mygopen.com/feeds/posts/default?alt=rss&max-results=8", false),
+            new Src("疾管署", "台灣", "政府公告・衛福部疾病管制署新聞稿", "https://www.cdc.gov.tw/RSS/RssXml/Hh094B49-DRwe2RR4eFfrQ?type=1", false),
             new Src("Focus Taiwan", "台灣", "中央社英文版・政府出資", "https://feeds.feedburner.com/rsscna/engnews", "English"),
             // NHK World 沒有 RSS：這是它繁體中文新聞頁自己載入的資料檔（JSON），格式或位址可能說改就改
             new Src("NHK World", "日本", "公共媒體", "https://www3.nhk.or.jp/nhkworld/data/zt/news/all.json", false),

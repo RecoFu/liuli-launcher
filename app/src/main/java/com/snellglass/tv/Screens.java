@@ -1187,6 +1187,273 @@ final class Screens {
         }
     }
 
+    // ------------------------------------------------------------------ 藝文與活動
+
+    /**
+     * 展覽、演出、節慶活動、院線票房。版面和新聞頁同一套：最上面一排是類別（左右換），左邊是清單（上下選），
+     * 右邊是選到那一筆的細節：名稱、時間、地點、票價、簡介、圖片（有的話）和官網或售票頁的 QR code。
+     * 清單照離設定的縣市遠近排。內容照來源原樣顯示。
+     */
+    static final class ArtsScreen extends Full {
+        int cat, item;
+        private int top;
+        private final int[] cnt = new int[4], pos = new int[4];
+        private static final float AX = 200f;
+        private static final float LX = 56f, LW = 468f, LY = 114f, RH = 54f;
+        private static final int VIS = 7;
+        private static final float PX = 552f, PW = 352f, PY = 114f, PH = 388f;
+
+        private static final class Snap {
+            Arts.Item[][] lists = new Arts.Item[4][];
+            boolean[] tried = new boolean[4];
+            int cat, item, top;
+            boolean online, picSlot;
+            String home;
+            android.graphics.Bitmap pic;
+        }
+
+        @Override
+        void open(Launcher l) {
+            item = top = 0;
+            java.util.Arrays.fill(pos, 0);
+            all();
+        }
+
+        @Override
+        Object snap(Launcher l) {
+            Snap s = new Snap();
+            for (int i = 0; i < 4; i++) {
+                s.lists[i] = l.arts.lists[i];
+                s.tried[i] = l.arts.tried[i];
+                cnt[i] = s.lists[i] == null ? 0 : s.lists[i].length;
+            }
+            item = Math.max(0, Math.min(Math.max(0, cnt[cat] - 1), item));
+            follow();
+            s.cat = cat;
+            s.item = item;
+            s.top = top;
+            s.online = l.online;
+            s.home = Weather.NAMES[Weather.index(l.conf.city)];
+            Arts.Item[] cur = s.lists[cat];
+            if (cur != null && item < cur.length && !cur[item].img.isEmpty() && l.news != null) {
+                s.pic = l.news.pic(cur[item].img);
+                s.picSlot = !l.news.picFailed(cur[item].img);
+            }
+            return s;
+        }
+
+        @Override
+        float[] detailRect() {
+            return new float[]{PX - 8f, PY - 6f, PW + 16f, PH + 12f};
+        }
+
+        private void follow() {
+            int c = cnt[cat], t = top;
+            if (item - 1 < t) t = item - 1;
+            if (item + 1 > t + VIS - 1) t = item + 2 - VIS;
+            t = Math.max(0, Math.min(Math.max(0, c - VIS), t));
+            if (t != top) {
+                top = t;
+                dirtyBase = true;
+            }
+        }
+
+        @Override
+        int sels(Launcher l, float[][] o) {
+            if (cnt[cat] == 0) return 0;
+            set(o[0], LX - 12f, LY + (item - top) * RH, LW + 24f, RH - 4f, 14f);
+            return 1;
+        }
+
+        private void pick(int i, int dir) {
+            item = i;
+            follow();
+            kickDir = dir;
+            kickH = false;
+            dirtyDetail = true;
+        }
+
+        @Override
+        boolean move(int dx, int dy) {
+            if (dx != 0) {
+                int nc = cat + dx;
+                if (nc < 0 || nc >= 4) return false;
+                pos[cat] = item;
+                cat = nc;
+                item = pos[cat];
+                top = 0;
+                follow();
+                kickDir = dx;
+                kickH = true;
+                all();
+                return true;
+            }
+            int ni = item + dy;
+            if (ni < 0 || ni >= cnt[cat]) return false;
+            pick(ni, dy);
+            return true;
+        }
+
+        @Override
+        void tap(Launcher l, float x, float y) {
+            if (y < 104f) {
+                if (x < AX - 16f) move(-1, 0);
+                else if (x > AX + 110f) move(1, 0);
+            } else if (x >= LX - 12f && x <= LX + LW + 12f && y >= LY) {
+                int i = top + (int) ((y - LY) / RH);
+                if (i < cnt[cat] && i != item) pick(i, i > item ? 1 : -1);
+            }
+        }
+
+        @Override
+        boolean slides() {
+            return true;
+        }
+
+        @Override
+        int slideLayer() {
+            return 1;
+        }
+
+        @Override
+        boolean selSlides(int i, boolean horiz) {
+            return false;
+        }
+
+        @Override
+        boolean canSlide(int dir) {
+            return item + dir >= 0 && item + dir < cnt[cat];
+        }
+
+        @Override
+        boolean canStep(int dir) {
+            return cat + dir >= 0 && cat + dir < 4;
+        }
+
+        @Override
+        boolean hsteps(float x, float y) {
+            return true;
+        }
+
+        private String qrFor;
+        private boolean[][] qr;
+
+        private void code(Canvas c, Ctx l, String link, float x, float y, float size) {
+            if (!link.equals(qrFor)) {
+                qrFor = link;
+                qr = link.isEmpty() ? null : Qr.encode(link);
+            }
+            if (qr == null) return;
+            float u = l.u, pad = size * 0.075f;
+            box(c, l, x, y, size, size, size * 0.11f, 0xF7FFFFFF, false);
+            int nq = qr.length;
+            float cell = (size - pad * 2f) * u / nq, ox = (x + pad) * u, oy = (y + pad) * u;
+            PB.setColor(0xFF15161A);
+            for (int j = 0; j < nq; j++)
+                for (int i = 0; i < nq; i++)
+                    if (qr[j][i]) c.drawRect(ox + i * cell, oy + j * cell, ox + (i + 1) * cell + 0.5f, oy + (j + 1) * cell + 0.5f, PB);
+        }
+
+        private static String where(Arts.Item it, String home) {
+            if (it.km >= 0f) return it.km < 1f ? "就在附近" : "距離約 " + Math.round(it.km) + " 公里";
+            return it.city.equals(home) ? "同縣市" : "";
+        }
+
+        /** 一列「標籤　內容」；回傳用掉的高度。 */
+        private static float field(Canvas c, Ctx l, String label, String value, float y, int lines) {
+            if (value == null || value.isEmpty()) return 0f;
+            ct(c, l, label, PX, y + 1f, 12.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+            int k = NewsScreen.wrap(c, l, value, PX + 44f, y, 14f, 0, SOFT, PW - 44f, lines, 20f);
+            return k * 20f + 5f;
+        }
+
+        @Override
+        void paint(Canvas c, Ctx l, Object snap, int layer) {
+            Snap sn = (Snap) snap;
+            Arts.Item[] a = sn.lists[sn.cat];
+            int na = a == null ? 0 : a.length, cur = Math.min(sn.item, Math.max(0, na - 1));
+            if (layer == 0) {
+                float w = ct(c, l, Arts.CATS[sn.cat], AX, 34f, 24f, 1, WHITE, Paint.Align.LEFT, 0f);
+                ct(c, l, Arts.FROM[sn.cat] + (sn.cat == Arts.FILM ? "・近兩個月上映的片，照累計票房排" : "・離" + sn.home + "近的排前面") + (na > 0 ? "　" + (cur + 1) + "／" + na : ""), AX, 68f, 12.5f, 0, FAINT,
+                        Paint.Align.LEFT, 0f);
+                box(c, l, AX, 92f, w, 2.5f, 1.25f, GOLD, false);
+                float x = AX + w + 34f;
+                for (int i = sn.cat + 1, d = 1; i < 4; i++, d++) x += ct(c, l, Arts.CATS[i], x, 41f, 16f, 0, NewsScreen.fade(WHITE, Math.max(0.22f, 0.62f - 0.12f * (d - 1))), Paint.Align.LEFT, 0f) + 26f;
+                x = AX - 34f;
+                for (int i = sn.cat - 1, d = 1; i >= 0; i--, d++) x -= ct(c, l, Arts.CATS[i], x, 41f, 16f, 0, NewsScreen.fade(WHITE, Math.max(0.22f, 0.62f - 0.2f * (d - 1))), Paint.Align.RIGHT, 0f) + 26f;
+                if (na == 0) {
+                    ct(c, l, !sn.online ? "目前離線，無法取得資料" : a != null ? "近期沒有資料" : sn.tried[sn.cat] ? "暫時抓不到，稍後會再試" : "資料讀取中…", LX, LY + 16f, 18f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    return;
+                }
+                int end = Math.min(na, sn.top + VIS);
+                for (int i = sn.top; i < end; i++) {
+                    Arts.Item it = a[i];
+                    float y = LY + (i - sn.top) * RH;
+                    boolean film = it.cat == Arts.FILM;
+                    String right = film ? Arts.money(it.gross) : Arts.when(it);
+                    TP.setTypeface(l.faces[0]);
+                    TP.setTextSize(12f * l.u);
+                    float rw = Math.max(54f, TP.measureText(right) / l.u), x0 = LX + (film ? 30f : 0f), tw = LW - rw - 14f - (film ? 30f : 0f);
+                    if (film) ct(c, l, String.valueOf(i + 1), LX + 2f, y + 12f, 17f, 2, i < 3 ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+                    TP.setTypeface(l.faces[0]);
+                    TP.setTextSize(16.5f * l.u);
+                    boolean one = NewsScreen.split(it.title, tw * l.u).size() <= 1;
+                    if (one) {
+                        ct(c, l, it.title, x0, y + 4f, 16.5f, 0, WHITE, Paint.Align.LEFT, tw);
+                        ct(c, l, film ? it.kind + "・" + Arts.when(it) : (it.cat == Arts.SHOW ? it.kind + "・" : "") + it.place, x0, y + 28f, 12f, 0, FAINT, Paint.Align.LEFT, tw);
+                    } else NewsScreen.wrap(c, l, it.title, x0, y + 4f, 16.5f, 0, WHITE, tw, 2, 22f);
+                    ct(c, l, right, LX + LW, y + 16f, 12f, 0, right.startsWith("今天") || right.startsWith("明天") ? GOLD : FAINT, Paint.Align.RIGHT, 0f);
+                }
+                ct(c, l, end < na ? "▼ 還有 " + (na - end) + " 筆" : "", LX, 506f, 12f, 0, FAINT, Paint.Align.LEFT, 0f);
+                ct(c, l, "←→ 類別　↑↓ 選擇　返回鍵回主畫面", LX + LW, 506f, 12f, 0, DIM, Paint.Align.RIGHT, 0f);
+                return;
+            }
+            if (na == 0) return;
+            Arts.Item it = a[cur];
+            float y = PY, bottom = PY + PH;
+            y += NewsScreen.wrap(c, l, it.title, PX, y, 23f, 1, WHITE, PW, 3, 31f) * 31f + 6f;
+            if (it.cat == Arts.FILM) {
+                ct(c, l, "累計票房 " + Arts.money(it.gross), PX, y, 14f, 1, GOLD, Paint.Align.LEFT, PW);
+                y += 26f;
+                y += field(c, l, "人次", String.format(java.util.Locale.US, "%,d 人", it.tickets), y, 1);
+                y += field(c, l, "上映", Arts.when(it).replace(" 上映", "") + "・" + it.theaters + " 家戲院", y, 1);
+                y += field(c, l, "國別", it.kind, y, 1);
+                y += field(c, l, "發行", it.place, y, 2);
+                ct(c, l, "統計到上週日；上映未滿 7 天的片還不會列入。", PX, y + 6f, 12f, 0, FAINT, Paint.Align.LEFT, PW);
+                return;
+            }
+            String near = where(it, sn.home);
+            ct(c, l, Arts.span(it) + (it.cat == Arts.SHOW ? "" : "　" + Arts.when(it)) + (it.cat == Arts.SHOW ? "　" + it.kind : ""), PX, y, 14f, 1, GOLD, Paint.Align.LEFT, PW);
+            y += 26f;
+            y += field(c, l, "地點", it.place + (it.city.isEmpty() || it.place.contains(it.city) ? "" : "（" + it.city + "）") + (near.isEmpty() ? "" : "・" + near), y, 2);
+            y += field(c, l, "票價", it.price, y, 2);
+            String text = it.text.replace('\n', ' ');
+            if (sn.picSlot) {
+                float ih = PW * 9f / 16f, iy = bottom - ih, qs = 82f;
+                if (!text.isEmpty() && iy - 8f - y >= 19.5f) NewsScreen.wrap(c, l, text, PX, y + 2f, 13.5f, 0, SOFT, PW, (int) ((iy - 10f - y) / 19.5f), 19.5f);
+                NewsScreen.picture(c, l, sn.pic, PX, iy, PW, ih);
+                code(c, l, it.link, PX + PW - qs - 8f, bottom - qs - 8f, qs);
+            } else {
+                float qs = it.link.isEmpty() ? 0f : 112f, qy = bottom - qs;
+                if (!text.isEmpty()) {
+                    TP.setTypeface(l.faces[0]);
+                    TP.setTextSize(14f * l.u);
+                    java.util.ArrayList<String> ls = NewsScreen.split(text, PW * l.u);
+                    int full = Math.max(0, (int) ((qy - 8f - y) / 20.5f)), k = Math.min(full, ls.size());
+                    StringBuilder head = new StringBuilder(), rest = new StringBuilder();
+                    for (int i = 0; i < ls.size(); i++) {
+                        if (i < k) head.append(ls.get(i)).append(i < k - 1 ? "\n" : "");
+                        else rest.append(ls.get(i));
+                    }
+                    if (k > 0) NewsScreen.wrap(c, l, head.toString(), PX, y + 2f, 14f, 0, SOFT, PW, k, 20.5f);
+                    float y2 = y + 2f + k * 20.5f;
+                    if (rest.length() > 0 && qs > 0f && bottom - y2 >= 20.5f) NewsScreen.wrap(c, l, rest.toString(), PX, y2, 14f, 0, SOFT, PW - qs - 14f, (int) ((bottom - y2) / 20.5f), 20.5f);
+                } else if (qs > 0f) ct(c, l, "手機掃描看官網或售票頁", PX + PW - qs - 10f, bottom - 16f, 11.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                code(c, l, it.link, PX + PW - qs, qy, qs);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ 月曆
 
     static final class CalendarScreen extends Full {

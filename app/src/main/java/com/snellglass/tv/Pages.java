@@ -16,19 +16,15 @@ final class Pages {
         return new Launcher.Page("設定", null, p -> {
             // 主畫面上看得到的東西
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
-            Launcher.Row gk = p.add("主畫面模式", "儀表／行情／天氣細節，或三個輪播");
+            Launcher.Row gk = p.add("主畫面模式", "主畫面下方的資訊列：儀表／行情／天氣／生活／藝文，或輪播");
             gk.val = () -> Conf.MODES[conf.mode];
             gk.adj = (dir, rep) -> {
-                conf.mode = (conf.mode + (dir < 0 ? Conf.MODES.length - 1 : 1)) % Conf.MODES.length;
+                int at = 0, n = Conf.MODE_ORDER.length;
+                for (int i = 0; i < n; i++) if (Conf.MODE_ORDER[i] == conf.mode) at = i;
+                conf.mode = Conf.MODE_ORDER[(at + (dir < 0 ? n - 1 : 1)) % n];
                 ui.refresh();
             };
-            if (conf.mode == Conf.CAROUSEL) {
-                final Conf.Def cd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "10 秒", "20 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
-                final int[] cs = {2, 3, 5, 10, 20, 30, 60, 120, 300};
-                Launcher.Row cr = p.add("輪播間隔", "每隔多久換下一個");
-                cr.val = () -> cd.text(carouselIndex(cs));
-                cr.adj = (dir, rep) -> conf.carousel = cs[Math.round(cd.step(carouselIndex(cs), dir, rep))];
-            }
+            p.nav("輪播", "輪播模式要輪哪幾個主題、順序、間隔", () -> ui.open(carousel())).val = () -> conf.carList.length + " 個主題・" + CAR.text(carouselIndex(CAR_SEC));
             p.nav("新聞", "各國公共媒體、事實查核；輪播、配圖、訂閱來源", () -> ui.open(news())).val = () -> conf.newsBar ? "開・" + Long.bitCount(conf.newsMask & News.ALL) + " 家" : "關";
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
             p.nav("訊號源", "HDMI、AV、電視", () -> ui.open(sources()));
@@ -39,6 +35,7 @@ final class Pages {
             // 資訊
             p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
             p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
+            p.nav("藝文與活動", "展覽、演出、節慶活動、院線票房（依地點由近到遠）", () -> ui.openFull(ui.artsScreen));
             Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依地點）／TREM 為非官方資訊，以中央氣象署發布為準");
             qk.val = () -> Conf.QUAKES[conf.quake];
             qk.adj = (dir, rep) -> conf.quake = (conf.quake + (dir < 0 ? 2 : 1)) % 3;
@@ -108,6 +105,71 @@ final class Pages {
         for (int i = 0; i < ns.length; i++) if (ns[i] == conf.newsSec) return i;
         return 0;       // 2 秒
     }
+
+    private static final Conf.Def CAR = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "10 秒", "20 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
+    private static final int[] CAR_SEC = {2, 3, 5, 10, 20, 30, 60, 120, 300};
+
+    private static int find(int[] a, int v) {
+        for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
+        return -1;
+    }
+
+    /**
+     * 輪播：勾選要輪的主題、排順序。清單上半是有勾的（照輪播順序），下半是沒勾的。
+     * 在一個主題上按確定＝勾選／取消；按左右＝往前／往後移一位（選取跟著它走）。
+     */
+    private Launcher.Page carousel() {
+        final Launcher.Page[] self = new Launcher.Page[1];
+        self[0] = new Launcher.Page("輪播", "確定：勾選或取消　左右：調整順序。主畫面模式選「輪播模式」時生效", p -> {
+            Launcher.Row use = p.add("使用輪播模式", "主畫面下方的資訊列照下面的順序輪流顯示");
+            use.val = () -> conf.mode == Conf.CAROUSEL ? "開" : "關";
+            use.adj = (dir, rep) -> {
+                conf.mode = conf.mode == Conf.CAROUSEL ? (conf.carList.length > 0 ? conf.carList[0] : 1) : Conf.CAROUSEL;
+                conf.save();
+            };
+            Launcher.Row cr = p.add("輪播間隔", "每隔多久換下一個");
+            cr.val = () -> CAR.text(carouselIndex(CAR_SEC));
+            cr.adj = (dir, rep) -> conf.carousel = CAR_SEC[Math.round(CAR.step(carouselIndex(CAR_SEC), dir, rep))];
+            final int base = p.rows.size();
+            java.util.ArrayList<Integer> order = new java.util.ArrayList<>();
+            for (int m : conf.carList) order.add(m);
+            for (int m : Conf.THEMES) if (!order.contains(m)) order.add(m);
+            for (final int m : order) {
+                final int at = find(conf.carList, m);
+                Launcher.Row r = p.add((at >= 0 ? (at + 1) + "．" : "　　") + Conf.MODES[m].replace("模式", ""), THEME_HINT[find(Conf.THEMES, m)]);
+                r.val = () -> find(conf.carList, m) >= 0 ? "輪播" : "不輪播";
+                r.ok = () -> {                               // 勾選／取消：取消的移到沒勾的那一區，勾選的排到最後一個
+                    int k = find(conf.carList, m), n = conf.carList.length;
+                    int[] nl = new int[k >= 0 ? n - 1 : n + 1];
+                    if (k >= 0) {
+                        for (int i = 0, j = 0; i < n; i++) if (i != k) nl[j++] = conf.carList[i];
+                    } else {
+                        System.arraycopy(conf.carList, 0, nl, 0, n);
+                        nl[n] = m;
+                    }
+                    conf.carList = nl;
+                    conf.save();
+                    self[0].sel = base + (k >= 0 ? nl.length : nl.length - 1);
+                    ui.refresh();
+                };
+                r.adj = (dir, rep) -> {                      // 調順序：跟前一個或後一個交換
+                    int k = find(conf.carList, m), n = conf.carList.length, to = k + (dir < 0 ? -1 : 1);
+                    if (k < 0 || to < 0 || to >= n) return;
+                    int[] nl = conf.carList.clone();
+                    nl[k] = nl[to];
+                    nl[to] = m;
+                    conf.carList = nl;
+                    conf.save();
+                    self[0].sel = base + to;
+                    ui.refresh();
+                };
+            }
+        });
+        return self[0];
+    }
+
+    private static final String[] THEME_HINT = {"CPU、GPU、記憶體、網路、系統", "加權、台指期、匯率與美股、開收盤、加密貨幣", "降雨、紫外線、日出日落、體感、特報",
+            "油價、用電、統一發票、蔬果批發；有停班停課時多一張", "展覽、演出、節慶活動、院線票房"};
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
@@ -414,7 +476,7 @@ final class Pages {
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
                 : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "sourcepick".equals(name) ? sourcePick() : "clock".equals(name) ? clock()
                 : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
-                : "newspage".equals(name) ? news() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
+                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */
@@ -503,7 +565,11 @@ final class Pages {
                             + "臺股：臺灣證券交易所（加權指數、除權息、休市日）、臺灣期貨交易所（臺指期）。\n\n"
                             + "加密貨幣：CoinGecko。\n\n"
                             + "美股與匯率：Yahoo Finance。\n\n"
-                            + "行情可能延遲或中斷，僅供參考，不構成投資建議。")));
+                            + "行情可能延遲或中斷，僅供參考，不構成投資建議。\n\n"
+                            + "生活通：油價來自台灣中油的牌價；用電來自台灣電力公司的今日電力資訊；統一發票中獎號碼來自財政部；"
+                            + "蔬果批發行情來自農業部（台北第一果菜批發市場）；停班停課來自行政院人事行政總處的公告，以各縣市政府宣布為準。\n\n"
+                            + "藝文咖與藝文頁：展覽、演出來自文化部藝文活動開放資料；節慶與地方活動來自交通部觀光署；"
+                            + "院線票房來自國家電影及視聽文化中心（統計到上週日）。活動內容以主辦單位公告為準。")));
         });
     }
 

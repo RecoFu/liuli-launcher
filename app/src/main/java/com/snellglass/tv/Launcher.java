@@ -244,12 +244,17 @@ final class Launcher {
     }
 
     // 資訊列（技術宅／金融圈／氣象通）：換模式時舊的往下淡出，新的那一張畫好了才淡入
-    private int barTexMode, carIdx;
+    private int barTexMode, carIdx, barN = 5;
+    private final float[] barX = new float[Geek.MAXC], barW = new float[Geek.MAXC];
+    private boolean barMaskDirty;
+    final Arts arts = new Arts();
     private float barA, carT;
 
     /** 資訊列現在該顯示哪個模式（0＝不顯示）。輪播模式下每隔幾秒換下一個。 */
     private int barMode() {
-        return conf.mode == Conf.CAROUSEL ? 1 + carIdx % 3 : conf.mode;
+        if (conf.mode != Conf.CAROUSEL) return conf.mode;
+        int[] cl = conf.carList;
+        return cl.length == 0 ? 0 : cl[carIdx % cl.length];
     }
 
     // 技術宅模式
@@ -263,7 +268,7 @@ final class Launcher {
     private int tickN;
     private float tickT, tickA;
     private static final float TICK_FADE = 0.22f, TICK_BTN = 30f;       // 淡出淡入各多久；左邊那顆新聞圖示鈕的直徑
-    private int newsSeq = -1;
+    private int newsSeq = -1, artsSeq = -1;
     private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     /** 清理結果卡底下的毛玻璃：跟側邊面板同一組（同樣的霧度和壓暗）。 */
     private final GlassRenderer.Glass resG = new GlassRenderer.Glass(Conf.SIDE, 12000);
@@ -543,6 +548,7 @@ final class Launcher {
     final Screens.WeatherScreen wxScreen = new Screens.WeatherScreen();
     final Screens.CalendarScreen calScreen = new Screens.CalendarScreen();
     final Screens.NewsScreen newsScreen = new Screens.NewsScreen();
+    final Screens.ArtsScreen artsScreen = new Screens.ArtsScreen();
     private final Spring fullS = new Spring(300f, 1f);
     private final GlassRenderer.Glass fullG = new GlassRenderer.Glass(Conf.DRAWER, 40000);
     private final Screens.Host host = new Screens.Host();
@@ -1823,7 +1829,7 @@ final class Launcher {
             carT += dt;
             if (carT >= conf.carousel) {
                 carT = 0f;
-                carIdx = (carIdx + 1) % 3;
+                carIdx = (carIdx + 1) % Math.max(1, conf.carList.length);
             }
         }
         final int want = barMode();
@@ -1838,7 +1844,10 @@ final class Launcher {
         if (want != 0 && !minimal) {
             if (geek == null) geek = new Geek(act, faces);
             geek.u = u;
-            geek.warmAll = conf.mode == Conf.CAROUSEL;
+            int warm = 0;
+            if (conf.mode == Conf.CAROUSEL) for (int cm : conf.carList) warm |= 1 << cm;
+            geek.warm = warm;
+            geek.arts = arts;
             if (geek.mode != want) {
                 geek.mode = want;
                 geek.poke();
@@ -1862,8 +1871,29 @@ final class Launcher {
                         else r.upload(geekTex, geek.front);
                         geekSeq = geek.seq;
                         barTexMode = geek.frontMode;
+                        boolean diff = barN != geek.frontN;
+                        for (int i = 0; i < geek.frontN; i++) diff |= Math.abs(barX[i] - geek.frontX[i]) > 0.01f || Math.abs(barW[i] - geek.frontW[i]) > 0.01f;
+                        if (diff) {                   // 卡片的數量或寬度變了：霧面底要重畫
+                            barN = geek.frontN;
+                            System.arraycopy(geek.frontX, 0, barX, 0, barN);
+                            System.arraycopy(geek.frontW, 0, barW, 0, barN);
+                            barMaskDirty = true;
+                        }
                     }
                 }
+            }
+        }
+        // 藝文頁開著：資料照設定的縣市抓；有新的一批、或配圖抓好了就重畫
+        if (full == artsScreen) {
+            int ci = Weather.index(conf.city);
+            arts.lat = Weather.LAT[ci];
+            arts.lon = Weather.LON[ci];
+            arts.cityName = Weather.NAMES[ci];
+            arts.touch();
+            int key = arts.seq * 31 + (news == null ? 0 : news.seq);
+            if (key != artsSeq) {
+                artsSeq = key;
+                artsScreen.stale = true;
             }
         }
         // 新聞頁開著才抓；有新的一批就重畫
@@ -2178,6 +2208,7 @@ final class Launcher {
         else if ("calendar".equals(what)) openFull(calScreen);
         else if ("weather".equals(what)) openFull(wxScreen);
         else if ("news".equals(what)) openFull(newsScreen);
+        else if ("arts".equals(what)) openFull(artsScreen);
         else if (what.startsWith("source:")) {
             String id = what.substring(7);
             for (String[] src : allSources) if (src[0].equals(id)) act.openSource(src);
@@ -2409,15 +2440,16 @@ final class Launcher {
         round(rocketG, rocketI, al);
         icon(rocketTex, rocketI, al);
         if (barA > 0.003f && geekTex != null) {
-            if (geekMask == null || geekMask.epoch != r.epoch || geekMaskMode != barTexMode) {      // 每個模式的卡片寬度不一樣
+            if (geekMask == null || geekMask.epoch != r.epoch || geekMaskMode != barTexMode || barMaskDirty) {      // 每個模式、每批資料的卡片寬度不一樣
+                barMaskDirty = false;
                 r.free(geekMask);
                 geekMaskMode = barTexMode;
                 Bitmap gb = Bitmap.createBitmap(Math.round(Geek.W * u), Math.round(Geek.H * u), Bitmap.Config.ARGB_8888);
                 Canvas gc = new Canvas(gb);
                 Paint gp = new Paint(Paint.ANTI_ALIAS_FLAG);
                 android.graphics.RectF gr = new android.graphics.RectF();
-                for (int i = 0; i < 5; i++) {
-                    gr.set(Geek.cardX(barTexMode, i) * u + u * 0.6f, u * 0.6f, (Geek.cardX(barTexMode, i) + Geek.cardW(barTexMode, i)) * u - u * 0.6f, Geek.H * u - u * 0.6f);
+                for (int i = 0; i < barN; i++) {
+                    gr.set(barX[i] * u + u * 0.6f, u * 0.6f, (barX[i] + barW[i]) * u - u * 0.6f, Geek.H * u - u * 0.6f);
                     gp.setStyle(Paint.Style.FILL);
                     gp.setColor(MASK_FILL);
                     gc.drawRoundRect(gr, 16f * u, 16f * u, gp);

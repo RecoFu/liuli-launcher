@@ -170,7 +170,35 @@ final class Conf {
     /** 地震資訊：0 關、1 設定的縣市有感才顯示、2 全臺有感就顯示。 */
     int quake = 2;
     static final String[] QUAKES = {"關", "本地有感", "全臺有感"};
-    static final String[] MODES = {"正常人模式", "技術宅模式", "金融圈模式", "氣象通模式", "輪播模式"};
+    static final String[] MODES = {"正常人模式", "技術宅模式", "金融圈模式", "氣象通模式", "輪播模式", "生活通模式", "藝文咖模式"};
+    /** 設定裡切換模式的順序（編號是存檔用的，不能動；輪播排最後）。 */
+    static final int[] MODE_ORDER = {0, 1, 2, 3, 5, 6, 4};
+    /** 可以排進輪播的模式（資訊列的編號）。 */
+    static final int[] THEMES = {1, 2, 3, 5, 6};
+    /** 輪播的清單：照順序輪，沒列在裡面的不輪。 */
+    int[] carList = THEMES.clone();
+
+    private static int[] parseList(String v) {
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<>();
+        for (String t : v.split(",")) {
+            try {
+                int m = Integer.parseInt(t.trim());
+                boolean ok = false;
+                for (int x : THEMES) ok |= x == m;
+                if (ok && !out.contains(m)) out.add(m);
+            } catch (Throwable ignored) {
+            }
+        }
+        int[] a = new int[out.size()];
+        for (int i = 0; i < a.length; i++) a[i] = out.get(i);
+        return a;
+    }
+
+    private String listText() {
+        StringBuilder sb = new StringBuilder();
+        for (int m : carList) sb.append(sb.length() > 0 ? "," : "").append(m);
+        return sb.toString();
+    }
     /** 輪播模式：技術宅 → 金融圈 → 氣象通，每幾秒換下一個。 */
     static final int CAROUSEL = 4;
     int carousel = 5;
@@ -246,6 +274,8 @@ final class Conf {
         for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
         carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
+        String cl = sp.getString("carList", null);
+        if (cl != null) carList = parseList(cl);
         newsMask = News.DEFAULT;
         String off = "|" + sp.getString("newsOff", "") + "|", on = "|" + sp.getString("newsOn", "") + "|";
         for (int i = 0; i < News.SRC.length; i++) {
@@ -310,7 +340,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("carList", listText()).putString("newsOff", newsNames(false)).putString("newsOn", newsNames(true)).putBoolean("newsPic", newsPic).putBoolean("newsMeta", newsMeta).putBoolean("newsS2t", newsS2t).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);

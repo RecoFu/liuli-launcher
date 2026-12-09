@@ -23,6 +23,7 @@ import java.io.BufferedReader;
 import java.io.FileReader;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Locale;
 
 /**
@@ -44,33 +45,29 @@ final class Geek {
         return WEIGHT[mode == FINANCE ? 1 : mode == WEATHER ? 2 : 0];
     }
 
-    /** [mode] 模式下第 [i] 張卡片在儀表列裡的左緣與寬度（dp）。 */
-    static float cardX(int mode, int i) {
-        float[] w = weight(mode);
-        float unit = (W - GAP * 4f) / 5.75f, x = 0f;
-        for (int k = 0; k < i; k++) x += unit * w[k] + GAP;
-        return x;
-    }
-
-    static float cardW(int mode, int i) {
-        return (W - GAP * 4f) / 5.75f * weight(mode)[i];
-    }
     private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF, FAINT = 0x99FFFFFF, GOLD = 0xFFFFD99A;
     private static final int N = 60;
     /** 資訊列的模式（和 Conf.mode 同號）。 */
-    static final int GEEK = 1, FINANCE = 2, WEATHER = 3;
+    static final int GEEK = 1, FINANCE = 2, WEATHER = 3, LIFE = 5, ARTS = 6;
+    /** 一列最多幾張卡片。 */
+    static final int MAXC = 6;
     volatile int mode = GEEK;
     volatile Weather.Now wx;
     volatile String city = "taipei";
     private final Feeds feeds = new Feeds();
     private final Finance fin = new Finance();
+    private final Life life = new Life();
+    /** 藝文資料（和藝文頁共用同一份，Launcher 給的）。 */
+    volatile Arts arts;
+    /** 輪播排了哪些模式（第 m 個位元）：這些的資料先抓著，輪到時不用從「讀取中」開始。 */
+    volatile int warm;
     private long infoKey = -1;
 
     private final MainActivity act;
     private final Typeface[] faces;
     // 繪圖執行緒寫、取樣執行緒讀
     volatile long touched;
-    volatile boolean hold, warmAll;
+    volatile boolean hold;
     volatile int fps, bgDiv = 1;
     volatile float frameMs, u = 2f;
     volatile String gpuName = "";
@@ -79,6 +76,9 @@ final class Geek {
     Bitmap front;
     /** front 畫的是哪個模式（拿 lock 讀）：換模式時主畫面等到對的那一張才換上去。 */
     int frontMode;
+    /** front 那一張的卡片數、每張的左緣與寬度（dp；拿 lock 讀）：卡片的霧面底照這個畫。 */
+    int frontN = 5;
+    final float[] frontX = new float[MAXC], frontW = new float[MAXC];
     volatile int seq;
     private final Object wake = new Object();
     private boolean poked;
@@ -147,7 +147,17 @@ final class Geek {
                     continue;
                 }
                 if (hold && !fresh) continue;
-                if (warmAll) fin.touch();      // 輪播：行情先抓著，輪到金融圈時不用從「讀取中」開始
+                int wm = warm | 1 << m;        // 輪播：排到的模式資料先抓著
+                if ((wm >> FINANCE & 1) != 0) fin.touch();
+                if ((wm >> LIFE & 1) != 0) life.touch();
+                Arts ar = arts;
+                int ci0 = Weather.index(city);
+                if (ar != null && (wm >> ARTS & 1) != 0) {
+                    ar.lat = Weather.LAT[ci0];
+                    ar.lon = Weather.LON[ci0];
+                    ar.cityName = Weather.NAMES[ci0];
+                    ar.touch();
+                }
                 painting = m;
                 if (m == GEEK) {
                     infoKey = -1;
@@ -163,13 +173,16 @@ final class Geek {
                 feeds.cityName = Weather.NAMES[ci];
                 feeds.mode = m;
                 feeds.touch();
-                if (m == FINANCE) fin.touch();
                 Weather.Now w = wx;
                 long key = System.currentTimeMillis() / 60000L * 31L + System.identityHashCode(w) * 7L + feeds.seq * 131L + fin.seq * 977L + m + Math.round(u * 100f) * 1009L
-                        + (m == WEATHER && alertRoll ? System.currentTimeMillis() / ROLL_MS * 13L : m == FINANCE && divRoll ? System.currentTimeMillis() / DIV_MS * 13L : 0L);
+                        + life.seq * 499L + (ar == null ? 0 : ar.seq * 271L)
+                        + (m == WEATHER && alertRoll ? System.currentTimeMillis() / ROLL_MS * 13L : m == FINANCE && divRoll ? System.currentTimeMillis() / DIV_MS * 13L
+                        : m == LIFE || m == ARTS ? System.currentTimeMillis() / PAGE_MS * 13L : 0L);
                 if (key == infoKey && !fresh) continue;
                 infoKey = key;
                 if (m == WEATHER) paintWeather(w);
+                else if (m == LIFE) paintLife();
+                else if (m == ARTS) paintArts();
                 else paintFinance();
                 painted = m;
             } catch (InterruptedException e) {
@@ -389,19 +402,30 @@ final class Geek {
         return String.format(Locale.US, "%.2f", v);
     }
 
-    private final float[] cx = new float[5], cw = new float[5];
+    private final float[] cx = new float[MAXC], cw = new float[MAXC];
+    private int cn = 5;
 
     /** 開一張空白的圖準備畫五張卡片的內容（卡片的底由主畫面用霧面貼片畫，和沒選中的訊號源膠囊同一種材質）。 */
     private Bitmap begin() {
+        float[] w = weight(painting);
+        return begin(w, 5);
+    }
+
+    /** [want]：每張卡片想要的寬度（任何單位，只看比例）；整列的寬度固定，照比例分給 [n] 張。 */
+    private Bitmap begin(float[] want, int n) {
         s = u;
         int bw = Math.round(W * s), bh = Math.round(H * s);
         Bitmap b = back;
         if (b == null || b.getWidth() != bw || b.getHeight() != bh) b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         else b.eraseColor(0);
         c = new Canvas(b);
-        for (int i = 0; i < 5; i++) {
-            cx[i] = cardX(painting, i);
-            cw[i] = cardW(painting, i);
+        float sum = 0f, x = 0f;
+        for (int i = 0; i < n; i++) sum += want[i];
+        cn = n;
+        for (int i = 0; i < n; i++) {
+            cx[i] = x;
+            cw[i] = (W - GAP * (n - 1)) * want[i] / sum;
+            x += cw[i] + GAP;
         }
         return b;
     }
@@ -411,6 +435,9 @@ final class Geek {
             back = front;
             front = b;
             frontMode = painting;
+            frontN = cn;
+            System.arraycopy(cx, 0, frontX, 0, cn);
+            System.arraycopy(cw, 0, frontW, 0, cn);
             seq++;
         }
     }
@@ -615,6 +642,250 @@ final class Geek {
         if (e != null) {
             t("以太幣 " + String.format(Locale.US, "%,.0f", e.last), cx[4] + cw[4] - 10f, 34f, 9.5f, 0, SOFT, Paint.Align.RIGHT, Math.max(24f, cx[4] + cw[4] - 14f - br));
             t(sgn(e.pct(), 2) + "%", cx[4] + cw[4] - 10f, 45f, 9.5f, 1, tone(e.diff()), Paint.Align.RIGHT, 0f);
+        }
+        commit(b);
+    }
+
+    // ------------------------------------------------------------------ 生活通、藝文咖（卡片寬度照內容量出來，不寫死）
+
+    private static final long PAGE_MS = 5000L;
+
+    private float mw(String str, float size, int face) {
+        if (str == null || str.isEmpty()) return 0f;
+        TP.setTypeface(faces[face]);
+        TP.setTextSize(size * u);
+        return TP.measureText(str) / u;
+    }
+
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static String f1(float v) {
+        return String.format(Locale.US, "%.1f", v);
+    }
+
+    private static final String[] LIGHT_KEY = {"G", "Y", "O", "R", "B"}, LIGHT_NAME = {"供電充裕", "供電吃緊", "供電警戒", "限電警戒", "限電準備"};
+
+    private void paintLife() {
+        final Life lf = life;
+        long tick = System.currentTimeMillis() / PAGE_MS;
+        String[][] offs = lf.offs;
+        boolean off = offs != null && offs.length > 0;
+        // 先把每張卡要寫的字準備好、量出想要的寬度，再照比例分配整列
+        // 停班停課：設定的縣市排第一
+        ArrayList<String> ol = new ArrayList<>();
+        int mine = -1;
+        if (off) {
+            String home = Weather.NAMES[Weather.index(city)];
+            for (String[] o : offs) {
+                boolean me = o[0].replace('台', '臺').equals(home);
+                if (me) {
+                    ol.add(0, o[0] + "：" + o[1]);
+                    mine = 0;
+                } else ol.add(o[0] + "：" + o[1]);
+            }
+        }
+        float[] oil = lf.oil;
+        Life.Invoice[] inv = lf.invoices;
+        Life.Invoice iv = inv == null ? null : inv[(int) (tick % inv.length)];
+        Life.Crop[] cr = lf.crops;
+        int n = 0;
+        final int cOff = off ? n++ : -1, cOil = n++, cPow = n++, cInv = n++, cCrop = n++;
+        float[] want = new float[n];
+        if (off) {
+            float m = 150f;
+            for (String s1 : ol) m = Math.max(m, mw(s1, 10.5f, 0) + 20f);
+            want[cOff] = clamp(m, 150f, 250f);
+        }
+        want[cOil] = oil == null ? 130f : 10f + mw(f1(oil[1]), 20f, 2) + 2f + mw("元", 10f, 0) + 16f + mw("柴油 " + f1(oil[3]), 9.5f, 0) + 10f;
+        want[cOil] = Math.max(want[cOil], 10f + mw("油價", 11f, 1) + 10f + mw("中油・" + lf.oilDate + " 起", 9f, 0) + 10f);
+        String powSub = "", powLine = "";
+        if (lf.load >= 0f) {
+            int li = java.util.Arrays.asList(LIGHT_KEY).indexOf(lf.light);
+            powSub = (li >= 0 ? LIGHT_NAME[li] + "・" : "") + "備轉 " + f1(lf.resvRate) + "%";
+            powLine = "使用率 " + Math.round(lf.util) + "%・今日尖峰預估 " + String.format(Locale.US, "%,.0f", lf.peak);
+        }
+        want[cPow] = lf.load < 0f ? 130f : Math.max(10f + mw("用電", 11f, 1) + 12f + mw(powSub, 9f, 0) + 10f, mw(powLine, 9f, 0) + 20f);
+        float invLab = mw("特別獎", 9.5f, 0) + 8f;
+        want[cInv] = iv == null ? 140f : Math.max(10f + invLab + mw(join(iv.first), 10.5f, 1) + 10f, 10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term, 9f, 0) + 10f);
+        // 蔬果：一欄三樣；整列還有空間就排兩欄
+        float nameW = 0f, priceW = 0f, dMax = 0f;
+        if (cr != null) for (Life.Crop c1 : cr) {
+            nameW = Math.max(nameW, mw(c1.name, 9.5f, 0));
+            priceW = Math.max(priceW, mw(f1(c1.price), 9.5f, 1));
+            dMax = Math.max(dMax, mw(delta(c1), 8.5f, 0));
+        }
+        final float numW = priceW + 5f + dMax;
+        float colW = nameW + 10f + numW;
+        float used = GAP * (n - 1);
+        for (int i = 0; i < n; i++) if (i != cCrop) used += want[i];
+        int cols = cr == null ? 1 : W - used >= 20f + colW * 2f + 16f ? 2 : 1;
+        want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("蔬果批發", 11f, 1) + 12f + mw("台北一・" + lf.cropDate, 9f, 0) + 10f);
+        Bitmap b = begin(want, n);
+
+        if (off) {
+            int i = cOff;
+            t("停班停課", cx[i] + 10f, 5f, 11f, 1, GOLD, Paint.Align.LEFT, 0f);
+            t(ol.size() > 2 ? "共 " + ol.size() + " 個縣市" : "人事行政總處", cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+            // 第一行固定是設定的縣市（有的話），其餘的每 5 秒換
+            int fixed = mine == 0 ? 1 : 0, rest = ol.size() - fixed, rows = 2 - fixed;
+            if (fixed == 1) t(ol.get(0), cx[i] + 10f, 22f, 10.5f, 0, GOLD, Paint.Align.LEFT, cw[i] - 20f);
+            for (int k = 0; k < rows && k < rest; k++) {
+                int q = fixed + (int) ((tick * rows + k) % rest);
+                t(ol.get(q), cx[i] + 10f, 22f + (fixed + k) * 15f, 10.5f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
+            }
+        }
+        // 油價：大字是 95，右邊三行是 92、98、柴油
+        {
+            int i = cOil;
+            if (oil == null) {
+                head(cx[i], cw[i], "油價", "", "—", "", false);
+                line(wait(lf.oilTried), i, FAINT, 0f);
+            } else {
+                head(cx[i], cw[i], "油價", "中油・" + lf.oilDate + " 起", f1(oil[1]), "元", false);
+                line("95 無鉛・每公升", i, FAINT, mw("柴油 " + f1(oil[3]), 9.5f, 0) + 6f);
+                String[] nm = {"92", "98", "柴油"};
+                float[] v = {oil[0], oil[2], oil[3]};
+                for (int k = 0; k < 3; k++) {
+                    float w1 = t(f1(v[k]), cx[i] + cw[i] - 10f, 19f + k * 12f, 9.5f, 1, SOFT, Paint.Align.RIGHT, 0f);
+                    t(nm[k], cx[i] + cw[i] - 14f - w1, 19f + k * 12f, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                }
+            }
+        }
+        // 用電：目前負載、備轉燈號；底下一條是「目前用電÷今天最大供電能力」
+        {
+            int i = cPow;
+            if (lf.load < 0f) {
+                head(cx[i], cw[i], "用電", "", "—", "", false);
+                line(wait(lf.powerTried), i, FAINT, 0f);
+            } else {
+                boolean tight = !"G".equals(lf.light) && !lf.light.isEmpty();
+                float bx = head(cx[i], cw[i], "用電", powSub, String.format(Locale.US, "%,.0f", lf.load), "萬瓩", tight);
+                line(powLine, i, FAINT, 0f);
+                float x0 = bx + mw("萬瓩", 10f, 0) + 10f, x1 = cx[i] + cw[i] - 10f;
+                if (x1 - x0 > 30f && lf.cap > 0f) {
+                    P.setStyle(Paint.Style.FILL);
+                    P.setColor(0x33FFFFFF);
+                    R.set(x0 * s, 31f * s, x1 * s, 35f * s);
+                    c.drawRoundRect(R, 2f * s, 2f * s, P);
+                    P.setColor(tight ? GOLD : 0xE6FFFFFF);
+                    R.right = (x0 + (x1 - x0) * Math.min(1f, lf.load / lf.cap)) * s;
+                    c.drawRoundRect(R, 2f * s, 2f * s, P);
+                }
+            }
+        }
+        // 統一發票：兩期輪流
+        {
+            int i = cInv;
+            t("統一發票", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+            if (iv == null) {
+                t("—", cx[i] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
+                line(wait(lf.invTried), i, FAINT, 0f);
+            } else {
+                t(iv.term, cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                String[] lab = {"特別獎", "特獎", "頭獎"}, val = {iv.special, iv.grand, join(iv.first)};
+                for (int k = 0; k < 3; k++) {
+                    float y = 20.5f + k * 12.5f;
+                    t(lab[k], cx[i] + 10f, y, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    t(val[k], cx[i] + 10f + invLab, y - 0.5f, 10.5f, 1, k == 0 ? GOLD : WHITE, Paint.Align.LEFT, cw[i] - 20f - invLab);
+                }
+            }
+        }
+        // 蔬果批發
+        {
+            int i = cCrop;
+            t("蔬果批發", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+            if (cr == null) {
+                t("—", cx[i] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
+                line(wait(lf.cropTried), i, FAINT, 0f);
+            } else {
+                cols = cw[i] >= 20f + colW * 2f + 14f ? 2 : 1;
+                int per = cols * 3, pages = (cr.length + per - 1) / per, pg = (int) (tick % pages);
+                t("台北一・" + lf.cropDate + "・元/公斤" + (pages > 1 ? "・" + (pg + 1) + "/" + pages : ""), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("蔬果批發", 11f, 1));
+                float cwid = (cw[i] - 20f - 16f * (cols - 1)) / cols;
+                for (int k = 0; k < per && pg * per + k < cr.length; k++) {
+                    Life.Crop c1 = cr[pg * per + k];
+                    float x0 = cx[i] + 10f + (k / 3) * (cwid + 16f), y = 20.5f + (k % 3) * 12.5f, xr = x0 + cwid;
+                    String d = delta(c1);
+                    t(d, xr, y + 0.8f, 8.5f, 0, c1.prev < 0f ? FAINT : c1.price > c1.prev ? UP : c1.price < c1.prev ? DOWN : FAINT, Paint.Align.RIGHT, 0f);
+                    t(f1(c1.price), xr - dMax - 5f, y, 9.5f, 1, WHITE, Paint.Align.RIGHT, 0f);      // 每一列的價格右緣對齊，漲跌在它右邊
+                    t(c1.name, x0, y, 9.5f, 0, SOFT, Paint.Align.LEFT, cwid - numW - 4f);
+                }
+            }
+        }
+        commit(b);
+    }
+
+    private static String join(String[] a) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : a) sb.append(sb.length() > 0 ? "　" : "").append(x);
+        return sb.toString();
+    }
+
+    /** 和前一個交易日比：「▲1.2」「▼0.8」「—」。 */
+    private static String delta(Life.Crop c1) {
+        if (c1.prev < 0f) return "";
+        float d = c1.price - c1.prev;
+        return Math.abs(d) < 0.05f ? "持平" : (d > 0 ? "▲" : "▼") + f1(Math.abs(d));
+    }
+
+    private void paintArts() {
+        final Arts ar = arts;
+        long tick = System.currentTimeMillis() / PAGE_MS;
+        final int n = 4, SHOWN = 8;
+        float[] want = new float[n];
+        Arts.Item[][] ls = new Arts.Item[n][];
+        for (int k = 0; k < 3; k++) {
+            ls[k] = ar == null ? null : ar.lists[k];
+            float m = 150f;
+            for (int q = 0; ls[k] != null && q < Math.min(SHOWN, ls[k].length); q++)
+                m = Math.max(m, Math.max(mw(ls[k][q].title, 11f, 0), mw(ls[k][q].place, 9.5f, 0)) + 20f);
+            want[k] = clamp(m, 150f, 236f);
+        }
+        ls[3] = ar == null ? null : ar.lists[Arts.FILM];
+        float fn = 0f, fa = 0f;
+        for (int q = 0; ls[3] != null && q < Math.min(9, ls[3].length); q++) {
+            fn = Math.max(fn, mw(ls[3][q].title, 9.5f, 0));
+            fa = Math.max(fa, mw(Arts.money(ls[3][q].gross), 9.5f, 1));
+        }
+        want[3] = ls[3] == null ? 150f : clamp(20f + 12f + fn + 10f + fa, 170f, 230f);
+        Bitmap b = begin(want, n);
+        String home = Weather.NAMES[Weather.index(city)];
+        for (int k = 0; k < 3; k++) {
+            Arts.Item[] a = ls[k];
+            t(Arts.CATS[k], cx[k] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+            if (a == null || a.length == 0) {
+                t("—", cx[k] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
+                line(a != null ? "近期沒有資料" : wait(ar != null && ar.tried[k]), k, FAINT, 0f);
+                continue;
+            }
+            int cnt = Math.min(SHOWN, a.length), q = (int) (tick % cnt);
+            Arts.Item it = a[q];
+            boolean near = it.km >= 0f ? it.km < 40f : it.city.equals(home);
+            t((q + 1) + "/" + cnt + (near ? "・" + home + "附近" : it.city.isEmpty() ? "" : "・" + it.city), cx[k] + cw[k] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[k] - 30f - mw(Arts.CATS[k], 11f, 1));
+            t(it.title, cx[k] + 10f, 20f, 11f, 0, WHITE, Paint.Align.LEFT, cw[k] - 20f);
+            String wh = Arts.when(it);
+            float ww = t(wh, cx[k] + cw[k] - 10f, 35f, 9.5f, 1, wh.startsWith("今天") || wh.startsWith("明天") ? GOLD : SOFT, Paint.Align.RIGHT, 0f);
+            t(it.place, cx[k] + 10f, 35f, 9.5f, 0, FAINT, Paint.Align.LEFT, cw[k] - 26f - ww);
+            line((it.cat == Arts.SHOW ? it.kind + (it.price.isEmpty() ? "" : "・") : "") + it.price, k, FAINT, 0f);
+        }
+        // 院線票房：近兩個月上映的片，照累計票房排，一頁三部
+        t(Arts.CATS[3], cx[3] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
+        Arts.Item[] f = ls[3];
+        if (f == null || f.length == 0) {
+            t("—", cx[3] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
+            line(wait(ar != null && ar.tried[Arts.FILM]), 3, FAINT, 0f);
+        } else {
+            int cnt = Math.min(9, f.length), pages = (cnt + 2) / 3, pg = (int) (tick % pages);
+            t("近兩個月上映・累計" + (pages > 1 ? "・" + (pg + 1) + "/" + pages : ""), cx[3] + cw[3] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[3] - 30f - mw(Arts.CATS[3], 11f, 1));
+            for (int k = 0; k < 3 && pg * 3 + k < cnt; k++) {
+                Arts.Item it = f[pg * 3 + k];
+                float y = 20.5f + k * 12.5f;
+                float aw = t(Arts.money(it.gross), cx[3] + cw[3] - 10f, y, 9.5f, 1, SOFT, Paint.Align.RIGHT, 0f);
+                t(String.valueOf(pg * 3 + k + 1), cx[3] + 10f, y, 9.5f, 1, pg * 3 + k < 3 ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+                t(it.title, cx[3] + 22f, y, 9.5f, 0, WHITE, Paint.Align.LEFT, cw[3] - 38f - aw);
+            }
         }
         commit(b);
     }
