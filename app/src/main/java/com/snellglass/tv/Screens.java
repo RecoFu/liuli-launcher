@@ -100,8 +100,13 @@ final class Screens {
         }
 
         /** 第 i 個選取框要不要跟著那一層一起滑。 */
-        boolean selSlides(int i) {
+        boolean selSlides(int i, boolean horiz) {
             return true;
+        }
+
+        /** 左右滑的時候，這條線（dp）以下的部分留在原地不動；0＝整層一起動。 */
+        float slideSplit() {
+            return 0f;
         }
 
         /** 往 dir 還有沒有下一頁；沒有的話拖起來變重、放開彈回去。 */
@@ -362,10 +367,20 @@ final class Screens {
                 // 布丁：順著移動的方向拉長、另一個方向變瘦
                 float kx = Math.min(0.22f, Math.abs(sx[i].v) * 0.00045f), ky = Math.min(0.22f, Math.abs(sy[i].v) * 0.00045f);
                 float w = selW[i] * (1f + kx - ky * 0.5f), hh = selH[i] * (1f + ky - kx * 0.5f);
-                r.sprite(selTex[i], sx[i].x * u + kick + (full.selSlides(i) ? slx : 0f) + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (full.selSlides(i) ? sly : 0f) + (selH[i] - hh) * 0.5f, w, hh, full.selSlides(i) ? sa : a);
+                boolean ss = full.selSlides(i, slideH);
+                r.sprite(selTex[i], sx[i].x * u + kick + (ss ? slx : 0f) + (selW[i] - w) * 0.5f, sy[i].x * u + oy + (ss ? sly : 0f) + (selH[i] - hh) * 0.5f, w, hh, ss ? sa : a);
             }
             for (int i = 0; i < 2; i++) {
                 if (tex[i] == null || shownFor[i] != full || shownRect[i] == null) continue;
+                float cut = i == sk && slideH ? full.slideSplit() * u + oy : 0f;
+                if (cut > 0f && sl != 0f) {             // 上半跟著手走、下半留在原地：同一張貼圖用裁切畫兩次
+                    r.clip(-r.OX, -r.OY, r.W, r.OY + cut);
+                    r.sprite(tex[i], shownRect[i][0] * u + kick + slx, shownRect[i][1] * u + oy, tex[i].w, tex[i].h, sa);
+                    r.clip(-r.OX, cut, r.W, r.H);
+                    r.sprite(tex[i], shownRect[i][0] * u + kick, shownRect[i][1] * u + oy, tex[i].w, tex[i].h, a);
+                    r.clip(0f, 0f, 0f, 0f);
+                    continue;
+                }
                 r.sprite(tex[i], shownRect[i][0] * u + kick + (i == sk ? slx : 0f), shownRect[i][1] * u + oy + (i == sk ? sly : 0f), tex[i].w, tex[i].h, i == sk ? sa : a);
             }
         }
@@ -552,8 +567,14 @@ final class Screens {
         }
 
         @Override
-        boolean selSlides(int i) {
-            return i == 1;
+        boolean selSlides(int i, boolean horiz) {
+            return i == 1 && !horiz;
+        }
+
+        // 左右滑換時段：只有上半（大溫度、各項數值）跟著走；下面那排時段是控制項，留在原地，選取框自己移過去
+        @Override
+        float slideSplit() {
+            return 340f;
         }
 
         @Override
