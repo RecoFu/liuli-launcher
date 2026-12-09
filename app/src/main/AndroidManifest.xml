@@ -19,7 +19,7 @@
         android:banner="@drawable/banner"
         android:icon="@drawable/icon"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        android:theme="@style/Liuli">
 
         <!-- MStar 電視的系統介面（只在 MStar 晶片上有；沒有也照常安裝）：開 App 前把訊號源切到多媒體 -->
         <uses-library android:name="com.mstar.android" android:required="false" />

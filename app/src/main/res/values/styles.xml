@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 冷啟動時系統先畫的那一張預覽視窗用的是主題的視窗底色：系統預設主題在有些電視上是「黑到深藍的漸層」，
+         跟 App 自己第一格的全黑接不起來。這裡固定成純黑，接上 App 的開場（全黑→從焦點往外露出畫面）。 -->
+    <style name="Liuli" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
