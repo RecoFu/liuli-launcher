@@ -172,6 +172,8 @@ final class Conf {
     /** 輪播模式：技術宅 → 金融圈 → 氣象通，每幾秒換下一個。 */
     static final int CAROUSEL = 4;
     int carousel = 5;
+    /** 訂閱哪幾家新聞（News.SRC 的第 i 個位元）；預設全部。 */
+    int newsMask = News.ALL;
     // 背景隨機：每次冷啟動從 pool 裡換一個
     boolean bgRandom;
     final Set<Integer> pool = new HashSet<>();
@@ -229,6 +231,7 @@ final class Conf {
         for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
         carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
+        newsMask = sp.getInt("newsMask", newsMask) & News.ALL;
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
         minClean = sp.getBoolean("minClean", minClean);
@@ -284,7 +287,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putInt("newsMask", newsMask).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);
