@@ -39,8 +39,7 @@ final class News {
             new Src("ABC 中文", "澳洲", "公共媒體", "https://www.abc.net.au/news/feed/8537074/rss.xml", true),
             new Src("德國之聲 DW", "德國", "公共媒體・聯邦預算", "https://rss.dw.com/rdf/rss-chi-all", true),
             new Src("法廣 RFI", "法國", "公共媒體・國家出資", "https://www.rfi.fr/tw/rss", false),
-            new Src("BBC 中文", "英國", "公共媒體", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false),
-            new Src("全球之聲", "跨國", "民間非營利・志工翻譯", "https://zh.globalvoices.org/feed/", false)};
+            new Src("BBC 中文", "英國", "公共媒體", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", false)};
 
     /** 預設全部訂閱；使用者可以在設定裡一家一家關掉（Conf.newsMask 的第 i 個位元）。 */
     static final int ALL = (1 << SRC.length) - 1;
