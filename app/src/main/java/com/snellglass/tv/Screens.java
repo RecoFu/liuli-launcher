@@ -755,6 +755,19 @@ final class Screens {
             all();
         }
 
+        /** 從主畫面的輪播列進來：停在那一家的那一則。 */
+        void jump(Launcher l, News.Item t) {
+            int mask = l.news.mask;
+            if ((mask >> t.src & 1) == 0) return;
+            src = Integer.bitCount(mask & ((1 << t.src) - 1));
+            News.Item[] a = l.news.lists[t.src];
+            item = 0;
+            for (int i = 0; a != null && i < Math.min(PER, a.length); i++) if (a[i].link.equals(t.link)) item = i;
+            n = Integer.bitCount(mask & News.ALL);
+            follow();
+            all();
+        }
+
         @Override
         Object snap(Launcher l) {
             Snap s = new Snap();

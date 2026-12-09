@@ -235,12 +235,12 @@ final class Launcher {
 
     // 焦點
     private int zone = DOCK, topSel, dockSel, gridSel, gridRow;
-    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item(), rocketI = new Item(), newsI = new Item();
-    private final Item[] topItems = {clockI, weatherI, netI, gearI, rocketI, newsI};
+    private final Item clockI = new Item(), weatherI = new Item(), netI = new Item(), gearI = new Item(), rocketI = new Item(), newsI = new Item(), tickI = new Item();
+    private final Item[] topItems = {clockI, weatherI, netI, gearI, rocketI, newsI, tickI};
 
     /** 上排可以對焦的有幾個：時鐘、天氣、網路、設定、火箭（每個模式都有）。 */
     private int nTop() {
-        return 6;
+        return 7;
     }
 
     // 資訊列（技術宅／金融圈／氣象通）：換模式時舊的往下淡出，新的那一張畫好了才淡入
@@ -257,6 +257,13 @@ final class Launcher {
     private GlassRenderer.Tex geekTex, rocketTex, resTex, newsTex;
     private final GlassRenderer.Glass newsG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     News news;
+    // 主畫面的新聞輪播（時鐘和訊號源之間的一行）：各家輪流出一則，淡出、換字、淡入
+    private final GlassRenderer.Glass tickG = new GlassRenderer.Glass(Conf.BUTTON, 9000);
+    private final Txt tickSrc = new Txt(12f, 0), tickTitle = new Txt(15f, 0);
+    private News.Item tickCur;
+    private int tickN;
+    private float tickT, tickA;
+    private static final float TICK_SEC = 8f, TICK_FADE = 0.35f;
     private int newsSeq = -1;
     private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     /** 清理結果卡底下的毛玻璃：跟側邊面板同一組（同樣的霧度和壓暗）。 */
@@ -401,6 +408,7 @@ final class Launcher {
         glasses.add(gearG);
         glasses.add(rocketG);
         glasses.add(newsG);
+        glasses.add(tickG);
         news = new News(act);
         glasses.add(drawerG);
         glasses.add(panelG);
@@ -413,7 +421,7 @@ final class Launcher {
             srcName.add(new Txt(14f, 0));
             srcTag.add(new Txt(11.5f, 0));
         }
-        clockI.fs = weatherI.fs = 1.02f;
+        clockI.fs = weatherI.fs = tickI.fs = 1.02f;
         netI.fs = gearI.fs = 1.12f;
         hint.shadow = true;
         appName.maxW = 300f;
@@ -1298,6 +1306,11 @@ final class Launcher {
             else if (topSel == 3) open(pages.root());
             else if (topSel == 4) rocket();
             else if (topSel == 5) openFull(newsScreen);
+            else if (topSel == 6) {                  // 輪播列：進新聞頁，停在正在播的那一則
+                News.Item t = tickCur;
+                openFull(newsScreen);
+                if (t != null) newsScreen.jump(this, t);
+            }
         }
     }
 
@@ -1637,6 +1650,7 @@ final class Launcher {
         gridScroll.step(dt);
         contentA = Math.min(1f, contentA + dt / 0.17f);
 
+        tickStep(dt);
         for (int i = 0; i < nTop(); i++) topItems[i].step(dt, !panel && zone == TOP && topSel == i);
         for (int i = 0; i < dock.size(); i++) dockItems.get(i).step(dt, !panel && zone == DOCK && dockSel == i);
         boolean drawerVisible = drawerS.x > 0.01f;
@@ -1696,6 +1710,17 @@ final class Launcher {
         newsI.x = 888f;
         newsI.y = 184f;
         newsI.w = newsI.h = 44f;
+        if (tickCur != null) {
+            prep(tickSrc);
+            prep(tickTitle);
+            tickI.x = 30f;
+            tickI.y = 194f;
+            tickI.h = 30f;
+            tickI.w = 18f + tickSrc.w + 12f + tickTitle.w + 18f;
+        } else {
+            tickI.w = 0f;
+            if (zone == TOP && topSel == 6) topSel = 0;
+        }
         // 常用列：焦點那一張要整張在畫面裡
         if (zone == DOCK && dockSel < dock.size() && !dockFree) {
             float fx = DOCK_X + dockSel * DOCK_PITCH;
@@ -1778,6 +1803,8 @@ final class Launcher {
         // 玻璃
         float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f) * (1f - smooth(fullS.x));
         place(clockG, clockI, 28f, home * clockI.fa);
+        place(tickG, tickI, 15f, tickI.w > 0f ? home * tickI.fa : 0f);
+        tickG.haze = 0.04f;
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
@@ -1839,7 +1866,7 @@ final class Launcher {
             }
         }
         // 新聞頁開著才抓；有新的一批就重畫
-        if (full == newsScreen && news != null) {
+        if ((full == newsScreen || conf.newsBar) && news != null) {
             news.mask = conf.newsMask;
             news.touch();
             if (news.seq != newsSeq) {
@@ -2297,7 +2324,39 @@ final class Launcher {
         }
     }
 
+    /** 新聞輪播：每 TICK_SEC 秒換下一則；換的時候先淡出再換字。沒開或還沒抓到就整列不見。 */
+    private void tickStep(float dt) {
+        News.Item[] a = conf.newsBar && news != null ? news.items : null;
+        if (a == null || a.length == 0) {
+            tickCur = null;
+            tickA = 0f;
+            return;
+        }
+        tickT += dt;
+        boolean swap = tickCur == null || tickT >= TICK_SEC;
+        if (swap && (tickCur == null || tickA <= 0f)) {
+            if (tickCur != null) tickN++;
+            tickCur = a[tickN % a.length];
+            News.Src s = News.SRC[tickCur.src];
+            tickSrc.set(s.country + "・" + s.name);
+            tickTitle.maxW = 640f;
+            tickTitle.set(tickCur.title);
+            tickTitle.dirty = true;
+            tickT = 0f;
+            swap = false;
+        }
+        boolean focused = zone == TOP && topSel == 6;         // 選在上面時不換，免得按下去是另一則
+        if (focused) tickT = Math.min(tickT, TICK_SEC - 1f);
+        tickA = Math.max(0f, Math.min(1f, tickA + (swap && !focused ? -dt : dt) / TICK_FADE));
+    }
+
     private void drawHome(float al) {
+        if (tickI.w > 0f) {
+            r.glass(tickG);
+            float ty = tickI.cy(), ta = al * tickA;
+            text(tickSrc, tickI.x + 18f, ty - tickSrc.h * 0.5f + 1f, ta * 0.6f);
+            text(tickTitle, tickI.x + 18f + tickSrc.w + 12f, ty - tickTitle.h * 0.5f, ta * 0.92f);
+        }
         // 時鐘
         r.glass(clockG);
         float ox = clockI.cx() - clockI.w * 0.5f, oy = clockI.cy() - clockI.h * 0.5f;

@@ -506,6 +506,7 @@ final class Pages {
             };
             // 顏色
             toggle(p, "自動色彩", "背景顏色跟著焦點上的 App", () -> conf.follow, () -> conf.follow = !conf.follow);
+            toggle(p, "主畫面新聞輪播", "時鐘下方一行標題，每 8 秒換一則；按確定進新聞頁", () -> conf.newsBar, () -> conf.newsBar = !conf.newsBar);
             p.nav("背景顏色", conf.follow ? "選了就固定用這個顏色（自動色彩會關掉）" : "色盤：色相與鮮豔度", () -> {
                 final boolean was = conf.follow;
                 final float h0 = conf.hue, s0 = conf.sat;
