@@ -56,7 +56,8 @@ final class Geek {
     volatile String city = "taipei";
     private final Feeds feeds = new Feeds();
     private final Finance fin = new Finance();
-    private final Life life = new Life();
+    /** 生活資料（和設定裡的災防假頁共用同一份，Launcher 給的）。 */
+    volatile Life life = new Life();
     /** 藝文資料（和藝文頁共用同一份，Launcher 給的）。 */
     volatile Arts arts;
     /** 輪播排了哪些模式（第 m 個位元）：這些的資料先抓著，輪到時不用從「讀取中」開始。 */
@@ -670,34 +671,21 @@ final class Geek {
     private void paintLife() {
         final Life lf = life;
         long tick = System.currentTimeMillis() / PAGE_MS;
-        String[][] offs = lf.offs;
-        boolean off = offs != null && offs.length > 0;
-        // 先把每張卡要寫的字準備好、量出想要的寬度，再照比例分配整列
-        // 停班停課：設定的縣市排第一
-        ArrayList<String> ol = new ArrayList<>();
-        int mine = -1;
-        if (off) {
-            String home = Weather.NAMES[Weather.index(city)];
-            for (String[] o : offs) {
-                boolean me = o[0].replace('台', '臺').equals(home);
-                if (me) {
-                    ol.add(0, o[0] + "：" + o[1]);
-                    mine = 0;
-                } else ol.add(o[0] + "：" + o[1]);
-            }
-        }
+        // 災防假：有任何縣市宣布才多這一張，排最前面；設定的縣市固定在第一行
+        Leave.Row[] lv = lf.leave;
+        ArrayList<String> ol = lv == null ? null : Leave.lines(lv, Weather.NAMES[Weather.index(city)]);
+        boolean off = ol != null && ol.size() > 1;
+        String flag = off ? ol.remove(0) : "0";
+        int mine = "0".equals(flag) ? -1 : 0;
+        final int mineCol = "2".equals(flag) ? GOLD : WHITE;
         float[] oil = lf.oil;
         Life.Invoice[] inv = lf.invoices;
         Life.Invoice iv = inv == null ? null : inv[(int) (tick % inv.length)];
         Life.Crop[] cr = lf.crops;
         int n = 0;
-        final int cOff = off ? n++ : -1, cOil = n++, cPow = n++, cInv = n++, cCrop = n++;
+        // 有災防假時讓出蔬果那一張：五張擠在一列，發票號碼會被截掉
+        final int cOff = off ? n++ : -1, cOil = n++, cPow = n++, cInv = n++, cCrop = off ? -1 : n++;
         float[] want = new float[n];
-        if (off) {
-            float m = 150f;
-            for (String s1 : ol) m = Math.max(m, mw(s1, 10.5f, 0) + 20f);
-            want[cOff] = clamp(m, 150f, 250f);
-        }
         want[cOil] = oil == null ? 130f : 10f + mw(f1(oil[1]), 20f, 2) + 2f + mw("元", 10f, 0) + 16f + mw("柴油 " + f1(oil[3]), 9.5f, 0) + 10f;
         want[cOil] = Math.max(want[cOil], 10f + mw("油價", 11f, 1) + 10f + mw("中油・" + lf.oilDate + " 起", 9f, 0) + 10f);
         String powSub = "", powLine = "";
@@ -711,6 +699,7 @@ final class Geek {
         want[cInv] = iv == null ? 140f : Math.max(10f + invLab + mw(join(iv.first), 10.5f, 1) + 10f, 10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term, 9f, 0) + 10f);
         // 蔬果：一欄三樣；整列還有空間就排兩欄
         float nameW = 0f, priceW = 0f, dMax = 0f;
+        if (cCrop < 0) cr = null;
         if (cr != null) for (Life.Crop c1 : cr) {
             nameW = Math.max(nameW, mw(c1.name, 9.5f, 0));
             priceW = Math.max(priceW, mw(f1(c1.price), 9.5f, 1));
@@ -721,19 +710,36 @@ final class Geek {
         float used = GAP * (n - 1);
         for (int i = 0; i < n; i++) if (i != cCrop) used += want[i];
         int cols = cr == null ? 1 : W - used >= 20f + colW * 2f + 16f ? 2 : 1;
-        want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("蔬果批發", 11f, 1) + 12f + mw("台北一・" + lf.cropDate, 9f, 0) + 10f);
+        if (cCrop >= 0) want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("蔬果批發", 11f, 1) + 12f + mw("台北一・" + lf.cropDate, 9f, 0) + 10f);
+        if (off) {                 // 災防假拿其他卡片排完剩下的寬度（其他卡片的數字不能被擠掉），最多 300
+            float m = 170f, others = GAP * (n - 1);
+            for (String s1 : ol) m = Math.max(m, mw(s1, 10f, 0) + 20f);
+            for (int i = 0; i < n; i++) if (i != cOff) others += want[i];
+            want[cOff] = clamp(Math.min(m, W - others), 170f, 300f);
+        }
         Bitmap b = begin(want, n);
 
         if (off) {
             int i = cOff;
-            t("停班停課", cx[i] + 10f, 5f, 11f, 1, GOLD, Paint.Align.LEFT, 0f);
-            t(ol.size() > 2 ? "共 " + ol.size() + " 個縣市" : "人事行政總處", cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
-            // 第一行固定是設定的縣市（有的話），其餘的每 5 秒換
-            int fixed = mine == 0 ? 1 : 0, rest = ol.size() - fixed, rows = 2 - fixed;
-            if (fixed == 1) t(ol.get(0), cx[i] + 10f, 22f, 10.5f, 0, GOLD, Paint.Align.LEFT, cw[i] - 20f);
+            t("災防假", cx[i] + 10f, 5f, 11f, 1, GOLD, Paint.Align.LEFT, 0f);
+            t("人事行政總處" + (lf.leaveAt.isEmpty() ? "" : "・" + lf.leaveAt + " 更新"), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("災防假", 11f, 1));
+            // 一共三行：設定的縣市固定在最上面（太長就折成兩行），剩下的行每 5 秒換其他縣市
+            TP.setTypeface(faces[0]);
+            TP.setTextSize(10f * s);
+            final float maxW = (cw[i] - 20f) * s;
+            int row = 0;
+            if (mine == 0) {
+                String h = ol.get(0);
+                int k = Math.max(1, TP.breakText(h, true, maxW, null));
+                boolean two = k < h.length();
+                t(two ? h.substring(0, k) : h, cx[i] + 10f, 20.5f, 10f, 0, mineCol, Paint.Align.LEFT, 0f);
+                if (two) t(h.substring(k), cx[i] + 10f, 33f, 10f, 0, mineCol, Paint.Align.LEFT, cw[i] - 20f);
+                row = two ? 2 : 1;
+            }
+            int fixed = mine == 0 ? 1 : 0, rest = ol.size() - fixed, rows = 3 - row;
             for (int k = 0; k < rows && k < rest; k++) {
-                int q = fixed + (int) ((tick * rows + k) % rest);
-                t(ol.get(q), cx[i] + 10f, 22f + (fixed + k) * 15f, 10.5f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
+                int q = fixed + (int) ((rest <= rows ? k : tick * rows + k) % rest);
+                t(ol.get(q), cx[i] + 10f, 20.5f + (row + k) * 12.5f, 10f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
             }
         }
         // 油價：大字是 95，右邊三行是 92、98、柴油
@@ -744,7 +750,7 @@ final class Geek {
                 line(wait(lf.oilTried), i, FAINT, 0f);
             } else {
                 head(cx[i], cw[i], "油價", "中油・" + lf.oilDate + " 起", f1(oil[1]), "元", false);
-                line("95 無鉛・每公升", i, FAINT, mw("柴油 " + f1(oil[3]), 9.5f, 0) + 6f);
+                line("95 無鉛／公升", i, FAINT, mw("柴油 " + f1(oil[3]), 9.5f, 0) + 6f);
                 String[] nm = {"92", "98", "柴油"};
                 float[] v = {oil[0], oil[2], oil[3]};
                 for (int k = 0; k < 3; k++) {
@@ -793,7 +799,7 @@ final class Geek {
             }
         }
         // 蔬果批發
-        {
+        if (cCrop >= 0) {
             int i = cCrop;
             t("蔬果批發", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
             if (cr == null) {

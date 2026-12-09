@@ -248,6 +248,7 @@ final class Launcher {
     private final float[] barX = new float[Geek.MAXC], barW = new float[Geek.MAXC];
     private boolean barMaskDirty;
     final Arts arts = new Arts();
+    final Life life = new Life();
     private float barA, carT;
 
     /** 資訊列現在該顯示哪個模式（0＝不顯示）。輪播模式下每隔幾秒換下一個。 */
@@ -1848,6 +1849,7 @@ final class Launcher {
             if (conf.mode == Conf.CAROUSEL) for (int cm : conf.carList) warm |= 1 << cm;
             geek.warm = warm;
             geek.arts = arts;
+            geek.life = life;
             if (geek.mode != want) {
                 geek.mode = want;
                 geek.poke();

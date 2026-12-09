@@ -35,6 +35,13 @@ final class Pages {
             // 資訊
             p.nav("天氣", null, () -> ui.openFull(ui.wxScreen)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
             p.nav("月曆與農民曆", null, () -> ui.openFull(ui.calScreen)).val = () -> ui.alm.date;
+            p.nav("災防假", "天然災害停止上班上課（行政院人事行政總處）；以各縣市政府宣布為準", () -> ui.open(leave())).val = () -> {
+                ui.life.touch();
+                Leave.Row[] lv = ui.life.leave;
+                if (lv == null) return "讀取中";
+                java.util.ArrayList<String> ls = Leave.lines(lv, Weather.NAMES[Weather.index(conf.city)]);
+                return ls == null ? "目前沒有" : "有縣市宣布";
+            };
             p.nav("藝文與活動", "展覽、演出、節慶活動、院線票房（依地點由近到遠）", () -> ui.openFull(ui.artsScreen));
             Launcher.Row qk = p.add("地震資訊", "地震時時鐘換成實測震度與氣象署報告（依地點）／TREM 為非官方資訊，以中央氣象署發布為準");
             qk.val = () -> Conf.QUAKES[conf.quake];
@@ -106,6 +113,29 @@ final class Pages {
         return 0;       // 2 秒
     }
 
+    /** 災防假：每個縣市一列，內容是公告頁的原文（不縮寫）；設定的縣市排第一。 */
+    private Launcher.Page leave() {
+        return new Launcher.Page("災防假", "天然災害停止上班上課。各縣市隨時可能更改，以各縣市政府宣布為準", p -> {
+            ui.life.touch();
+            Leave.Row[] lv = ui.life.leave;
+            String home = Weather.NAMES[Weather.index(conf.city)];
+            if (lv == null) {
+                p.add("讀取中…", "資料來自行政院人事行政總處的公告頁");
+                return;
+            }
+            p.add(lv.length == 0 ? "目前沒有停班停課訊息" : "公告頁更新時間", "行政院人事行政總處").val = () -> ui.life.leaveAt;
+            for (int pass = 0; pass < 2; pass++) {
+                for (Leave.Row r : lv) {
+                    if (r.city.replace('台', '臺').equals(home) != (pass == 0)) continue;
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < r.text.size(); i++)
+                        sb.append(sb.length() > 0 ? "　" : "").append(r.area.get(i).isEmpty() ? "" : r.area.get(i) + "：").append(r.text.get(i));
+                    p.add(r.city + (pass == 0 ? "（你的地點）" : ""), sb.toString());
+                }
+            }
+        });
+    }
+
     private static final Conf.Def CAR = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "10 秒", "20 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
     private static final int[] CAR_SEC = {2, 3, 5, 10, 20, 30, 60, 120, 300};
 
@@ -169,7 +199,7 @@ final class Pages {
     }
 
     private static final String[] THEME_HINT = {"CPU、GPU、記憶體、網路、系統", "加權、台指期、匯率與美股、開收盤、加密貨幣", "降雨、紫外線、日出日落、體感、特報",
-            "油價、用電、統一發票、蔬果批發；有停班停課時多一張", "展覽、演出、節慶活動、院線票房"};
+            "油價、用電、統一發票、蔬果批發；有縣市宣布災防假時多一張", "展覽、演出、節慶活動、院線票房"};
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
@@ -476,7 +506,7 @@ final class Pages {
                 : "appearance".equals(name) ? appearance() : "minimalpage".equals(name) ? minimal() : "texture".equals(name) ? texture()
                 : "frame".equals(name) ? frame() : "glass".equals(name) ? glass(Conf.SIDE) : "sources".equals(name) ? sources() : "sourcepick".equals(name) ? sourcePick() : "clock".equals(name) ? clock()
                 : "keys".equals(name) ? keys() : "grant".equals(name) ? grant() : "perf".equals(name) ? perf() : "bindings".equals(name) ? bindings()
-                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
+                : "newspage".equals(name) ? news() : "carousel".equals(name) ? carousel() : "leave".equals(name) ? leave() : "newsen".equals(name) ? newsSources("英文來源", 1) : "choose".equals(name) ? choose(android.view.KeyEvent.KEYCODE_PROG_RED, false) : root();
     }
 
     /** 進階：不常用、偏技術的項目。 */
@@ -567,7 +597,7 @@ final class Pages {
                             + "美股與匯率：Yahoo Finance。\n\n"
                             + "行情可能延遲或中斷，僅供參考，不構成投資建議。\n\n"
                             + "生活通：油價來自台灣中油的牌價；用電來自台灣電力公司的今日電力資訊；統一發票中獎號碼來自財政部；"
-                            + "蔬果批發行情來自農業部（台北第一果菜批發市場）；停班停課來自行政院人事行政總處的公告，以各縣市政府宣布為準。\n\n"
+                            + "蔬果批發行情來自農業部（台北第一果菜批發市場）；災防假（天然災害停止上班上課）來自行政院人事行政總處的公告頁，各縣市隨時可能更改，以各縣市政府宣布為準。\n\n"
                             + "藝文咖與藝文頁：展覽、演出來自文化部藝文活動開放資料；節慶與地方活動來自交通部觀光署；"
                             + "院線票房來自國家電影及視聽文化中心（統計到上週日）。活動內容以主辦單位公告為準。")));
         });

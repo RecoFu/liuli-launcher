@@ -36,6 +36,16 @@ public class MainActivity extends Activity {
         }
     };
 
+    private static String readText(java.io.File f) throws java.io.IOException {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -136,6 +146,14 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> glView.setLayoutParams(new FrameLayout.LayoutParams(in.getIntExtra("vw", -1), in.getIntExtra("vh", -1), android.view.Gravity.CENTER)));
             }
             if (in.hasExtra("nodiv")) renderer.dbgNoDiv = in.getIntExtra("nodiv", 0) != 0;
+            if (in.hasExtra("fakeleave")) {        // 除錯：災防假改讀 App 自己外部資料夾裡的 leave.html（以前颱風天的公告頁）
+                try {
+                    java.io.File f = new java.io.File(getExternalFilesDir(null), "leave.html");
+                    Life.fakeLeave = in.getIntExtra("fakeleave", 0) == 0 ? null : readText(f);
+                } catch (Throwable e) {
+                    android.util.Log.w("SnellGlass", "fakeleave " + e);
+                }
+            }
             if (in.hasExtra("mode")) conf.mode = Math.max(0, Math.min(Conf.MODES.length - 1, in.getIntExtra("mode", 0)));   // 除錯：主畫面模式
             if (in.hasExtra("updcheck")) Updater.debugCheck(this);   // 除錯：軟體更新只檢查與下載
             if (in.hasExtra("bind")) {     // 除錯：直接寫一條按鍵規則「鍵碼:short|long:動作」（動作留空＝刪除）
@@ -175,7 +193,7 @@ public class MainActivity extends Activity {
                 ui.artsScreen.cat = Math.max(0, Math.min(3, in.getIntExtra("cat", 0)));
             } else if ("about".equals(what) || "advanced".equals(what) || "licenses".equals(what) || "appearance".equals(what) || "minimalpage".equals(what)
                     || "texture".equals(what) || "frame".equals(what) || "glass".equals(what) || "clock".equals(what) || "keys".equals(what)
-                    || "newspage".equals(what) || "newsen".equals(what) || "carousel".equals(what) || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
+                    || "newspage".equals(what) || "newsen".equals(what) || "carousel".equals(what) || "leave".equals(what) || "sourcepick".equals(what) || "grant".equals(what) || "perf".equals(what) || "bindings".equals(what) || "choose".equals(what)) {
                 ui.closePanel();
                 ui.open(ui.pages.byName(what));
             } else if ("minimal".equals(what)) {

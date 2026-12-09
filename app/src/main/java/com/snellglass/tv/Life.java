@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 /**
  * 生活通資訊列的資料，全部是政府或公營事業公開、不用金鑰的來源，由電視直接連：
  * 油價（台灣中油牌價）、用電（台電今日電力資訊）、統一發票中獎號碼（財政部 RSS）、
- * 蔬果批發行情（農業部，台北一市場）、天然災害停班停課（行政院人事行政總處的公告頁）。
+ * 蔬果批發行情（農業部，台北一市場）、災防假（天然災害停止上班上課，行政院人事行政總處的公告頁，解析在 Leave）。
  * 有人在看生活通（或輪播有排到它）才抓；抓不到就留著舊的。只顯示公告的數字，不做預測。
  */
 final class Life {
@@ -56,8 +56,12 @@ final class Life {
     volatile String cropDate = "";
     volatile boolean cropTried;
 
-    /** 停班停課：每筆 {縣市, 內容}；長度 0＝目前沒有；null＝還沒抓到。 */
-    volatile String[][] offs;
+    /** 災防假（天然災害停止上班上課）：每個縣市一筆；長度 0＝公告頁上沒有任何狀況；null＝還沒抓到。 */
+    volatile Leave.Row[] leave;
+    /** 公告頁自己寫的更新時間（「12/9 21:10」）：各縣市隨時會改，畫面上要帶著。 */
+    volatile String leaveAt = "";
+    /** 除錯：不連線，改用這份網頁原始碼（拿以前颱風天的公告頁看版面）。 */
+    static volatile String fakeLeave;
 
     private long oilAt, powerAt, invAt, cropAt, offAt;
     private Thread thread;
@@ -81,10 +85,13 @@ final class Life {
                 Thread.sleep(1500);
                 if (SystemClock.uptimeMillis() - touched > 5000) continue;
                 long now = SystemClock.elapsedRealtime();
-                if (due(offAt, now, offs != null, 10 * 60_000L)) {
+                if (due(offAt, now, leave != null, 5 * 60_000L)) {       // 宣布之後到隔天早上都可能再改：每 5 分鐘看一次
                     offAt = now;
                     try {
-                        offs = parseOff(Feeds.get("https://www.dgpa.gov.tw/typh/daily/nds.html"));
+                        String fk = fakeLeave, html = fk != null ? fk : Feeds.get("https://www.dgpa.gov.tw/typh/daily/nds.html");
+                        Leave.Row[] rows = Leave.parse(html);
+                        leaveAt = Leave.updated(html);
+                        leave = rows;
                     } catch (Throwable ignored) {
                     }
                     seq++;
@@ -135,24 +142,6 @@ final class Life {
 
     private static String strip(String s) {
         return s.replaceAll("(?s)<[^>]*>", " ").replace("&nbsp;", " ").replaceAll("\\s+", " ").trim();
-    }
-
-    /** 人事總處的公告頁是一張表：每列「縣市｜是否停止上班上課情形」；沒有任何縣市宣布時表裡只有一句說明。 */
-    static String[][] parseOff(String html) {
-        ArrayList<String[]> out = new ArrayList<>();
-        int a = html.indexOf("Table_Body\">");
-        if (a < 0) a = html.indexOf("<TBODY");
-        int e = a < 0 ? -1 : html.indexOf("</TABLE>", a);
-        if (a < 0) throw new IllegalStateException("no table");
-        String body = e < 0 ? html.substring(a) : html.substring(a, e);
-        Matcher m = Pattern.compile("(?is)<TR[^>]*>(.*?)</TR>").matcher(body);
-        while (m.find()) {
-            Matcher td = Pattern.compile("(?is)<TD[^>]*>(.*?)</TD>").matcher(m.group(1));
-            String city = td.find() ? strip(td.group(1)) : "", what = td.find() ? strip(td.group(1)) : "";
-            if (city.isEmpty() || what.isEmpty() || city.length() > 8) continue;       // 只有一格的那一列是「無停班停課訊息」之類的說明
-            out.add(new String[]{city, what});
-        }
-        return out.toArray(new String[0][]);
     }
 
     private void power(String json) throws Exception {
