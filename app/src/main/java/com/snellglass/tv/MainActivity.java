@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
         glView.setZOrderOnTop(true);
         glView.setRenderer(renderer);
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        renderer.bootText = "琉璃 Launcher " + version() + " 載入中…";
         root.addView(glView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION

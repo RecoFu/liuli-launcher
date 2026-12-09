@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/candy999/liuli-launcher/releases/latest">下載最新版</a> ·
-  <a href="docs/releases/v2.1.1.md">2.1.1 版本說明</a> ·
+  <a href="docs/releases/v2.1.2.md">2.1.2 版本說明</a> ·
   <a href="LICENSE">MIT 授權</a>
 </p>
 

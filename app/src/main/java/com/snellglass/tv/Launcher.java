@@ -1255,6 +1255,12 @@ final class Launcher {
             focusChanged(1, 0);
             return;
         }
+        // 天氣按右：到設定（齒輪）。照位置找會先碰到比較近的網路鈕
+        if (zone == TOP && cur == weatherI && dx > 0 && topItems[3].w > 0f) {
+            topSel = 3;
+            focusChanged(1, 0);
+            return;
+        }
         // 常用列按上：有訊號源就先到訊號源那一排最近的一顆（天氣正下方的那個除外，它往上回天氣）。
         // 照距離找的話，新聞整行字都算寬度，中間幾個 App 會直接跳過訊號源
         if (zone == DOCK && dy < 0 && dx == 0 && !sources.isEmpty() && cur.cx() < weatherI.x) {

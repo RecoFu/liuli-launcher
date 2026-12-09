@@ -160,8 +160,101 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
     // ---------------------------------------------------------------- setup
 
+    // 冷啟動：編譯著色器、建貼圖要一兩秒，這段時間畫面全黑，看起來像電視關了。
+    // 所以圖層一建好只做最少的事，先畫一格「載入中」送出去，下一格才做真正的初始化。
+    /** 右下角那行字（MainActivity 設好）。 */
+    volatile String bootText = "";
+    private boolean booting;
+    private int bootFrames, bootProg, bootTex, bootW, bootH;
+
     @Override
     public void onSurfaceCreated(GL10 unused, EGLConfig config) {
+        booting = true;
+        bootFrames = 0;
+        try {
+            int vs = GLES20.glCreateShader(GLES20.GL_VERTEX_SHADER), fs = GLES20.glCreateShader(GLES20.GL_FRAGMENT_SHADER);
+            GLES20.glShaderSource(vs, "attribute vec2 aPos;attribute vec2 aUv;varying vec2 vUv;void main(){vUv=aUv;gl_Position=vec4(aPos,0.0,1.0);}");
+            GLES20.glShaderSource(fs, "precision mediump float;varying vec2 vUv;uniform sampler2D uTex;void main(){gl_FragColor=texture2D(uTex,vUv);}");
+            GLES20.glCompileShader(vs);
+            GLES20.glCompileShader(fs);
+            bootProg = GLES20.glCreateProgram();
+            GLES20.glAttachShader(bootProg, vs);
+            GLES20.glAttachShader(bootProg, fs);
+            GLES20.glBindAttribLocation(bootProg, 0, "aPos");
+            GLES20.glBindAttribLocation(bootProg, 1, "aUv");
+            GLES20.glLinkProgram(bootProg);
+            GLES20.glDeleteShader(vs);
+            GLES20.glDeleteShader(fs);
+            bootTex = 0;
+        } catch (Throwable e) {
+            bootProg = 0;
+        }
+    }
+
+    /** 黑底＋右下角一行小字。 */
+    private void bootFrame() {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, W, H);
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+        GLES20.glClearColor(0f, 0f, 0f, 1f);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        if (bootProg == 0 || W <= 0 || H <= 0 || bootText.isEmpty()) return;
+        try {
+            if (bootTex == 0) {
+                android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                pt.setTextSize(H / 54f);
+                pt.setColor(0xB3FFFFFF);
+                android.graphics.Paint.FontMetrics fm = pt.getFontMetrics();
+                bootW = (int) Math.ceil(pt.measureText(bootText)) + 2;
+                bootH = (int) Math.ceil(fm.descent - fm.ascent) + 2;
+                android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(bootW, bootH, android.graphics.Bitmap.Config.ARGB_8888);
+                new android.graphics.Canvas(bm).drawText(bootText, 1f, 1f - fm.ascent, pt);
+                int[] id = new int[1];
+                GLES20.glGenTextures(1, id, 0);
+                bootTex = id[0];
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bootTex);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+                android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bm, 0);
+                bm.recycle();
+            }
+            float x1 = 1f - 2f * (W / 40f) / W, x0 = x1 - 2f * bootW / W, y0 = -1f + 2f * (H / 30f) / H, y1 = y0 + 2f * bootH / H;
+            float[] v = {x0, y0, 0f, 1f, x1, y0, 1f, 1f, x0, y1, 0f, 0f, x1, y1, 1f, 0f};
+            java.nio.FloatBuffer fb = java.nio.ByteBuffer.allocateDirect(64).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            fb.put(v);
+            GLES20.glUseProgram(bootProg);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bootTex);
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(bootProg, "uTex"), 0);
+            fb.position(0);
+            GLES20.glEnableVertexAttribArray(0);
+            GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 16, fb);
+            fb.position(2);
+            GLES20.glEnableVertexAttribArray(1);
+            GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 16, fb);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            GLES20.glDisableVertexAttribArray(0);
+            GLES20.glDisableVertexAttribArray(1);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void bootDone() {
+        booting = false;
+        if (bootTex != 0) GLES20.glDeleteTextures(1, new int[]{bootTex}, 0);
+        if (bootProg != 0) GLES20.glDeleteProgram(bootProg);
+        bootTex = bootProg = 0;
+        GLES20.glDisable(GLES20.GL_BLEND);
+        setup();
+        resize(W, H);
+    }
+
+    private void setup() {
         epoch++;
         gpu = GLES20.glGetString(GLES20.GL_RENDERER);
         String quadVert = asset("quad.vert");
@@ -237,6 +330,12 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
     public void onSurfaceChanged(GL10 unused, int width, int height) {
         W = width;
         H = height;
+        if (!booting) resize(width, height);
+    }
+
+    private void resize(int width, int height) {
+        W = width;
+        H = height;
         if (W * 9 >= H * 16) { UH = H; UW = Math.round(H * 16f / 9f); } else { UW = W; UH = Math.round(W * 9f / 16f); }
         OX = (W - UW) / 2;
         OY = (H - UH) / 2;
@@ -254,6 +353,13 @@ final class GlassRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onDrawFrame(GL10 unused) {
+        if (booting) {
+            if (bootFrames++ < 2) {          // 畫兩格（前後兩個緩衝區都有字）再開始初始化
+                bootFrame();
+                return;
+            }
+            bootDone();
+        }
         long now = System.nanoTime();
         float dt = lastNs == 0 ? 0.016f : Math.min((now - lastNs) / 1e9f, 0.1f);
         if (traceI < traceN) dt = 1f / 60f;          // 逐格截圖時每格固定走 1/60 秒（截圖本身很慢）
