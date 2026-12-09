@@ -740,7 +740,7 @@ final class Launcher {
         if (full != null && fullS.to > 0.5f) {
             if (!down) return;
             if (code == KeyEvent.KEYCODE_BACK) {
-                if (repeat == 0) closeFull();
+                if (repeat == 0 && !full.back()) closeFull();
             } else if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
                 if (repeat == 0) full.ok();
             } else {
@@ -1033,7 +1033,7 @@ final class Launcher {
         if (full != null) {
             if (what >= 2) full.wheel(what == 2 ? -1 : 1);
             else if (what == 1 && fullS.to > 0.5f) {
-                if (x >= BK_X - 14f && x <= BK_X + BK_W + 14f && y >= BK_Y - 14f && y <= BK_Y + BK_H + 14f) closeFull();     // 右上角的「返回」
+                if (x >= BK_X - 14f && x <= BK_X + BK_W + 14f && y >= BK_Y - 14f && y <= BK_Y + BK_H + 14f) { if (!full.back()) closeFull(); }     // 右上角的「返回」
                 else full.tap(this, x, y);
             }
             return;

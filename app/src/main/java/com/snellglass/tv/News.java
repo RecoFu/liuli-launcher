@@ -111,13 +111,12 @@ final class News {
         final String by;
         /** 標題最前面「【錯誤】」這種標記（查核單位的判定、媒體自己的欄目名），拿掉括號；沒有就是 ""。 */
         final String tag;
+        /** RSS 裡附的內文或摘要（純文字、段落用換行分開）；沒附就是 ""。只有 RSS 給的這些，不另外去抓網頁。 */
+        final String text;
 
-        Item(int src, String title, String link, String img, long time, String by) {
-            this(src, title, link, img, time, by, "");
-        }
-
-        Item(int src, String title, String link, String img, long time, String by, String tag) {
+        Item(int src, String title, String link, String img, long time, String by, String tag, String text) {
             this.tag = tag;
+            this.text = text == null ? "" : text;
             this.src = src;
             this.title = title;
             this.link = link;
@@ -247,7 +246,7 @@ final class News {
                     when = Long.parseLong(o.optString("updated_at", "0"));
                 } catch (Exception ignored) {
                 }
-                if (!title.isEmpty()) out.add(new Item(src, title, url.startsWith("/") ? "https://www3.nhk.or.jp" + url : url, im, when, ""));
+                if (!title.isEmpty()) out.add(new Item(src, title, url.startsWith("/") ? "https://www3.nhk.or.jp" + url : url, im, when, "", "", o.optString("description").trim()));
             }
             return out.toArray(new Item[0]);
         }
@@ -289,7 +288,7 @@ final class News {
             if (date.isEmpty()) date = tag(it, "dc:date");
             if (date.isEmpty()) date = tag(it, "updated");
             if (date.isEmpty()) date = tag(it, "published");
-            out.add(new Item(src, title, link, image(it).replace("/s72-c/", "/s640/"), when(clean(date)), author(src, it), mark));       // Blogger（MyGoPen）給的是 72 像素小圖，換成大的
+            out.add(new Item(src, title, link, image(it).replace("/s72-c/", "/s640/"), when(clean(date)), author(src, it), mark, body(src, it, title)));       // Blogger（MyGoPen）給的是 72 像素小圖，換成大的
         }
         return out.toArray(new Item[0]);
     }
@@ -308,6 +307,29 @@ final class News {
             if (u.startsWith("https://") || u.startsWith("http://")) return u;
         }
         return "";
+    }
+
+    /** RSS 附的內文：content:encoded／description／summary／content，去掉 HTML 標籤，段落留換行；最多 3000 字。 */
+    private static String body(int src, String it, String title) {
+        String raw = tag(it, "content:encoded");
+        if (raw.isEmpty()) raw = tag(it, "description");
+        if (raw.isEmpty()) raw = tag(it, "summary");
+        if (raw.isEmpty()) raw = tag(it, "content");
+        if (raw.isEmpty()) return "";
+        String t = clean(raw);                              // 拆 CDATA、把 &lt;p&gt; 還原成標籤
+        t = t.replaceAll("(?is)<(script|style|figure|figcaption|iframe)[^>]*>.*?</\\1>", " ");
+        t = t.replaceAll("(?i)<br\\s*/?>|</p>|</div>|</li>|</h[1-6]>|</blockquote>", "\n");
+        t = t.replaceAll("<[^>]{0,2000}>", "");
+        StringBuilder sb = new StringBuilder();
+        for (String ln : t.split("\n")) {
+            ln = clean(ln);
+            if (ln.isEmpty() || ln.equals(title)) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(ln);
+            if (sb.length() > 3000) break;
+        }
+        String out = sb.length() > 3000 ? sb.substring(0, 3000) + "…" : sb.toString();
+        return SRC[src].simp && s2t ? Zh.s2t(out) : out;
     }
 
     /** 「Wed, 09 Dec 2026 17:08:58 +0800」或「2026-12-09T17:00:53+08:00」→ 毫秒；看不懂回傳 0。 */

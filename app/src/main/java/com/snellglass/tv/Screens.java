@@ -79,6 +79,11 @@ final class Screens {
         void ok() {
         }
 
+        /** 返回鍵：true＝這一頁自己處理了（例如從內文退回列表），不要關掉整頁。 */
+        boolean back() {
+            return false;
+        }
+
         /** 滾輪：dir −1 往上、+1 往下。 */
         void wheel(int dir) {
             move(0, dir);
@@ -746,9 +751,9 @@ final class Screens {
     // ------------------------------------------------------------------ 新聞
 
     /**
-     * 各國公共媒體的標題。操作像遊戲機的橫向選單：最上面一排是來源（左右換），下面是那一家的新聞（上下換）；
-     * 選到的那一則固定在中間、字放大，並顯示配圖、時間作者和原文 QR code，前後幾則縮成一行排在它上下。
-     * 每家先載 6 則，往下按到底再載 6 則。標題照原樣顯示，只標來源，不改寫、不摘要。
+     * 各國公共媒體的標題。最上面一排是來源（左右換）；左邊是那一家的標題列表（上下選，選取框會跟著滑過去），
+     * 右邊是選到那一則的預覽：配圖、大標題、時間作者、RSS 附的摘要和原文 QR code。按確定進內文（只顯示 RSS 給的文字）。
+     * 每家先載 6 則，往下按到底再載 6 則。內容照原樣顯示，只標來源，不改寫、不摘要。
      */
     static final class NewsScreen extends Full {
         int src, item;
@@ -757,24 +762,28 @@ final class Screens {
         private final int[] cnt = new int[News.SRC.length], pos = new int[News.SRC.length];      // 每家有幾則、上次看到第幾則（都用 News.SRC 的索引）
         private News news;
         private boolean loading;             // 剛要了「再多 6 則」，還沒回來
-        private int loadFrom;
-        private static final float X = 70f, W = 830f, AX = 200f, QR = 128f;
-        private static final float SEL_Y = 176f, SEL_H = 218f, UP1 = 144f, UP2 = 116f, DN = 406f, ROW = 27f;
-        private static final int BELOW = 3;
+        private int loadFrom, top;           // top＝列表最上面那一列是第幾則
+        private boolean reading;             // 正在看內文
+        private int page;
+        private volatile int pages = 1;      // 內文有幾頁（背景畫的時候算出來）
+        private static final float AX = 200f;
+        private static final float LX = 56f, LW = 468f, LY = 114f, RH = 54f;      // 左邊列表
+        private static final int VIS = 7;
+        private static final float PX = 552f, PW = 352f, PY = 114f, PH = 388f;    // 右邊預覽
 
         private static final class Snap {
             int[] ids;                       // 訂閱中的來源（News.SRC 的索引）
             News.Item[][] lists;
-            int src, item;
-            boolean online, meta, picSlot, loading, ended;         // picSlot＝這一則有配圖（好了或還在抓），版面要留位置
+            int src, item, top, page;
+            boolean online, meta, picSlot, loading, ended, reading;         // picSlot＝這一則有配圖（好了或還在抓），版面要留位置
             android.graphics.Bitmap pic;
         }
 
         @Override
         void open(Launcher l) {
-            src = item = 0;
+            src = item = top = 0;
             java.util.Arrays.fill(pos, 0);
-            loading = false;
+            loading = reading = false;
             all();
         }
 
@@ -811,8 +820,12 @@ final class Screens {
             int g = n > 0 ? gids[src] : -1, c = g < 0 ? 0 : cnt[g];
             item = Math.max(0, Math.min(Math.max(0, c - 1), item));
             if (loading && (c > loadFrom || (g >= 0 && l.news.ended(g)))) loading = false;
+            follow();
             s.src = src;
             s.item = item;
+            s.top = top;
+            s.page = page;
+            s.reading = reading;
             s.online = l.online;
             s.loading = loading;
             s.ended = g >= 0 && l.news.ended(g);
@@ -828,30 +841,70 @@ final class Screens {
 
         @Override
         float[] detailRect() {
-            return new float[]{X - 14f, 108f, W + 28f, 406f};
+            return new float[]{PX - 8f, PY - 6f, PW + 16f, PH + 12f};
         }
 
         private int count() {
             return n > 0 && src < gids.length ? cnt[gids[src]] : 0;
         }
 
+        /** 列表跟著選取捲：選到的那一則上下各留一列看得到（到頭尾除外）。有捲動才重畫底層。 */
+        private void follow() {
+            int c = count(), t = top;
+            if (item - 1 < t) t = item - 1;
+            if (item + 1 > t + VIS - 1) t = item + 2 - VIS;
+            t = Math.max(0, Math.min(Math.max(0, c - VIS), t));
+            if (t != top) {
+                top = t;
+                dirtyBase = true;
+            }
+        }
+
         @Override
         int sels(Launcher l, float[][] o) {
-            if (count() == 0) return 0;
-            set(o[0], X - 14f, SEL_Y - 8f, W + 28f, SEL_H, 18f);
+            if (reading || count() == 0) return 0;
+            set(o[0], LX - 12f, LY + (item - top) * RH, LW + 24f, RH - 4f, 14f);
             return 1;
+        }
+
+        private void pick(int i, int dir) {
+            item = i;
+            page = 0;
+            follow();
+            kickDir = dir;
+            kickH = false;
+            dirtyDetail = true;
+            if (reading) dirtyBase = true;
         }
 
         @Override
         boolean move(int dx, int dy) {
             if (n == 0) return false;
+            if (reading) {
+                if (dy != 0) {                   // 內文：上下翻頁
+                    int p = page + dy;
+                    if (p < 0 || p >= pages) return false;
+                    page = p;
+                    dirtyBase = true;
+                    return true;
+                }
+                int ni = item + dx;              // 左右：前後則，留在內文
+                if (ni < 0 || ni >= count()) return false;
+                item = ni;
+                page = 0;
+                follow();
+                all();
+                return true;
+            }
             if (dx != 0) {
                 int ns = src + dx;
                 if (ns < 0 || ns >= n) return false;
                 pos[gids[src]] = item;
                 src = ns;
                 item = pos[gids[src]];           // 回到這一家上次看的那一則
+                top = 0;
                 loading = false;
+                follow();
                 kickDir = dx;
                 kickH = true;
                 all();
@@ -863,43 +916,52 @@ final class Screens {
                 if (c == 0 || loading || news == null || !news.more(gids[src])) return false;
                 loading = true;
                 loadFrom = c;
-                dirtyDetail = true;
+                dirtyBase = true;
                 return true;
             }
-            item = ni;
-            kickDir = dy;
-            kickH = false;
-            dirtyDetail = true;
+            pick(ni, dy);
+            return true;
+        }
+
+        @Override
+        void ok() {
+            if (reading || count() == 0) return;
+            reading = true;
+            page = 0;
+            all();
+        }
+
+        @Override
+        boolean back() {
+            if (!reading) return false;
+            reading = false;
+            all();
             return true;
         }
 
         @Override
         void tap(Launcher l, float x, float y) {
             if (n == 0) return;
+            if (reading) {                       // 內文：點上半往前翻、下半往後翻
+                move(0, y < 270f ? -1 : 1);
+                return;
+            }
             if (y < 104f) {                      // 上排：點選中的那一家左邊＝上一家、右邊＝下一家
                 if (x < AX - 16f) move(-1, 0);
                 else if (x > AX + 150f) move(1, 0);
-            } else if (y >= UP2 - 4f && y < SEL_Y - 8f) {
-                int d = y < UP1 - 2f ? -2 : -1;
-                if (item + d >= 0) move(0, d);
-                else if (item - 1 >= 0) move(0, -1);
-            } else if (y >= DN - 4f && y < DN + (BELOW + 1) * ROW) {
-                int d = 1 + (int) ((y - DN + 4f) / ROW);
-                int c = count();
-                if (item + d >= c) d = c - item;                 // 點到「載入更多」那一行
-                if (d > 1 && item + d <= c - 1) {                // 跳好幾則：一次到位
-                    item += d;
-                    kickDir = 1;
-                    kickH = false;
-                    dirtyDetail = true;
-                } else move(0, 1);
-            }
+            } else if (x >= LX - 12f && x <= LX + LW + 12f && y >= LY) {
+                int i = top + (int) ((y - LY) / RH), c = count();
+                if (i < c) {
+                    if (i == item) ok();         // 再點一次選到的那一則：看內文
+                    else pick(i, i > item ? 1 : -1);
+                } else if (i == c) move(0, c - item);       // 「載入更多」那一列
+            } else if (x >= PX) ok();
         }
 
-        // 觸控：上下拖換前後則、左右拖換來源，整塊跟著手走（跟天氣頁、農民曆同一套）
+        // 觸控：上下拖換前後則、左右拖換來源，右邊預覽跟著手走（跟天氣頁、農民曆同一套）
         @Override
         boolean slides() {
-            return true;
+            return !reading;
         }
 
         @Override
@@ -925,10 +987,32 @@ final class Screens {
 
         @Override
         boolean hsteps(float x, float y) {
-            return n > 0;
+            return n > 0 && !reading;
         }
 
-        /** 依寬度折行畫幾行字；回傳畫了幾行。最後一行放不下就加「…」；英文不從單字中間斷。 */
+        private static boolean word(char ch) {
+            return ch < 0x2E80 && (Character.isLetterOrDigit(ch) || ch == '\'' || ch == '’' || ch == '-');
+        }
+
+        /** 依寬度折成一行一行（英文不從單字中間斷；「\n」是段落）。TP 的字型、字級要先設好。 */
+        private static java.util.ArrayList<String> split(String s, float maxPx) {
+            java.util.ArrayList<String> out = new java.util.ArrayList<>();
+            for (String para : s.split("\n")) {
+                String t = para.trim();
+                while (!t.isEmpty() && out.size() < 400) {
+                    int nb = Math.max(1, TP.breakText(t, true, maxPx, null));
+                    if (nb < t.length() && word(t.charAt(nb)) && word(t.charAt(nb - 1))) {
+                        int sp = t.lastIndexOf(' ', nb);
+                        if (sp > nb / 3) nb = sp + 1;
+                    }
+                    out.add(t.substring(0, nb).trim());
+                    t = t.substring(nb).trim();
+                }
+            }
+            return out;
+        }
+
+        /** 畫幾行字（最多 maxLines，最後一行放不下加「…」）；回傳畫了幾行。 */
         private static int wrap(Canvas c, Ctx g, String s, float x, float top, float size, int face, int color, float maxW, int maxLines, float lineH) {
             float u = g.u;
             TP.setTypeface(g.faces[face]);
@@ -936,49 +1020,25 @@ final class Screens {
             TP.setColor(color);
             TP.setTextAlign(Paint.Align.LEFT);
             float asc = -TP.getFontMetrics().ascent;
+            java.util.ArrayList<String> ls = split(s, maxW * u);
             int k = 0;
-            while (!s.isEmpty() && k < maxLines) {
-                int nb = Math.max(1, TP.breakText(s, true, maxW * u, null));
-                if (nb < s.length() && word(s.charAt(nb)) && word(s.charAt(nb - 1))) {
-                    int sp = s.lastIndexOf(' ', nb);
-                    if (sp > nb / 3) nb = sp + 1;
-                }
-                String ln = s.substring(0, nb);
-                if (k == maxLines - 1 && nb < s.length()) ln = TextUtils.ellipsize(s, TP, maxW * u, TextUtils.TruncateAt.END).toString();
+            for (; k < ls.size() && k < maxLines; k++) {
+                String ln = ls.get(k);
+                if (k == maxLines - 1 && k < ls.size() - 1) ln = TextUtils.ellipsize(ln + ls.get(k + 1), TP, maxW * u, TextUtils.TruncateAt.END).toString();
                 c.drawText(ln, x * u, (top + k * lineH) * u + asc, TP);
-                s = s.substring(nb).trim();
-                k++;
             }
             return k;
         }
 
-        private static boolean word(char ch) {
-            return ch < 0x2E80 && (Character.isLetterOrDigit(ch) || ch == '\'' || ch == '’' || ch == '-');
-        }
-
-        /** 要幾行才排得完（不畫）。 */
-        private static int lines(Ctx g, String s, float size, int face, float maxW) {
-            TP.setTypeface(g.faces[face]);
-            TP.setTextSize(size * g.u);
-            int k = 0;
-            while (!s.isEmpty() && k < 9) {
-                int nb = Math.max(1, TP.breakText(s, true, maxW * g.u, null));
-                if (nb < s.length() && word(s.charAt(nb)) && word(s.charAt(nb - 1))) {
-                    int sp = s.lastIndexOf(' ', nb);
-                    if (sp > nb / 3) nb = sp + 1;
-                }
-                s = s.substring(nb).trim();
-                k++;
-            }
-            return k;
-        }
-
-        /** 發布時間：電視所在時區的「12月9日 17:08」；不是今年的加年份。 */
-        private static String stamp(long t) {
+        /** 發布時間：今天的只寫「17:08」，其他「12月9日 17:08」；不是今年的加年份。 */
+        private static String stamp(long t, boolean brief) {
             Calendar d = Calendar.getInstance(), now = Calendar.getInstance();
             d.setTimeInMillis(t);
             String m = d.get(Calendar.MINUTE) < 10 ? "0" + d.get(Calendar.MINUTE) : String.valueOf(d.get(Calendar.MINUTE));
-            return (d.get(Calendar.YEAR) != now.get(Calendar.YEAR) ? d.get(Calendar.YEAR) + "年" : "") + (d.get(Calendar.MONTH) + 1) + "月" + d.get(Calendar.DAY_OF_MONTH) + "日 " + d.get(Calendar.HOUR_OF_DAY) + ":" + m;
+            String hm = d.get(Calendar.HOUR_OF_DAY) + ":" + m;
+            boolean today = d.get(Calendar.YEAR) == now.get(Calendar.YEAR) && d.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR);
+            if (brief) return today ? hm : (d.get(Calendar.MONTH) + 1) + "/" + d.get(Calendar.DAY_OF_MONTH);
+            return (d.get(Calendar.YEAR) != now.get(Calendar.YEAR) ? d.get(Calendar.YEAR) + "年" : "") + (d.get(Calendar.MONTH) + 1) + "月" + d.get(Calendar.DAY_OF_MONTH) + "日 " + hm;
         }
 
         static int tagColor(String t) {
@@ -997,118 +1057,192 @@ final class Screens {
         private String qrFor;
         private boolean[][] qr;
 
-        /** 一行縮小的標題（選到的那一則的前後）。 */
-        private static void row(Canvas c, Ctx l, News.Item it, int index, float y, float a) {
-            ct(c, l, String.valueOf(index + 1), X + 24f, y + 2f, 12f, 1, fade(FAINT, a), Paint.Align.RIGHT, 0f);
-            float x = X + 38f;
-            if (!it.tag.isEmpty()) x += ct(c, l, it.tag, x, y, 15f, 1, fade(tagColor(it.tag), a), Paint.Align.LEFT, 0f) + 8f;
-            ct(c, l, it.title, x, y, 16f, 0, fade(WHITE, a), Paint.Align.LEFT, X + W - 90f - x);
-            if (it.time > 0) ct(c, l, stamp(it.time), X + W, y + 2f, 12f, 0, fade(FAINT, a), Paint.Align.RIGHT, 0f);
+        /** 配圖：裁成這個框的比例、圓角；還沒抓到先畫一塊淡底。 */
+        private static void picture(Canvas c, Ctx l, android.graphics.Bitmap bm, float x, float y, float w, float h) {
+            float u = l.u;
+            RB.set(x * u, y * u, (x + w) * u, (y + h) * u);
+            c.save();
+            PIC_CLIP.reset();
+            PIC_CLIP.addRoundRect(RB, 12f * u, 12f * u, android.graphics.Path.Direction.CW);
+            c.clipPath(PIC_CLIP);
+            c.drawColor(0x1FFFFFFF);
+            if (bm != null && !bm.isRecycled()) {
+                float k = Math.max(RB.width() / bm.getWidth(), RB.height() / bm.getHeight());
+                float dw = bm.getWidth() * k, dh = bm.getHeight() * k;
+                R.set(RB.centerX() - dw * 0.5f, RB.centerY() - dh * 0.5f, RB.centerX() + dw * 0.5f, RB.centerY() + dh * 0.5f);
+                c.drawBitmap(bm, null, R, PIC);
+            }
+            c.restore();
+        }
+
+        /** 原文連結的 QR code（電視沒有瀏覽器，用手機掃）。 */
+        private void code(Canvas c, Ctx l, String link, float x, float y, float size) {
+            if (!link.equals(qrFor)) {
+                qrFor = link;
+                qr = link.isEmpty() ? null : Qr.encode(link);
+            }
+            if (qr == null) return;
+            float u = l.u, pad = size * 0.06f;
+            box(c, l, x, y, size, size, 9f, 0xF2FFFFFF, false);
+            int nq = qr.length;
+            float cell = (size - pad * 2f) * u / nq, ox = (x + pad) * u, oy = (y + pad) * u;
+            PB.setColor(0xFF15161A);
+            for (int j = 0; j < nq; j++)
+                for (int i = 0; i < nq; i++)
+                    if (qr[j][i]) c.drawRect(ox + i * cell, oy + j * cell, ox + (i + 1) * cell + 0.5f, oy + (j + 1) * cell + 0.5f, PB);
+        }
+
+        private static float chip(Canvas c, Ctx l, String tag, float x, float y) {
+            TP.setTypeface(l.faces[1]);
+            TP.setTextSize(13.5f * l.u);
+            float w = TP.measureText(tag) / l.u + 18f;
+            box(c, l, x, y, w, 23f, 11.5f, tagColor(tag), false);
+            ct(c, l, tag, x + w * 0.5f, y + 3.5f, 13.5f, 1, 0xFF15161A, Paint.Align.CENTER, 0f);
+            return w;
         }
 
         @Override
         void paint(Canvas c, Ctx l, Object snap, int layer) {
             Snap sn = (Snap) snap;
-            float u = l.u;
             int ns = sn.ids.length;
             if (ns == 0) {
                 if (layer == 0) ct(c, l, "還沒有訂閱任何新聞來源（設定 → 新聞）", 480f, 250f, 20f, 0, SOFT, Paint.Align.CENTER, 0f);
                 return;
             }
             News.Src s = News.SRC[sn.ids[sn.src]];
+            News.Item[] a = sn.lists[sn.src];
+            int na = a == null ? 0 : a.length, cur = Math.min(sn.item, Math.max(0, na - 1));
+            if (sn.reading) {
+                if (layer == 0 && na > 0) article(c, l, sn, s, a[cur], cur, na);
+                return;
+            }
             if (layer == 0) {
                 // 上排：來源。選中的固定在 AX，前面的往左排、後面的往右排，離越遠越淡
-                float w = ct(c, l, s.country + "・" + s.name, AX, 36f, 24f, 1, WHITE, Paint.Align.LEFT, 0f);
-                ct(c, l, (s.lang == News.ZH ? "" : s.lang + "・") + s.kind + "　" + (sn.src + 1) + "／" + ns, AX, 70f, 12.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                float w = ct(c, l, s.country + "・" + s.name, AX, 34f, 24f, 1, WHITE, Paint.Align.LEFT, 0f);
+                ct(c, l, (s.lang == News.ZH ? "" : s.lang + "・") + s.kind + "　" + (sn.src + 1) + "／" + ns, AX, 68f, 12.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                box(c, l, AX, 92f, w, 2.5f, 1.25f, GOLD, false);
                 float x = AX + w + 34f;
-                for (int i = sn.src + 1, d = 1; i < ns && x < 940f; i++, d++) {
+                for (int i = sn.src + 1, d = 1; i < ns && x < 800f; i++, d++) {
                     News.Src o = News.SRC[sn.ids[i]];
-                    x += ct(c, l, o.name, x, 43f, 16f, 0, fade(WHITE, Math.max(0.22f, 0.62f - 0.12f * (d - 1))), Paint.Align.LEFT, 0f) + 26f;
+                    x += ct(c, l, o.name, x, 41f, 16f, 0, fade(WHITE, Math.max(0.22f, 0.62f - 0.12f * (d - 1))), Paint.Align.LEFT, 0f) + 26f;
                 }
                 x = AX - 34f;
                 for (int i = sn.src - 1, d = 1; i >= 0 && x > 20f; i--, d++) {
                     News.Src o = News.SRC[sn.ids[i]];
-                    x -= ct(c, l, o.name, x, 43f, 16f, 0, fade(WHITE, Math.max(0.22f, 0.62f - 0.2f * (d - 1))), Paint.Align.RIGHT, 0f) + 26f;
+                    x -= ct(c, l, o.name, x, 41f, 16f, 0, fade(WHITE, Math.max(0.22f, 0.62f - 0.2f * (d - 1))), Paint.Align.RIGHT, 0f) + 26f;
                 }
-                box(c, l, X - 14f, 100f, W + 28f, 1f, 0f, 0x26FFFFFF, false);
-                ct(c, l, "←→ 切換來源　↑↓ 切換新聞　返回鍵回主畫面", X, 516f, 12f, 0, DIM, Paint.Align.LEFT, 0f);
+                if (na == 0) {
+                    ct(c, l, sn.online ? "這一家的標題還在讀取…" : "目前離線，無法取得新聞", LX, LY + 16f, 18f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    return;
+                }
+                // 左邊：這一家的標題，每列最多兩行；右邊小字是時間
+                int end = Math.min(na, sn.top + VIS);
+                for (int i = sn.top; i < end; i++) {
+                    News.Item it = a[i];
+                    float y = LY + (i - sn.top) * RH, x0 = LX, tw = LW - 54f;
+                    TP.setTypeface(l.faces[0]);
+                    TP.setTextSize(16.5f * l.u);
+                    String title = it.title;
+                    if (!it.tag.isEmpty()) {             // 判定標記寫在標題前面，同一行
+                        float cw = ct(c, l, it.tag, x0, y + 5f, 15f, 1, tagColor(it.tag), Paint.Align.LEFT, 0f) + 8f;
+                        TP.setTypeface(l.faces[0]);
+                        TP.setTextSize(16.5f * l.u);
+                        java.util.ArrayList<String> first = split(title, (tw - cw) * l.u);
+                        String l1 = first.isEmpty() ? "" : first.get(0);
+                        ct(c, l, l1, x0 + cw, y + 4f, 16.5f, 0, WHITE, Paint.Align.LEFT, 0f);
+                        String rest = title.substring(Math.min(title.length(), title.indexOf(l1) + l1.length())).trim();
+                        if (!rest.isEmpty()) ct(c, l, rest, x0, y + 26f, 16.5f, 0, WHITE, Paint.Align.LEFT, tw);
+                    } else {
+                        java.util.ArrayList<String> ls = split(title, tw * l.u);
+                        boolean one = ls.size() <= 1;
+                        wrap(c, l, title, x0, y + (one ? 14f : 4f), 16.5f, 0, WHITE, tw, 2, 22f);
+                    }
+                    if (it.time > 0) ct(c, l, stamp(it.time, true), LX + LW, y + 16f, 12f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                }
+                String foot = sn.loading ? "正在載入更多…" : end < na ? "▼ 還有 " + (na - end) + " 則" : sn.ended ? "" : "▼ 到最後一則再按下：載入更多";
+                ct(c, l, foot, LX, 506f, 12f, 0, sn.loading ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+                ct(c, l, "←→ 來源　↑↓ 新聞　確定：內文", LX + LW, 506f, 12f, 0, DIM, Paint.Align.RIGHT, 0f);
                 return;
             }
-            News.Item[] a = sn.lists[sn.src];
-            int na = a == null ? 0 : a.length;
-            if (na == 0) {
-                ct(c, l, sn.online ? "這一家的標題還在讀取…" : "目前離線，無法取得新聞", X, SEL_Y + 20f, 18f, 0, FAINT, Paint.Align.LEFT, 0f);
-                return;
-            }
-            int cur = Math.min(sn.item, na - 1);
+            if (na == 0) return;
+            // 右邊：選到那一則的預覽
             News.Item it = a[cur];
-            boolean conv = s.simp && News.s2t;
-            // 前面兩則
-            if (cur >= 2) row(c, l, a[cur - 2], cur - 2, UP2, 0.42f);
-            if (cur >= 1) row(c, l, a[cur - 1], cur - 1, UP1, 0.72f);
-            // 選到的這一則：放大
-            float tx = X, ty = SEL_Y + 2f, tw = W - QR - 26f;
-            if (!it.tag.isEmpty()) {                     // 判定標記：紅＝錯誤／詐騙，黃＝易誤解／部分錯誤，綠＝正確，其他灰
-                TP.setTypeface(l.faces[1]);
-                TP.setTextSize(14f * u);
-                float cw = TP.measureText(it.tag) / u + 20f;
-                box(c, l, tx, ty + 4f, cw, 24f, 12f, tagColor(it.tag), false);
-                ct(c, l, it.tag, tx + cw * 0.5f, ty + 7.5f, 14f, 1, 0xFF15161A, Paint.Align.CENTER, 0f);
-                ty += 32f;
+            float y = PY;
+            if (sn.picSlot) {
+                float ih = PW * 9f / 16f;
+                picture(c, l, sn.pic, PX, y, PW, ih);
+                y += ih + 12f;
             }
-            // 字級：兩行排得下就用大字，不然小一號排三行
-            boolean big = lines(l, it.title, 27f, 0, tw) <= 2;
-            int used = big ? wrap(c, l, it.title, tx, ty, 27f, 0, WHITE, tw, 2, 37f) : wrap(c, l, it.title, tx, ty, 21f, 0, WHITE, tw, 3, 29f);
-            float by = ty + used * (big ? 37f : 29f) + 8f, bh = SEL_Y + SEL_H - 18f - by;       // 標題下面剩下的高度：配圖、時間作者
-            float mx = tx;
-            if (sn.picSlot && bh >= 56f) {
-                float ih = Math.min(104f, bh), iw = ih * 16f / 9f;
-                RB.set(tx * u, by * u, (tx + iw) * u, (by + ih) * u);
-                c.save();
-                PIC_CLIP.reset();
-                PIC_CLIP.addRoundRect(RB, 9f * u, 9f * u, android.graphics.Path.Direction.CW);
-                c.clipPath(PIC_CLIP);
-                c.drawColor(0x22FFFFFF);
-                android.graphics.Bitmap bm = sn.pic;
-                if (bm != null && !bm.isRecycled()) {
-                    float k = Math.max(RB.width() / bm.getWidth(), RB.height() / bm.getHeight());
-                    float dw = bm.getWidth() * k, dh = bm.getHeight() * k;
-                    R.set(RB.centerX() - dw * 0.5f, RB.centerY() - dh * 0.5f, RB.centerX() + dw * 0.5f, RB.centerY() + dh * 0.5f);
-                    c.drawBitmap(bm, null, R, PIC);
-                }
-                c.restore();
-                mx = tx + iw + 16f;
+            if (!it.tag.isEmpty()) {
+                chip(c, l, it.tag, PX, y);
+                y += 30f;
             }
-            float my = by + 2f;
-            if (sn.meta && it.time > 0) {
-                ct(c, l, stamp(it.time), mx, my, 13.5f, 0, SOFT, Paint.Align.LEFT, 0f);
-                my += 20f;
+            float bottom = PY + PH, qs = sn.picSlot ? 84f : 116f;
+            boolean big = !sn.picSlot;
+            int tl = wrap(c, l, it.title, PX, y, big ? 25f : 21f, 1, WHITE, PW, big ? 4 : 2, big ? 34f : 28f);
+            y += tl * (big ? 34f : 28f) + 6f;
+            String meta = sn.meta ? (it.time > 0 ? stamp(it.time, false) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by) : "";
+            if (!meta.isEmpty()) {
+                ct(c, l, meta, PX, y, 12.5f, 0, GOLD, Paint.Align.LEFT, PW);
+                y += 20f;
             }
-            if (sn.meta && !it.by.isEmpty()) {
-                ct(c, l, it.by, mx, my, 13.5f, 0, SOFT, Paint.Align.LEFT, tw - (mx - tx));
-                my += 20f;
+            // 最下面一塊：左邊 RSS 附的摘要，右邊 QR code
+            float qy = bottom - qs, room = bottom - y;
+            boolean beside = qy - 10f - y < 3f * 19.5f;      // QR 上面排不到三行：摘要改排在 QR 左邊；夠的話用整個寬度、排到 QR 上面為止
+            if (!it.text.isEmpty()) {
+                if (beside) wrap(c, l, it.text.replace('\n', ' '), PX, Math.max(y, qy - 2f), 13f, 0, SOFT, PW - qs - 14f, Math.max(1, (int) ((bottom - Math.max(y, qy - 2f)) / 18.5f)), 18.5f);
+                else wrap(c, l, it.text.replace('\n', ' '), PX, y + 2f, 13.5f, 0, SOFT, PW, Math.max(1, (int) ((qy - 10f - y) / 19.5f)), 19.5f);
             }
-            ct(c, l, "第 " + (cur + 1) + " ／ " + na + " 則" + (conv ? "　原文為簡體，已轉成繁體字" : ""), mx, my, 12f, 0, FAINT, Paint.Align.LEFT, tw - (mx - tx));
-            // 原文連結的 QR code（電視沒有瀏覽器，用手機掃）
-            if (!it.link.equals(qrFor)) {
-                qrFor = it.link;
-                qr = it.link.isEmpty() ? null : Qr.encode(it.link);
+            code(c, l, it.link, PX + PW - qs, qy, qs);
+            if (!beside || it.text.isEmpty()) ct(c, l, "手機掃描看原文", PX + PW - qs - 10f, bottom - 16f, 11.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
+        }
+
+        /** 內文：只顯示 RSS 給的文字。左邊標題和內文（上下翻頁），右邊配圖和大一點的 QR code。 */
+        private void article(Canvas c, Ctx l, Snap sn, News.Src s, News.Item it, int cur, int na) {
+            float u = l.u, x = 70f, tw = 560f, rx = 668f, rw = 222f;
+            ct(c, l, s.country + "・" + s.name + "　" + (s.lang == News.ZH ? "" : s.lang + "・") + s.kind, x, 34f, 14f, 0, FAINT, Paint.Align.LEFT, tw);
+            float y = 60f;
+            if (!it.tag.isEmpty()) {
+                chip(c, l, it.tag, x, y);
+                y += 30f;
             }
-            float qx = X + W - QR, qy = SEL_Y + 6f;
-            if (qr != null) {
-                box(c, l, qx, qy, QR, QR, 10f, 0xF2FFFFFF, false);
-                int nq = qr.length;
-                float cell = (QR - 16f) * u / nq, ox = (qx + 8f) * u, oy = (qy + 8f) * u;
-                PB.setColor(0xFF15161A);
-                for (int y = 0; y < nq; y++)
-                    for (int x = 0; x < nq; x++)
-                        if (qr[y][x]) c.drawRect(ox + x * cell, oy + y * cell, ox + (x + 1) * cell + 0.5f, oy + (y + 1) * cell + 0.5f, PB);
-                ct(c, l, "手機掃描看原文", qx + QR * 0.5f, qy + QR + 8f, 11.5f, 0, FAINT, Paint.Align.CENTER, 0f);
+            y += wrap(c, l, it.title, x, y, 25f, 1, WHITE, tw, 3, 34f) * 34f + 4f;
+            String meta = sn.meta ? (it.time > 0 ? stamp(it.time, false) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by) : "";
+            if (!meta.isEmpty()) {
+                ct(c, l, meta, x, y, 13f, 0, GOLD, Paint.Align.LEFT, tw);
+                y += 22f;
             }
-            // 後面幾則；到底的話最後一行說明還能不能再載
-            int k = 0;
-            for (; k < BELOW + 1 && cur + 1 + k < na; k++) row(c, l, a[cur + 1 + k], cur + 1 + k, DN + k * ROW, Math.max(0.3f, 0.78f - 0.13f * k));
-            if (k < BELOW + 1) ct(c, l, sn.loading ? "正在載入更多…" : sn.ended ? "— 這一家目前就這些 —" : "↓ 再按一次下：載入更多", X + 38f, DN + k * ROW + 1f, 14f, 0, sn.loading ? GOLD : FAINT, Paint.Align.LEFT, 0f);
+            box(c, l, x, y + 4f, tw, 1f, 0f, 0x33FFFFFF, false);
+            y += 16f;
+            float lineH = 28f, bottom = 488f;
+            int per = Math.max(1, (int) ((bottom - y) / lineH));
+            if (it.text.isEmpty()) {
+                pages = 1;
+                ct(c, l, "這一則的 RSS 沒有附內文。", x, y, 17f, 0, SOFT, Paint.Align.LEFT, 0f);
+                ct(c, l, "用手機掃右邊的 QR code 看原文。", x, y + lineH, 17f, 0, FAINT, Paint.Align.LEFT, 0f);
+            } else {
+                TP.setTypeface(l.faces[0]);
+                TP.setTextSize(17f * u);
+                TP.setColor(0xF2FFFFFF);
+                TP.setTextAlign(Paint.Align.LEFT);
+                java.util.ArrayList<String> ls = split(it.text, tw * u);
+                int np = Math.max(1, (ls.size() + per - 1) / per), pg = Math.min(sn.page, np - 1);
+                pages = np;
+                float asc = -TP.getFontMetrics().ascent;
+                for (int i = pg * per, k = 0; i < ls.size() && k < per; i++, k++) c.drawText(ls.get(i), x * u, (y + k * lineH) * u + asc, TP);
+                if (pg == np - 1) ct(c, l, "— RSS 提供的內容到這裡，全文請看原文 —", x, Math.min(bottom - 4f, y + (ls.size() - pg * per) * lineH + 8f), 12f, 0, DIM, Paint.Align.LEFT, 0f);
+                if (np > 1) ct(c, l, "第 " + (pg + 1) + " ／ " + np + " 頁", x + tw, 506f, 12f, 0, FAINT, Paint.Align.RIGHT, 0f);
+            }
+            ct(c, l, "↑↓ 翻頁　←→ 前後則（" + (cur + 1) + "／" + na + "）　返回：回列表", x, 506f, 12f, 0, DIM, Paint.Align.LEFT, 0f);
+            // 右邊：配圖、QR code
+            float ry = 96f;
+            if (sn.picSlot) {
+                picture(c, l, sn.pic, rx, ry, rw, rw * 9f / 16f);
+                ry += rw * 9f / 16f + 18f;
+            }
+            float qs = 168f;
+            code(c, l, it.link, rx + (rw - qs) * 0.5f, ry, qs);
+            ct(c, l, "手機掃描看原文", rx + rw * 0.5f, ry + qs + 8f, 12.5f, 0, FAINT, Paint.Align.CENTER, 0f);
         }
     }
 
