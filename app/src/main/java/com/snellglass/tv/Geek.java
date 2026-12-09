@@ -54,7 +54,7 @@ final class Geek {
     volatile int mode = GEEK;
     volatile Weather.Now wx;
     volatile String city = "taipei";
-    private final Feeds feeds = new Feeds();
+    final Feeds feeds = new Feeds();
     final Finance fin = new Finance();
     /** 生活資料（和設定裡的災防假頁共用同一份，Launcher 給的）。 */
     volatile Life life = new Life();

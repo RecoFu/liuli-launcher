@@ -100,6 +100,8 @@ final class Weather {
 
     private volatile boolean running;
     private volatile String city = "taipei";
+    /** 鄉鎮的座標；null＝用縣市的。 */
+    private volatile float[] spot;
     private Thread thread;
     private final Sink sink;
 
@@ -107,13 +109,47 @@ final class Weather {
         this.sink = sink;
     }
 
+    // ---- 全臺一覽：氣象的詳細頁開著才抓，22 個縣市一次問完
+    /** [縣市] = {現在溫度, 天氣代碼, 最高, 最低, 降雨機率}；null＝還沒有。 */
+    static volatile int[][] all;
+    private static volatile long allAt;
+
+    static void touchAll() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (allAt != 0 && now - allAt < (all == null ? 60_000L : 30 * 60_000L)) return;
+        allAt = now;
+        Thread t = new Thread(() -> {
+            try {
+                StringBuilder la = new StringBuilder(), lo = new StringBuilder();
+                for (int i = 0; i < LAT.length; i++) {
+                    la.append(i > 0 ? "," : "").append(LAT[i]);
+                    lo.append(i > 0 ? "," : "").append(LON[i]);
+                }
+                org.json.JSONArray a = new org.json.JSONArray(Feeds.get("https://api.open-meteo.com/v1/forecast?latitude=" + la + "&longitude=" + lo
+                        + "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1"));
+                int[][] v = new int[a.length()][];
+                for (int i = 0; i < v.length; i++) {
+                    JSONObject o = a.getJSONObject(i), c = o.getJSONObject("current"), d = o.getJSONObject("daily");
+                    v[i] = new int[]{(int) Math.round(c.optDouble("temperature_2m", 0)), c.optInt("weather_code", 0),
+                            (int) Math.round(d.getJSONArray("temperature_2m_max").optDouble(0, 0)), (int) Math.round(d.getJSONArray("temperature_2m_min").optDouble(0, 0)),
+                            d.getJSONArray("precipitation_probability_max").optInt(0, 0)};
+                }
+                if (v.length == LAT.length) all = v;
+            } catch (Throwable ignored) {
+            }
+        }, "weather-all");
+        t.setDaemon(true);
+        t.start();
+    }
+
     static int index(String key) {
         for (int i = 0; i < KEYS.length; i++) if (KEYS[i].equals(key)) return i;
         return 1;
     }
 
-    void setCity(String key) {
+    void setCity(String key, float[] at) {
         city = key;
+        spot = at;
         if (thread != null) thread.interrupt();
     }
 
@@ -124,7 +160,7 @@ final class Weather {
             while (running) {
                 boolean ok = false;
                 try {
-                    Now n = fetch(index(city));
+                    Now n = fetch(index(city), spot);
                     sink.onWeather(n);
                     ok = true;
                 } catch (Throwable ignored) {
@@ -145,8 +181,8 @@ final class Weather {
         thread = null;
     }
 
-    private static Now fetch(int i) throws Exception {
-        URL url = new URL("https://api.open-meteo.com/v1/forecast?latitude=" + LAT[i] + "&longitude=" + LON[i]
+    private static Now fetch(int i, float[] at) throws Exception {
+        URL url = new URL("https://api.open-meteo.com/v1/forecast?latitude=" + (at == null ? LAT[i] : at[0]) + "&longitude=" + (at == null ? LON[i] : at[1])
                 + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m"
                 + "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation_probability,precipitation,"
                 + "wind_speed_10m,wind_direction_10m,uv_index,is_day"

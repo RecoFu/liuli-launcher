@@ -1327,8 +1327,7 @@ final class Launcher {
         if (m == Geek.ARTS) {
             if (card >= 0 && card < 4) artsScreen.cat = card;
             openFull(artsScreen);
-        } else if (m == Geek.WEATHER) openFull(wxScreen);
-        else if (m == Geek.GEEK || m == Geek.FINANCE || m == Geek.LIFE) {
+        } else if (m == Geek.GEEK || m == Geek.FINANCE || m == Geek.LIFE || m == Geek.WEATHER) {
             if (panelScreen.type != m) panelScreen.tab = 0;
             panelScreen.type = m;
             // 生活通有縣市宣布災防假時，發票那張卡讓位：後面的卡往前遞補了一格

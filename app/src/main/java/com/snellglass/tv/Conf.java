@@ -148,6 +148,8 @@ final class Conf {
     boolean follow = true;         // 背景顏色跟著焦點上的 App
     int quality;                   // 0＝100%、1＝75%、2＝50%
     String city = "taipei";
+    /** 鄉鎮市區的名字；空字串＝全區（用縣市的座標）。換縣市時清空。 */
+    String town = "";
     final List<String> dock = new ArrayList<>();
     final Set<String> hidden = new HashSet<>();
     /** 不顯示在主畫面的訊號源（訊號源的 id）。 */
@@ -288,6 +290,7 @@ final class Conf {
         newsMax = Math.max(newsMin, Math.min(60, sp.getInt("newsMax", newsMax)));
         quality = sp.getInt("quality", 0);
         city = sp.getString("city", city);
+        town = sp.getString("town", town);
         dockSet = sp.contains("dock");
         dock.clear();
         for (String s : sp.getString("dock", "").split(",")) if (!s.isEmpty()) dock.add(s);
@@ -365,7 +368,7 @@ final class Conf {
         for (int g = 0; g < GROUPS; g++) for (int i = 0; i < G_COUNT; i++) e.putFloat("g" + g + "_" + i, glass[g][i]);
         for (int s = 0; s < bgPar.length; s++) for (int i = 0; i < bgPar[s].length; i++) e.putFloat("bg" + s + "_" + i, bgPar[s][i]);
         e.putInt("bg", bg).putFloat("hue", hue).putFloat("sat", sat).putFloat("flow", flow).putBoolean("follow", follow)
-                .putInt("quality", quality).putString("city", city);
+                .putInt("quality", quality).putString("city", city).putString("town", town);
         e.putString("dock", join(dock)).putString("hidden", join(hidden)).putString("srcHidden", join(srcHidden)).putString("srcShown", join(srcShown));
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)

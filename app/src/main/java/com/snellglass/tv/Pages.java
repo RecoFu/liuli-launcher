@@ -16,6 +16,7 @@ final class Pages {
         return new Launcher.Page("設定", null, p -> {
             // 主畫面上看得到的東西
             p.nav("地點", null, () -> ui.open(cities())).val = () -> Weather.NAMES[Weather.index(conf.city)];
+            p.nav("鄉鎮市區", null, () -> ui.open(towns())).val = () -> conf.town.isEmpty() ? "全區" : conf.town;
             p.nav("資訊列", "主畫面下方那一行：要顯示哪些類型、順序、自動輪播", () -> ui.open(carousel())).val = () -> !conf.bar ? "關" : conf.carList.length + " 個類型" + (conf.barAuto ? "・輪播" : "");
             p.nav("新聞", "各國公共媒體、事實查核；輪播、配圖、訂閱來源", () -> ui.open(news())).val = () -> conf.newsBar ? "開・" + Long.bitCount(conf.newsMask & News.ALL) + " 家" : "關";
             p.nav("簡潔模式", "閒置時只留時間與天氣", () -> ui.open(minimal())).val = () -> conf.idle <= 0 ? "手動" : IDLE.text(idleIndex());
@@ -1101,6 +1102,26 @@ final class Pages {
         });
     }
 
+    private Launcher.Page towns() {
+        final int ci = Weather.index(conf.city);
+        final String[] names = Towns.names(ci);
+        Launcher.Page page = new Launcher.Page("鄉鎮市區", Weather.NAMES[ci] + "・天氣改用這一區的位置；換縣市會回到全區", p -> {
+            for (int i = -1; i < names.length; i++) {
+                final String t = i < 0 ? "" : names[i];
+                Launcher.Row r = p.add(i < 0 ? "全區" : t, null);
+                r.on = () -> conf.town.equals(t);
+                r.ok = () -> {
+                    conf.town = t;
+                    conf.save();
+                    ui.act.setCity(conf.city);
+                    ui.popPage();
+                };
+            }
+        });
+        page.sel = Math.max(0, java.util.Arrays.asList(names).indexOf(conf.town) + 1);
+        return page;
+    }
+
     private Launcher.Page cities() {
         Launcher.Page page = new Launcher.Page("地點", "天氣用的縣市", p -> {
             for (int i = 0; i < Weather.KEYS.length; i++) {
@@ -1108,6 +1129,7 @@ final class Pages {
                 Launcher.Row r = p.add(Weather.NAMES[i], null);
                 r.on = () -> conf.city.equals(key);
                 r.ok = () -> {
+                    if (!conf.city.equals(key)) conf.town = "";       // 換縣市：鄉鎮回到全區，免得套到別的縣市
                     conf.city = key;
                     conf.save();
                     ui.act.setCity(key);

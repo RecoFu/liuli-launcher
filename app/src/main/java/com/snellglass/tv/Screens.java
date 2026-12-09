@@ -1770,7 +1770,7 @@ final class Screens {
 
         @Override
         Object snap(Launcher l) {
-            tabs = type == Geek.FINANCE ? finance(l) : type == Geek.LIFE ? life(l) : geek(l);
+            tabs = type == Geek.FINANCE ? finance(l) : type == Geek.LIFE ? life(l) : type == Geek.WEATHER ? weather(l) : geek(l);
             tab = Math.max(0, Math.min(tabs.length - 1, tab));
             row = Math.max(0, Math.min(Math.max(0, count() - 1), row));
             follow();
@@ -2313,6 +2313,148 @@ final class Screens {
             return new Tab[]{t1, t2, t3, t4, t5};
         }
 
+        // ---------------------------------------------------------- 氣象通
+
+        private static final String[] WK = {"週日", "週一", "週二", "週三", "週四", "週五", "週六"};
+
+        private static String dayName(Weather.Now w, int k) {
+            if (k == 0) return "今天";
+            if (k == 1) return "明天";
+            try {
+                String s = w.dDate[k];
+                java.util.Calendar c = java.util.Calendar.getInstance();
+                c.set(Integer.parseInt(s.substring(0, 4)), Integer.parseInt(s.substring(5, 7)) - 1, Integer.parseInt(s.substring(8, 10)));
+                return Integer.parseInt(s.substring(5, 7)) + "/" + Integer.parseInt(s.substring(8, 10)) + " " + WK[c.get(java.util.Calendar.DAY_OF_WEEK) - 1];
+            } catch (Throwable e) {
+                return "第 " + (k + 1) + " 天";
+            }
+        }
+
+        /** 第 k 天 0–24 點的一條逐時數列；資料不夠回 null。 */
+        private static float[] dayOf(float[] h, int hours, int k) {
+            int a = k * 24, b = Math.min(hours, a + 24);
+            return h == null || b - a < 2 ? null : java.util.Arrays.copyOfRange(h, a, b);
+        }
+
+        private Tab[] weather(Launcher l) {
+            Weather.Now w = l.now;
+            Geek g = l.geek();
+            Weather.touchAll();
+            int ci = Weather.index(l.conf.city);
+            String place = Weather.NAMES[ci] + l.conf.town;
+            if (w == null || w.days < 1 || w.hours < 24) {
+                Tab t = new Tab("氣象通", place);
+                t.add("等待天氣資料", "", "", FAINT);
+                return new Tab[]{t};
+            }
+            int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            float[] prob = new float[w.hours];
+            for (int i = 0; i < w.hours; i++) prob[i] = w.hProb[i];
+            // 1. 降雨：一天一列
+            Tab t1 = new Tab("降雨", place + "・Open-Meteo 的預報");
+            for (int k = 0; k < w.days; k++) {
+                Row r = t1.add(dayName(w, k), Weather.text(w.dCode[k]), w.dRain[k] + "%", w.dRain[k] >= 60 ? GOLD : SOFT);
+                r.d.title = dayName(w, k) + "的降雨機率";
+                r.d.big = String.valueOf(w.dRain[k]);
+                r.d.unit = "%";
+                r.d.line = Weather.text(w.dCode[k]) + (w.dSum[k] > 0.05f ? "・預估雨量 " + nd(w.dSum[k], 1) + " 毫米" : "");
+                r.d.plot(dayOf(prob, w.hours, k), 0f, 100f, "0 點到 24 點每小時的降雨機率・縱軸 0–100%");
+                for (int s = 0; s < 8; s++) if (w.has(k, s)) r.d.st(String.format(java.util.Locale.US, "%02d–%02d 點", s * 3, s * 3 + 3), w.slotProb(k, s) + "%");
+            }
+            // 2. 紫外線與空氣
+            Tab t2 = new Tab("紫外線", place + "・紫外線指數；空氣品質來自環境部");
+            if (g != null && g.feeds.aqi >= 0) {
+                int a = g.feeds.aqi;
+                String lv = a <= 50 ? "良好" : a <= 100 ? "普通" : a <= 150 ? "對敏感族群不健康" : a <= 200 ? "不健康" : "非常不健康";
+                Row r = t2.add("空氣品質", "AQI・最近的測站", a + "・" + lv, a > 100 ? GOLD : SOFT);
+                r.d.big = String.valueOf(a);
+                r.d.unit = "AQI";
+                r.d.line = lv;
+                r.d.lineCol = a > 100 ? GOLD : SOFT;
+                r.d.gauge = Math.min(1f, a / 300f);
+                if (g.feeds.pm25 >= 0f) r.d.st("PM2.5", nd(g.feeds.pm25, 0) + " 微克／立方公尺");
+                r.d.text = "AQI 100 以下一般人可以正常活動；超過 100 敏感族群要減少戶外活動，超過 150 所有人都該減少。";
+            }
+            for (int k = 0; k < w.days; k++) {
+                Row r = t2.add(dayName(w, k), "紫外線最高", nd(w.dUv[k], 0) + "・" + Weather.uvLevel(w.dUv[k]), w.dUv[k] >= 8f ? GOLD : SOFT);
+                r.d.title = dayName(w, k) + "的紫外線";
+                r.d.big = nd(w.dUv[k], 0);
+                r.d.line = Weather.uvLevel(w.dUv[k]);
+                r.d.plot(dayOf(w.hUv, w.hours, k), 0f, 12f, "0 點到 24 點的紫外線指數・縱軸 0–12");
+                r.d.text = "指數 6 以上要防曬，8 以上盡量避免在上午 10 點到下午 2 點待在戶外。";
+            }
+            // 3. 日出日落
+            Tab t3 = new Tab("日出日落", place);
+            for (int k = 0; k < w.days; k++) {
+                Row r = t3.add(dayName(w, k), "", w.dRise[k] + " – " + w.dSet[k], SOFT);
+                r.d.title = dayName(w, k);
+                r.d.big = w.dRise[k] + " – " + w.dSet[k];
+                r.d.st("日出", w.dRise[k]).st("日落", w.dSet[k]);
+                try {
+                    int a = Integer.parseInt(w.dRise[k].substring(0, 2)) * 60 + Integer.parseInt(w.dRise[k].substring(3, 5));
+                    int b = Integer.parseInt(w.dSet[k].substring(0, 2)) * 60 + Integer.parseInt(w.dSet[k].substring(3, 5));
+                    r.d.line = "白天 " + (b - a) / 60 + " 小時 " + (b - a) % 60 + " 分";
+                    r.d.gauge = (b - a) / 1440f;
+                } catch (Throwable ignored) {
+                }
+            }
+            // 4. 體感：接下來每 3 小時一列
+            Tab t4 = new Tab("體感", place + "・體感溫度把濕度和風算進去");
+            for (int s = 0; s < 8; s++) {
+                int i = Math.min(w.hours - 1, hr + s * 3);
+                int a = Math.min(w.hours - 2, hr), b = Math.min(w.hours, a + 48);
+                Row r = t4.add(s == 0 ? "現在" : (i >= 24 ? "明天 " : "") + String.format(java.util.Locale.US, "%02d:00", i % 24), Weather.text(w.hCode[i]), Math.round(w.hFeel[i]) + "°", SOFT);
+                r.d.title = (s == 0 ? "現在" : (i >= 24 ? "明天 " : "今天 ") + i % 24 + " 點") + "的體感溫度";
+                r.d.big = String.valueOf(Math.round(s == 0 ? w.feels : w.hFeel[i]));
+                r.d.unit = "°C";
+                r.d.line = "實際 " + Math.round(s == 0 ? w.temp : w.hTemp[i]) + "°C・" + Weather.text(w.hCode[i]);
+                r.d.plot(java.util.Arrays.copyOfRange(w.hFeel, a, b), Float.NaN, 0f, "從現在起 " + (b - a) + " 小時的體感溫度");
+                r.d.st("濕度", w.hHum[i] + "%").st("風", Weather.windDir(w.hDir[i]) + " " + Math.round(w.hWind[i]) + " 公里／時");
+                r.d.st("降雨機率", w.hProb[i] + "%").st("紫外線", nd(w.hUv[i], 0));
+            }
+            // 5. 特報
+            Tab t5 = new Tab("特報", "中央氣象署・" + Weather.NAMES[ci]);
+            String[] al = g == null ? null : g.feeds.alerts;
+            if (al == null) t5.add("讀取中…", "", "", FAINT);
+            else if (al.length == 0) {
+                Row r = t5.add("目前沒有特報", Weather.NAMES[ci], "", SOFT);
+                r.d.big = "沒有特報";
+                r.d.text = "氣象署發布大雨、豪雨、強風、低溫、高溫、濃霧或颱風等特報時會列在這裡。";
+            } else for (String s : al) {
+                int k = s.indexOf('・');
+                Row r = t5.add(k > 0 ? s.substring(0, k) : s, k > 0 ? s.substring(k + 1) : "", "", GOLD);
+                r.d.text = k > 0 ? s.substring(k + 1) : s;
+            }
+            // 6. 一週
+            Tab t6 = new Tab("一週", place + "・" + w.days + " 天預報");
+            for (int k = 0; k < w.days; k++) {
+                Row r = t6.add(dayName(w, k), Weather.text(w.dCode[k]) + "・降雨 " + w.dRain[k] + "%", w.dLo[k] + "° – " + w.dHi[k] + "°", SOFT);
+                r.d.title = dayName(w, k) + "・" + Weather.text(w.dCode[k]);
+                r.d.big = w.dLo[k] + "° – " + w.dHi[k] + "°";
+                r.d.plot(dayOf(w.hTemp, w.hours, k), Float.NaN, 0f, "0 點到 24 點的氣溫");
+                r.d.st("降雨機率", w.dRain[k] + "%").st("預估雨量", nd(w.dSum[k], 1) + " 毫米").st("紫外線", nd(w.dUv[k], 0) + "・" + Weather.uvLevel(w.dUv[k])).st("日出日落", w.dRise[k] + " – " + w.dSet[k]);
+            }
+            // 7. 全臺：你的縣市排第一
+            Tab t7 = new Tab("全臺", "各縣市現在的天氣・Open-Meteo");
+            int[][] all = Weather.all;
+            if (all == null) t7.add("讀取中…", "", "", FAINT);
+            else for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < all.length; i++) {
+                    if ((i == ci) != (pass == 0)) continue;
+                    int[] v = all[i];
+                    Row r = t7.add(Weather.NAMES[i] + (pass == 0 ? "（你的地點）" : ""), Weather.text(v[1]) + "・降雨 " + v[4] + "%", v[0] + "°", v[4] >= 60 ? GOLD : SOFT);
+                    r.d.title = Weather.NAMES[i];
+                    r.d.big = String.valueOf(v[0]);
+                    r.d.unit = "°C";
+                    r.d.line = Weather.text(v[1]);
+                    r.d.st("最高", v[2] + "°").st("最低", v[3] + "°").st("降雨機率", v[4] + "%");
+                    r.d.st(Weather.NAMES[ci] + "現在", all[ci][0] + "°").st("相差", sg(v[0] - all[ci][0], 0) + "°");
+                    r.d.text = "這裡是各縣市政府所在地附近的天氣。要長期看別的地方，到「設定 → 地點」換縣市。";
+                }
+            }
+            return new Tab[]{t1, t2, t3, t4, t5, t6, t7};
+        }
+
         // ---------------------------------------------------------- 生活通
 
         private Tab[] life(Launcher l) {
@@ -2440,7 +2582,7 @@ final class Screens {
                         r.d.graph = true;
                         r.d.stack = mh;
                         r.d.hl = k < 8 ? k : -1;
-                        r.d.cap = "近一年尖峰時段的發電結構（7 天平均）・堆疊到 100%";
+                        r.d.cap = "近一年尖峰時段的發電結構（7 天平均）・最穩定的在最下面";
                     }
                     for (int j : ord) if (mx[j] > 0f) r.d.st(Life.MIX[j], nd(mx[j] / tot * 100f, 1) + "%");
                     r.d.st("風＋光＋水", nd(green, 1) + "%");
@@ -2541,7 +2683,17 @@ final class Screens {
                 java.util.Arrays.fill(lowY, y1);
                 PB.setShader(null);
                 PB.setStyle(Paint.Style.FILL);
-                for (int k = 0; k < d.stack.length; k++) {
+                // 波動最小的放最下面：底下穩，上面幾層才不會被帶著一起抖
+                final float[] dev = new float[d.stack.length];
+                Integer[] ord = new Integer[d.stack.length];
+                for (int k = 0; k < ord.length; k++) {
+                    ord[k] = k;
+                    float mean = 0f;
+                    for (float f : d.stack[k]) mean += f / n;
+                    for (float f : d.stack[k]) dev[k] += (f - mean) * (f - mean);
+                }
+                java.util.Arrays.sort(ord, (a, b) -> Float.compare(dev[a], dev[b]));
+                for (int k : ord) {
                     android.graphics.Path p = new android.graphics.Path();
                     float[] topY = new float[n];
                     for (int i = 0; i < n; i++) {
