@@ -141,6 +141,7 @@ final class Conf {
     int bg = Backdrop.BOKEH;
     float hue = 228f, sat = 0.5f, flow = 1f;
     boolean newsBar;               // 主畫面時鐘下面的一行新聞輪播；預設關
+    int newsSec = 2;               // 輪播幾秒換一則
     boolean follow = true;         // 背景顏色跟著焦點上的 App
     int quality;                   // 0＝100%、1＝75%、2＝50%
     String city = "taipei";
@@ -226,6 +227,7 @@ final class Conf {
         flow = sp.getFloat("flow", flow);
         follow = sp.getBoolean("follow", follow);
         newsBar = sp.getBoolean("newsBar", newsBar);
+        newsSec = Math.max(2, Math.min(60, sp.getInt("newsSec", newsSec)));
         quality = sp.getInt("quality", 0);
         city = sp.getString("city", city);
         dockSet = sp.contains("dock");
@@ -297,7 +299,7 @@ final class Conf {
         e.putBoolean("minClean", minClean).putInt("grain", grain).putInt("bgBlur", bgBlur).putInt("frameF", frameF);
         e.putBoolean("clockOn", clockOn).putInt("clockCorner", clockCorner).putInt("clockSize", clockSize)
                 .putInt("clockX", clockX).putInt("clockY", clockY).putInt("clockBg", clockBg);
-        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("newsOff", newsOff()).putBoolean("newsBar", newsBar).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
+        e.putInt("idle", idle).putInt("dim", dim).putBoolean("drift", drift).putInt("mode", mode).putInt("carousel", carousel).putString("newsOff", newsOff()).putBoolean("newsBar", newsBar).putInt("newsSec", newsSec).putInt("quake", quake).putBoolean("geek", mode == 1).putInt("frameT", frameT).putInt("frameR", frameR)
                 .putInt("timeFixed", timeFixed).putInt("timeSim", timeSim).putString("lastDock", lastDock).putBoolean("bgRandom", bgRandom);
         StringBuilder pb = new StringBuilder();
         for (int i : pool) pb.append(pb.length() > 0 ? "," : "").append(i);

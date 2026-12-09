@@ -258,12 +258,12 @@ final class Launcher {
     private final GlassRenderer.Glass newsG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     News news;
     // 主畫面的新聞輪播（時鐘和訊號源之間的一行）：各家輪流出一則，淡出、換字、淡入
-    private final GlassRenderer.Glass tickG = new GlassRenderer.Glass(Conf.BUTTON, 9000);
+    private final GlassRenderer.Glass tickG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     private final Txt tickSrc = new Txt(12f, 0), tickTitle = new Txt(15f, 0);
     private News.Item tickCur;
     private int tickN;
     private float tickT, tickA;
-    private static final float TICK_SEC = 8f, TICK_FADE = 0.35f;
+    private static final float TICK_FADE = 0.22f, TICK_BTN = 30f;       // 淡出淡入各多久；左邊那顆新聞圖示鈕的直徑
     private int newsSeq = -1;
     private final GlassRenderer.Glass rocketG = new GlassRenderer.Glass(Conf.BUTTON, 5000);
     /** 清理結果卡底下的毛玻璃：跟側邊面板同一組（同樣的霧度和壓暗）。 */
@@ -421,7 +421,8 @@ final class Launcher {
             srcName.add(new Txt(14f, 0));
             srcTag.add(new Txt(11.5f, 0));
         }
-        clockI.fs = weatherI.fs = tickI.fs = 1.02f;
+        clockI.fs = weatherI.fs = 1.02f;
+        tickI.fs = 1.12f;
         netI.fs = gearI.fs = 1.12f;
         hint.shadow = true;
         appName.maxW = 300f;
@@ -1110,7 +1111,8 @@ final class Launcher {
         }
         for (int i = 0; i < nTop() && !ptrHit; i++) {
             Item it = topItems[i];
-            if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
+            float ex = tickExt(it);     // 輪播列：點文字也算
+            if (x >= it.x && x <= it.x + it.w + ex && y >= it.y && y <= it.y + it.h) {
                 ptrHit = true;
                 if (zone != TOP || topSel != i) {
                     zone = TOP;
@@ -1198,7 +1200,8 @@ final class Launcher {
             } else {
                 if ((c.cy() - cur.cy()) * dy < 4f) continue;
                 gap = dy > 0 ? c.y - (cur.y + cur.h) : cur.y - (c.y + c.h);
-                ortho = Math.max(0f, Math.max(c.x - (cur.x + cur.w), cur.x - (c.x + c.w)));
+                // 新聞輪播的焦點只是左邊一顆小圓鈕，但上下找的時候整行字都算它的寬度，不然從訊號源往上會跳過它
+                ortho = Math.max(0f, Math.max(c.x - (cur.x + cur.w + tickExt(cur)), cur.x - (c.x + c.w + tickExt(c))));
                 tie = Math.abs(c.x - cur.x);
             }
             float score = Math.max(0f, gap) + 3f * ortho + 0.05f * tie;
@@ -1219,6 +1222,11 @@ final class Launcher {
         else if (bz == SRC) srcSel = bi;
         else dockSel = bi;
         focusChanged(dx, dy);
+    }
+
+    /** 新聞輪播那顆鈕右邊的文字有多寬（其他東西是 0）。 */
+    private float tickExt(Item it) {
+        return it == tickI && it.w > 0f ? 24f + tickSrc.w + tickTitle.w : 0f;
     }
 
     private void drawerMove(int dx, int dy) {
@@ -1713,10 +1721,9 @@ final class Launcher {
         if (tickCur != null) {
             prep(tickSrc);
             prep(tickTitle);
-            tickI.x = 30f;
+            tickI.x = 44f;                           // 焦點只落在這顆小圓鈕上，文字排在它右邊、不算進焦點框
             tickI.y = 194f;
-            tickI.h = 30f;
-            tickI.w = 18f + tickSrc.w + 12f + tickTitle.w + 18f;
+            tickI.w = tickI.h = TICK_BTN;
         } else {
             tickI.w = 0f;
             if (zone == TOP && topSel == 6) topSel = 0;
@@ -1803,8 +1810,9 @@ final class Launcher {
         // 玻璃
         float home = (1f - smooth(drawerS.x)) * (1f - minT) * smooth(introT / 0.7f) * (1f - smooth(fullS.x));
         place(clockG, clockI, 28f, home * clockI.fa);
-        place(tickG, tickI, 15f, tickI.w > 0f ? home * tickI.fa : 0f);
-        tickG.haze = 0.04f;
+        place(tickG, tickI, TICK_BTN * 0.5f, tickI.w > 0f ? home * tickI.fa : 0f);
+        if (tickI.fa < 0.02f) tickG.visible = false;
+        tickG.haze = 0.14f * tickI.fa;
         place(weatherG, weatherI, 28f, home * weatherI.fa);
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
@@ -2333,7 +2341,8 @@ final class Launcher {
             return;
         }
         tickT += dt;
-        boolean swap = tickCur == null || tickT >= TICK_SEC;
+        float sec = conf.newsSec;
+        boolean swap = tickCur == null || tickT >= sec;
         if (swap && (tickCur == null || tickA <= 0f)) {
             if (tickCur != null) tickN++;
             tickCur = a[tickN % a.length];
@@ -2346,16 +2355,17 @@ final class Launcher {
             swap = false;
         }
         boolean focused = zone == TOP && topSel == 6;         // 選在上面時不換，免得按下去是另一則
-        if (focused) tickT = Math.min(tickT, TICK_SEC - 1f);
+        if (focused) tickT = Math.min(tickT, sec - 1f);
         tickA = Math.max(0f, Math.min(1f, tickA + (swap && !focused ? -dt : dt) / TICK_FADE));
     }
 
     private void drawHome(float al) {
         if (tickI.w > 0f) {
-            r.glass(tickG);
-            float ty = tickI.cy(), ta = al * tickA;
-            text(tickSrc, tickI.x + 18f, ty - tickSrc.h * 0.5f + 1f, ta * 0.6f);
-            text(tickTitle, tickI.x + 18f + tickSrc.w + 12f, ty - tickTitle.h * 0.5f, ta * 0.92f);
+            round(tickG, tickI, al);
+            icon(newsTex, tickI, al);
+            float ty = tickI.y + tickI.h * 0.5f, tx = tickI.x + tickI.w + 12f, ta = al * tickA;
+            text(tickSrc, tx, ty - tickSrc.h * 0.5f + 1f, ta * 0.6f);
+            text(tickTitle, tx + tickSrc.w + 12f, ty - tickTitle.h * 0.5f, ta * 0.92f);
         }
         // 時鐘
         r.glass(clockG);
