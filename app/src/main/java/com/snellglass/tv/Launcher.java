@@ -1717,8 +1717,9 @@ final class Launcher {
         rocketI.w = rocketI.h = 44f;
         newsI.x = 888f;
         newsI.y = 184f;
-        newsI.w = newsI.h = 44f;
-        if (tickCur != null) {
+        newsI.w = newsI.h = conf.newsBar ? 0f : 44f;          // 輪播開著時，行首那顆就是新聞鈕，火箭下面這顆收起來
+        if (conf.newsBar && zone == TOP && topSel == 5) topSel = 6;
+        if (conf.newsBar) {
             prep(tickSrc);
             prep(tickTitle);
             tickI.x = 44f;                           // 焦點只落在這顆小圓鈕上，文字排在它右邊、不算進焦點框
@@ -1817,7 +1818,7 @@ final class Launcher {
         place(netG, netI, 22f, home);
         place(gearG, gearI, 22f, home);
         place(rocketG, rocketI, 22f, home);
-        place(newsG, newsI, 22f, home);
+        place(newsG, newsI, 22f, newsI.w > 0f ? home : 0f);
         // 技術宅儀表：取樣和畫圖在它自己的執行緒，這裡只在有新的一張時上傳
         boolean busy = drawerOpen || panel || full != null;
         if (busy != geekWas) {
@@ -1960,7 +1961,7 @@ final class Launcher {
         if (netI.fa < 0.02f) netG.visible = false;
         if (gearI.fa < 0.02f) gearG.visible = false;
         if (rocketI.fa < 0.02f) rocketG.visible = false;
-        if (newsI.fa < 0.02f) newsG.visible = false;
+        if (newsI.fa < 0.02f || newsI.w <= 0f) newsG.visible = false;
         newsG.alpha = home * newsI.fa;
         newsG.haze = 0.14f * newsI.fa;
         netG.alpha = home * netI.fa;
@@ -2337,7 +2338,11 @@ final class Launcher {
         News.Item[] a = conf.newsBar && news != null ? news.items : null;
         if (a == null || a.length == 0) {
             tickCur = null;
-            tickA = 0f;
+            if (conf.newsBar) {                      // 還沒抓到：鈕照樣在（它現在是唯一的新聞入口），字先寫狀態
+                tickSrc.set("");
+                tickTitle.set(online ? "新聞讀取中…" : "離線，無法取得新聞");
+                tickA = Math.min(1f, tickA + dt / TICK_FADE);
+            } else tickA = 0f;
             return;
         }
         tickT += dt;
@@ -2365,7 +2370,7 @@ final class Launcher {
             icon(newsTex, tickI, al);
             float ty = tickI.y + tickI.h * 0.5f, tx = tickI.x + tickI.w + 12f, ta = al * tickA;
             text(tickSrc, tx, ty - tickSrc.h * 0.5f + 1f, ta * 0.6f);
-            text(tickTitle, tx + tickSrc.w + 12f, ty - tickTitle.h * 0.5f, ta * 0.92f);
+            text(tickTitle, tx + (tickSrc.w > 0f ? tickSrc.w + 12f : 0f), ty - tickTitle.h * 0.5f, ta * 0.92f);
         }
         // 時鐘
         r.glass(clockG);
@@ -2410,8 +2415,10 @@ final class Launcher {
         round(gearG, gearI, al);
         round(rocketG, rocketI, al);
         icon(rocketTex, rocketI, al);
-        round(newsG, newsI, al);
-        icon(newsTex, newsI, al);
+        if (newsI.w > 0f) {
+            round(newsG, newsI, al);
+            icon(newsTex, newsI, al);
+        }
         if (barA > 0.003f && geekTex != null) {
             if (geekMask == null || geekMask.epoch != r.epoch || geekMaskMode != barTexMode) {      // 每個模式的卡片寬度不一樣
                 r.free(geekMask);
