@@ -680,11 +680,13 @@ final class Geek {
         final int mineCol = "2".equals(flag) ? GOLD : WHITE;
         float[] oil = lf.oil;
         Life.Invoice[] inv = lf.invoices;
-        Life.Invoice iv = inv == null ? null : inv[(int) (tick % inv.length)];
+        // 發票：每一期兩頁（大獎號碼、其他獎項的對法），兩期輪流
+        Life.Invoice iv = inv == null ? null : inv[(int) (tick / 2 % inv.length)];
+        final boolean invMore = tick % 2 == 1;
         Life.Crop[] cr = lf.crops;
         int n = 0;
-        // 有災防假時讓出蔬果那一張：五張擠在一列，發票號碼會被截掉
-        final int cOff = off ? n++ : -1, cOil = n++, cPow = n++, cInv = n++, cCrop = off ? -1 : n++;
+        // 有災防假時讓出發票那一張（五張擠在一列放不下；颱風豪雨時菜價比較要緊）
+        final int cOff = off ? n++ : -1, cOil = n++, cPow = n++, cInv = off ? -1 : n++, cCrop = n++;
         float[] want = new float[n];
         want[cOil] = oil == null ? 130f : 10f + mw(f1(oil[1]), 20f, 2) + 2f + mw("元", 10f, 0) + 16f + mw("柴油 " + f1(oil[3]), 9.5f, 0) + 10f;
         want[cOil] = Math.max(want[cOil], 10f + mw("油價", 11f, 1) + 10f + mw("中油・" + lf.oilDate + " 起", 9f, 0) + 10f);
@@ -696,10 +698,10 @@ final class Geek {
         }
         want[cPow] = lf.load < 0f ? 130f : Math.max(10f + mw("用電", 11f, 1) + 12f + mw(powSub, 9f, 0) + 10f, mw(powLine, 9f, 0) + 20f);
         float invLab = mw("特別獎", 9.5f, 0) + 8f;
-        want[cInv] = iv == null ? 140f : Math.max(10f + invLab + mw(join(iv.first), 10.5f, 1) + 10f, 10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term, 9f, 0) + 10f);
+        if (cInv >= 0) want[cInv] = iv == null ? 140f : Math.max(10f + invLab + mw(join(iv.first), 10.5f, 1) + 12f + mw("1,000 萬", 9f, 0) + 10f,
+                10f + mw("統一發票", 11f, 1) + 12f + mw(iv.term + "・領獎 " + claim(iv.term), 9f, 0) + 10f);
         // 蔬果：一欄三樣；整列還有空間就排兩欄
         float nameW = 0f, priceW = 0f, dMax = 0f;
-        if (cCrop < 0) cr = null;
         if (cr != null) for (Life.Crop c1 : cr) {
             nameW = Math.max(nameW, mw(c1.name, 9.5f, 0));
             priceW = Math.max(priceW, mw(f1(c1.price), 9.5f, 1));
@@ -710,7 +712,7 @@ final class Geek {
         float used = GAP * (n - 1);
         for (int i = 0; i < n; i++) if (i != cCrop) used += want[i];
         int cols = cr == null ? 1 : W - used >= 20f + colW * 2f + 16f ? 2 : 1;
-        if (cCrop >= 0) want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("蔬果批發", 11f, 1) + 12f + mw("台北一・" + lf.cropDate, 9f, 0) + 10f);
+        want[cCrop] = cr == null ? 140f : Math.max(20f + colW * cols + 16f * (cols - 1), 10f + mw("蔬果批發", 11f, 1) + 12f + mw("台北一・" + lf.cropDate, 9f, 0) + 10f);
         if (off) {                 // 災防假拿其他卡片排完剩下的寬度（其他卡片的數字不能被擠掉），最多 300
             float m = 170f, others = GAP * (n - 1);
             for (String s1 : ol) m = Math.max(m, mw(s1, 10f, 0) + 20f);
@@ -781,25 +783,38 @@ final class Geek {
                 }
             }
         }
-        // 統一發票：兩期輪流
-        {
+        // 統一發票：第一頁是三個大獎的號碼和獎金；第二頁是其他獎怎麼對（都是對頭獎號碼的末幾碼）
+        if (cInv >= 0) {
             int i = cInv;
             t("統一發票", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
             if (iv == null) {
                 t("—", cx[i] + 10f, 19f, 20f, 2, WHITE, Paint.Align.LEFT, 0f);
                 line(wait(lf.invTried), i, FAINT, 0f);
             } else {
-                t(iv.term, cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
-                String[] lab = {"特別獎", "特獎", "頭獎"}, val = {iv.special, iv.grand, join(iv.first)};
-                for (int k = 0; k < 3; k++) {
-                    float y = 20.5f + k * 12.5f;
-                    t(lab[k], cx[i] + 10f, y, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
-                    t(val[k], cx[i] + 10f + invLab, y - 0.5f, 10.5f, 1, k == 0 ? GOLD : WHITE, Paint.Align.LEFT, cw[i] - 20f - invLab);
+                String cl = claim(iv.term);
+                t(iv.term + (cl.isEmpty() ? "" : "・領獎 " + cl), cx[i] + cw[i] - 10f, 6.5f, 9f, 0, FAINT, Paint.Align.RIGHT, cw[i] - 30f - mw("統一發票", 11f, 1));
+                float xr = cx[i] + cw[i] - 10f, xv = cx[i] + 10f + invLab;
+                if (!invMore) {
+                    String[] lab = {"特別獎", "特獎", "頭獎"}, val = {iv.special, iv.grand, join(iv.first)}, amt = {"1,000 萬", "200 萬", "20 萬"};
+                    for (int k = 0; k < 3; k++) {
+                        float y = 20.5f + k * 12.5f, aw = t(amt[k], xr, y + 0.5f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                        t(lab[k], cx[i] + 10f, y, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                        t(val[k], xv, y - 0.5f, 10.5f, 1, k == 0 ? GOLD : WHITE, Paint.Align.LEFT, xr - aw - 8f - xv);
+                    }
+                } else {
+                    // 六獎：頭獎末 3 碼，最常中的，號碼直接列出來；二到五獎只寫對幾碼和獎金
+                    StringBuilder tail = new StringBuilder();
+                    for (String f : iv.first) tail.append(tail.length() > 0 ? "　" : "").append(f.substring(f.length() - 3));
+                    float aw = t("200 元", xr, 21f, 9f, 0, FAINT, Paint.Align.RIGHT, 0f);
+                    t("末 3 碼", cx[i] + 10f, 20.5f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
+                    t(tail.toString(), xv, 20f, 10.5f, 1, GOLD, Paint.Align.LEFT, xr - aw - 8f - xv);
+                    t("頭獎末 4 碼 1 千・末 5 碼 4 千", cx[i] + 10f, 33f, 9.5f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
+                    t("末 6 碼 1 萬・末 7 碼 4 萬", cx[i] + 10f, 45.5f, 9.5f, 0, SOFT, Paint.Align.LEFT, cw[i] - 20f);
                 }
             }
         }
         // 蔬果批發
-        if (cCrop >= 0) {
+        {
             int i = cCrop;
             t("蔬果批發", cx[i] + 10f, 5f, 11f, 1, SOFT, Paint.Align.LEFT, 0f);
             if (cr == null) {
@@ -821,6 +836,14 @@ final class Geek {
             }
         }
         commit(b);
+    }
+
+    /** 領獎期間：開獎（期別最後一個月的下個月 25 日）的次月 6 日起，到再三個月後的 5 日。「115年09–10月」→「12/6–3/5」。 */
+    private static String claim(String term) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]{1,2})[^0-9]+([0-9]{1,2})月").matcher(term);
+        if (!m.find()) return "";
+        int last = Integer.parseInt(m.group(2)), from = (last + 1) % 12 + 1, to = (last + 4) % 12 + 1;
+        return from + "/6–" + to + "/5";
     }
 
     private static String join(String[] a) {
