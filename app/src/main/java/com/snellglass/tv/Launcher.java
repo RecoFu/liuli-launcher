@@ -1291,7 +1291,7 @@ final class Launcher {
 
     /** 新聞輪播那顆鈕右邊的文字有多寬（其他東西是 0）。 */
     private float tickExt(Item it) {
-        return it == tickI && it.w > 0f ? 24f + tickSrc.w + tickTitle.w : 0f;
+        return it == tickI && it.w > 0f ? Geek.X - tickI.x - tickI.w + 12f + tickSrc.w + tickTitle.w : 0f;
     }
 
     private void drawerMove(int dx, int dy) {
@@ -1829,7 +1829,8 @@ final class Launcher {
         if (conf.newsBar) {
             prep(tickSrc);
             prep(tickTitle);
-            tickI.x = 44f;                           // 焦點只落在這顆小圓鈕上，文字排在它右邊、不算進焦點框
+            // 新聞的圓鈕跟資訊列的箭頭一樣：平常不顯示，焦點到這一行才出現，而且放在內容外側（左邊），文字本身對齊左邊界、不內縮
+            tickI.x = Geek.X - 8f - ARROW * 0.5f - TICK_BTN * 0.5f;
             tickI.y = 191f;
             tickI.w = tickI.h = TICK_BTN;
         } else {
@@ -2543,9 +2544,11 @@ final class Launcher {
 
     private void drawHome(float al) {
         if (tickI.w > 0f) {
-            round(tickG, tickI, al);
-            icon(newsTex, tickI, al);
-            float te = 1f - tickA, ty = tickI.y + tickI.h * 0.5f - (tickIn ? te * te * 9f : 0f), tx = tickI.x + tickI.w + 12f, ta = al * tickA;
+            if (tickI.fa >= 0.02f) {
+                round(tickG, tickI, al);
+                icon(newsTex, tickI, al * tickI.fa);
+            }
+            float te = 1f - tickA, ty = tickI.y + tickI.h * 0.5f - (tickIn ? te * te * 9f : 0f), tx = Geek.X, ta = al * tickA;
             text(tickSrc, tx, ty - tickSrc.h * 0.5f + 1f, ta * 0.6f);
             text(tickTitle, tx + (tickSrc.w > 0f ? tickSrc.w + 12f : 0f), ty - tickTitle.h * 0.5f, ta * 0.92f);
         }
