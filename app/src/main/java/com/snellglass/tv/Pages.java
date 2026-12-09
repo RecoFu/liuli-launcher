@@ -23,8 +23,8 @@ final class Pages {
                 ui.refresh();
             };
             if (conf.mode == Conf.CAROUSEL) {
-                final Conf.Def cd = new Conf.Def(null, null, "10 秒", "20 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
-                final int[] cs = {10, 20, 30, 60, 120, 300};
+                final Conf.Def cd = new Conf.Def(null, null, "2 秒", "3 秒", "5 秒", "10 秒", "20 秒", "30 秒", "1 分鐘", "2 分鐘", "5 分鐘");
+                final int[] cs = {2, 3, 5, 10, 20, 30, 60, 120, 300};
                 Launcher.Row cr = p.add("輪播間隔", "每隔多久換下一個");
                 cr.val = () -> cd.text(carouselIndex(cs));
                 cr.adj = (dir, rep) -> conf.carousel = cs[Math.round(cd.step(carouselIndex(cs), dir, rep))];
@@ -56,7 +56,7 @@ final class Pages {
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
-        return 1;
+        return 4;       // 20 秒
     }
 
     // ---------------------------------------------------------------- 螢幕小時鐘

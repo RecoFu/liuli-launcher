@@ -228,7 +228,7 @@ final class Conf {
         srcShown.clear();
         for (String s : sp.getString("srcShown", "").split(",")) if (!s.isEmpty()) srcShown.add(s);
         idle = sp.getInt("idle", idle);
-        carousel = Math.max(5, Math.min(600, sp.getInt("carousel", carousel)));
+        carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
         dim = Math.max(0, Math.min(3, sp.getInt("dim", dim)));
         drift = sp.getBoolean("drift", drift);
         minClean = sp.getBoolean("minClean", minClean);
