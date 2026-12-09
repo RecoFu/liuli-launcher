@@ -53,11 +53,17 @@ final class News {
         final int src;
         final String title, link, img;       // img＝RSS 附的配圖網址，沒有就是 ""
 
-        Item(int src, String title, String link, String img) {
+        /** 發布時間（毫秒，0＝來源沒給或看不懂）；作者（來源沒給就是 ""）。 */
+        final long time;
+        final String by;
+
+        Item(int src, String title, String link, String img, long time, String by) {
             this.src = src;
             this.title = title;
             this.link = link;
             this.img = img == null ? "" : img;
+            this.time = time;
+            this.by = by == null ? "" : by;
         }
     }
 
@@ -153,7 +159,12 @@ final class News {
                 org.json.JSONObject th = o.optJSONObject("thumbnails");
                 String im = th == null ? "" : th.optString("middle");
                 if (im.startsWith("/")) im = "https://www3.nhk.or.jp" + im;
-                if (!title.isEmpty()) out.add(new Item(src, title, url.startsWith("/") ? "https://www3.nhk.or.jp" + url : url, im));
+                long when = 0;
+                try {
+                    when = Long.parseLong(o.optString("updated_at", "0"));
+                } catch (Exception ignored) {
+                }
+                if (!title.isEmpty()) out.add(new Item(src, title, url.startsWith("/") ? "https://www3.nhk.or.jp" + url : url, im, when, ""));
             }
             return out.toArray(new Item[0]);
         }
@@ -183,7 +194,11 @@ final class News {
                 if (e > 0 && e < 8) title = title.substring(e + 1).trim();
             }
             if (SRC[src].simp) title = Zh.s2t(title);
-            out.add(new Item(src, title, link, image(it)));
+            String date = tag(it, "pubDate");
+            if (date.isEmpty()) date = tag(it, "dc:date");
+            if (date.isEmpty()) date = tag(it, "updated");
+            if (date.isEmpty()) date = tag(it, "published");
+            out.add(new Item(src, title, link, image(it), when(clean(date)), author(src, it)));
         }
         return out.toArray(new Item[0]);
     }
@@ -202,6 +217,40 @@ final class News {
             if (u.startsWith("https://") || u.startsWith("http://")) return u;
         }
         return "";
+    }
+
+    /** 「Wed, 09 Dec 2026 17:08:58 +0800」或「2026-12-09T17:00:53+08:00」→ 毫秒；看不懂回傳 0。 */
+    static long when(String s) {
+        if (s.isEmpty()) return 0;
+        try {
+            if (s.length() > 10 && s.charAt(4) == '-' && s.charAt(10) == 'T') {
+                String t = s.endsWith("Z") ? s.substring(0, s.length() - 1) + "+0000" : s;
+                int n = t.length();
+                if (n > 6 && t.charAt(n - 3) == ':' && (t.charAt(n - 6) == '+' || t.charAt(n - 6) == '-')) t = t.substring(0, n - 3) + t.substring(n - 2);
+                int dot = t.indexOf('.');
+                if (dot > 0) t = t.substring(0, dot) + t.substring(Math.max(t.lastIndexOf('+'), t.lastIndexOf('-')));
+                return new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", java.util.Locale.US).parse(t).getTime();
+            }
+            return new java.text.SimpleDateFormat("EEE, d MMM yyyy HH:mm:ss z", java.util.Locale.US).parse(s).getTime();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 作者：dc:creator／author（Atom 是裡面的 name）。只是媒體自己的名字（「KBS WORLD Radio」「美國之音」）就不算。 */
+    private static String author(int src, String it) {
+        String a = tag(it, "dc:creator");
+        if (a.isEmpty()) a = tag(it, "author");
+        if (a.contains("<name")) a = tag(a, "name");
+        a = clean(a);
+        int p = a.indexOf('('), q = a.lastIndexOf(')');
+        if (a.contains("@") && p >= 0 && q > p) a = a.substring(p + 1, q).trim();        // 「信箱 (名字)」
+        else if (a.contains("@")) return "";
+        if (SRC[src].simp) a = Zh.s2t(a);
+        if (a.startsWith("記者：") || a.startsWith("記者:")) a = a.substring(3).trim();
+        String up = a.toUpperCase(java.util.Locale.US);
+        if (a.isEmpty() || a.length() > 30 || up.contains("KBS") || a.contains("美國之音") || up.contains("VOA") || a.contains(SRC[src].name)) return "";
+        return a;
     }
 
     // ---------------------------------------------------------------- 配圖

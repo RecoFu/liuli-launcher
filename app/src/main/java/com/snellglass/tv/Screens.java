@@ -926,6 +926,14 @@ final class Screens {
             return k;
         }
 
+        /** 發布時間：電視所在時區的「12月9日 17:08」；不是今年的加年份。 */
+        private static String stamp(long t) {
+            Calendar d = Calendar.getInstance(), now = Calendar.getInstance();
+            d.setTimeInMillis(t);
+            String m = d.get(Calendar.MINUTE) < 10 ? "0" + d.get(Calendar.MINUTE) : String.valueOf(d.get(Calendar.MINUTE));
+            return (d.get(Calendar.YEAR) != now.get(Calendar.YEAR) ? d.get(Calendar.YEAR) + "年" : "") + (d.get(Calendar.MONTH) + 1) + "月" + d.get(Calendar.DAY_OF_MONTH) + "日 " + d.get(Calendar.HOUR_OF_DAY) + ":" + m;
+        }
+
         private static final Paint PIC = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         private static final android.graphics.Path PIC_CLIP = new android.graphics.Path();
         private String qrFor;
@@ -989,11 +997,23 @@ final class Screens {
                     c.drawBitmap(bm, null, R, PIC);
                 }
                 c.restore();
-                ct(c, l, count, ix + iw + 16f, iy + ih - 34f, 12.5f, 0, FAINT, Paint.Align.LEFT, 0f);
-                if (s.simp) ct(c, l, "原文為簡體，已轉成繁體字", ix + iw + 16f, iy + ih - 16f, 11.5f, 0, DIM, Paint.Align.LEFT, 0f);
+                float tx = ix + iw + 16f, tw = LW - iw - 16f, ty = iy + ih - 16f;
+                if (s.simp) {
+                    ct(c, l, "原文為簡體，已轉成繁體字", tx, ty, 11.5f, 0, DIM, Paint.Align.LEFT, tw);
+                    ty -= 18f;
+                }
+                ct(c, l, count, tx, ty, 12.5f, 0, FAINT, Paint.Align.LEFT, tw);
+                if (!it.by.isEmpty()) ct(c, l, it.by, tx, ty -= 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
+                if (it.time > 0) ct(c, l, stamp(it.time), tx, ty - 19f, 13f, 0, SOFT, Paint.Align.LEFT, tw);
             } else {
                 int lines = wrap(c, l, it.title, X, 92f, 27f, 0, WHITE, LW - QR - 28f, 5, 39f);
-                ct(c, l, count + (s.simp ? "　原文為簡體，已轉成繁體字" : ""), X, 104f + lines * 39f, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
+                float my = 104f + lines * 39f;
+                String meta = (it.time > 0 ? stamp(it.time) : "") + (it.by.isEmpty() ? "" : (it.time > 0 ? "　" : "") + it.by);
+                if (!meta.isEmpty()) {
+                    ct(c, l, meta, X, my, 13f, 0, SOFT, Paint.Align.LEFT, LW - QR - 28f);
+                    my += 20f;
+                }
+                ct(c, l, count + (s.simp ? "　原文為簡體，已轉成繁體字" : ""), X, my, 12.5f, 0, FAINT, Paint.Align.LEFT, LW - QR - 28f);
             }
             // 3. 原文連結的 QR code（電視沒有瀏覽器，用手機掃）
             if (!it.link.equals(qrFor)) {
