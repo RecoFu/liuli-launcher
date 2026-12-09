@@ -180,7 +180,7 @@ final class Conf {
     /** 資訊列現在顯示哪個類型：1 技術宅、2 金融圈、3 氣象通、5 生活通、6 藝文咖（編號是存檔用的，不能動）。 */
     int mode = 3;
     /** 主畫面下方要不要資訊列；要不要每隔幾秒自動換下一個類型。 */
-    boolean bar = true, barAuto;
+    boolean bar = true, barAuto = true;
     /** 地震資訊：0 關、1 設定的縣市有感才顯示、2 全臺有感就顯示。 */
     int quake = 2;
     static final String[] QUAKES = {"關", "本地有感", "全臺有感"};
@@ -311,7 +311,7 @@ final class Conf {
         carousel = Math.max(2, Math.min(600, sp.getInt("carousel", carousel)));
         // 以前的「主畫面模式」和輪播清單不搬過來：新的鍵名，舊的留著不讀
         bar = sp.getBoolean("barOn", true);
-        barAuto = sp.getBoolean("barAuto", false);
+        barAuto = sp.getBoolean("barAuto", barAuto);
         String cl = sp.getString("barOrder", null);
         if (cl != null) barOrder = parseList(cl);
         barOff = sp.getInt("barOff", 0);
