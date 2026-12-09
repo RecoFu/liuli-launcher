@@ -52,6 +52,9 @@ final class Life {
         }
     }
 
+    /** 物價（蔬果、蛋肉水產）：每天的價格和歷史。 */
+    final Prices prices = new Prices();
+
     volatile Crop[] crops;
     volatile String cropDate = "";
     volatile boolean cropTried;
@@ -414,18 +417,24 @@ final class Life {
                     invTried = true;
                     seq++;
                 }
-                if (!cropLoaded) {
-                    cropLoad();
-                    if (crops != null) seq++;
-                }
-                // 距離上次成功滿 20 小時才再抓；失敗的話 30 分鐘後再試，這段時間照樣顯示存著的
-                if (System.currentTimeMillis() - cropTime > 20 * 3600_000L && (cropAt == 0 || now - cropAt > 30 * 60_000L)) {
+                if (prices.step()) seq++;
+                // 備用：行情站連續三天沒有新的蔬菜行情，才改問農業部開放資料（那台主機常常連不上），抓到的併進同一份歷史
+                if (prices.tried && prices.lastDay(Prices.VEG) < Prices.today() - 3 && (cropAt == 0 || now - cropAt > 6 * 3600_000L)) {
                     cropAt = now;
                     try {
                         crops();
+                        Crop[] cr = crops;
+                        String[] md = cropDate.split("/");
+                        if (cr != null && md.length == 2) {
+                            java.util.Calendar cal = java.util.Calendar.getInstance();
+                            cal.set(java.util.Calendar.MONTH, Integer.parseInt(md[0]) - 1);
+                            cal.set(java.util.Calendar.DAY_OF_MONTH, Integer.parseInt(md[1]));
+                            int d = (int) ((cal.getTimeInMillis() + 8 * 3600_000L) / 86400_000L);
+                            if (d > Prices.today() + 1) d -= 365;
+                            for (Crop c : cr) for (Prices.Item it : prices.items) if (it.name.equals(c.name) && d > it.lastDay()) it.put(d, c.price);
+                        }
                     } catch (Throwable ignored) {
                     }
-                    cropTried = true;
                     seq++;
                 }
                 if (due(resT, now, reservoirs != null, 30 * 60_000L)) {

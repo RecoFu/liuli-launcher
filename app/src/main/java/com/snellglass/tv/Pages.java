@@ -48,7 +48,7 @@ final class Pages {
     Launcher.Page info() {
         return new Launcher.Page("資訊頁", "跟在主畫面資訊列按確定看到的是同一頁", p -> {
             p.nav("氣象通", "降雨、體感、特報、紫外線、日出日落、一週、全臺", () -> ui.openPanel(Geek.WEATHER)).val = () -> ui.now == null ? "" : ui.now.temp + "°";
-            p.nav("生活通", "災防假、蔬果批發、油價、用電、水庫、統一發票", () -> ui.openPanel(Geek.LIFE)).val = () -> {
+            p.nav("生活通", "災防假、物價、油價、用電、水庫、統一發票", () -> ui.openPanel(Geek.LIFE)).val = () -> {
                 ui.life.touch();
                 Leave.Row[] lv = ui.life.leave;
                 return lv == null ? "" : Leave.lines(lv, Weather.NAMES[Weather.index(conf.city)]) == null ? "" : "有縣市宣布災防假";
@@ -222,7 +222,7 @@ final class Pages {
     }
 
     private static final String[] THEME_HINT = {"CPU、GPU、記憶體、網路、系統", "加權、台指期、匯率與美股、開收盤、加密貨幣", "降雨、紫外線、日出日落、體感、特報",
-            "災防假、蔬果批發、油價、用電、水庫、統一發票", "展覽、演出、節慶活動、院線票房"};
+            "災防假、物價、油價、用電、水庫、統一發票", "展覽、演出、節慶活動、院線票房"};
 
     private int carouselIndex(int[] cs) {
         for (int i = 0; i < cs.length; i++) if (cs[i] == conf.carousel) return i;
@@ -621,7 +621,10 @@ final class Pages {
                             + "美股、匯率、黃金、原油與各區間走勢：Yahoo Finance。\n\n"
                             + "行情可能延遲或中斷，僅供參考，不構成投資建議。\n\n"
                             + "生活通：油價來自台灣中油的牌價；用電來自台灣電力公司的今日電力資訊；統一發票中獎號碼來自財政部；"
-                            + "蔬果批發行情來自農業部（台北第一果菜批發市場）；災防假（天然災害停止上班上課）來自行政院人事行政總處的公告頁，各縣市隨時可能更改，以各縣市政府宣布為準。\n\n"
+                            + "物價：蔬菜、水果的批發價來自農業部農產品批發市場交易行情站（台北第一果菜批發市場）；毛豬、雞、鴨、牛、羊的產地與拍賣價來自中央畜產會畜產行情資訊網；"
+                            + "魚蝦的批發價來自漁業署（台北魚市場）；雞蛋產地價來自農業部開放資料；黃豆、玉米、小麥、糖、咖啡豆是 Yahoo Finance 的國際期貨報價。"
+                            + "都是批發、產地或拍賣的價格，不是零售價；每天只讀一次，歷史存在這台電視裡。\n\n"
+                            + "災防假（天然災害停止上班上課）來自行政院人事行政總處的公告頁，各縣市隨時可能更改，以各縣市政府宣布為準。\n\n"
                             + "油價歷史來自台灣中油；備轉容量、發電結構、各區供需來自台灣電力公司的開放資料；"
                             + "水庫蓄水來自國家災害防救科技中心，讀不到時改用 TaiwanStat（water.taiwanstat.com，CC BY-NC-SA 4.0）整理的水利署資料；"
                             + "各鄉鎮對應哪座水庫是依台灣自來水公司供水系統範圍與水利署公開說明整理的，僅供參考。\n\n"

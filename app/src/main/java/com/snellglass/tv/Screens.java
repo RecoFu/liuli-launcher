@@ -2669,22 +2669,98 @@ final class Screens {
                     for (String x : iv.first) r.d.st("頭獎", x);
                 }
             }
-            // 5. 蔬果批發
-            Tab t5 = new Tab("蔬果批發", "農業部・台北一批發市場" + (lf.cropDate.isEmpty() ? "" : "・" + lf.cropDate + " 的行情") + (lf.cropSaved.isEmpty() ? "" : "・" + lf.cropSaved) + "・元／公斤");
-            Life.Crop[] cr = lf.crops;
-            if (cr == null) t5.add(lf.cropTried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
-            else for (Life.Crop c1 : cr) {
-                double df = c1.prev > 0 ? c1.price - c1.prev : 0;
-                Row r = t5.add(c1.name, c1.prev > 0 ? "前一交易日 " + nd(c1.prev, 1) : "", nd(c1.price, 1) + (c1.prev > 0 && df != 0 ? "　" + (df > 0 ? "▲" : "▼") + nd(Math.abs(df), 1) : ""), c1.prev > 0 ? tone(df) : SOFT);
-                r.d.big = nd(c1.price, 1);
-                r.d.unit = "元／公斤";
-                if (c1.prev > 0) {
-                    r.d.line = df > 0 ? "比前一交易日貴 " + nd(df, 1) + " 元（" + sg(df / c1.prev * 100.0, 1) + "%）"
-                            : df < 0 ? "比前一交易日便宜 " + nd(-df, 1) + " 元（" + sg(df / c1.prev * 100.0, 1) + "%）" : "跟前一交易日一樣";
-                    r.d.lineCol = tone(df);
-                    r.d.st("今天", nd(c1.price, 1) + " 元").st("前一交易日", nd(c1.prev, 1) + " 元");
+            // 5. 物價：蔬菜、水果、蛋肉水產、原物料
+            final Prices pr = lf.prices;
+            final String[] pn = {"蔬菜", "水果", "蛋肉水產"};
+            final String[] ps = {"農產品批發市場交易行情站・台北一市場", "農產品批發市場交易行情站・台北一市場", "中央畜產會、漁業署（台北魚市）、農業部"};
+            final String[] pnote = {
+                    "批發市場的平均成交價，不是零售價；菜市場和超市通常會再貴一些。同一樣菜有幾個品種時，取當天交易量最大的那一種。",
+                    "批發市場的平均成交價，不是零售價。同一樣水果有幾個品種時，取當天交易量最大的那一種；非產季沒有交易就不列。",
+                    "產地、拍賣或批發的價格，不是市場上買到的零售價；豬、雞、鴨、牛、羊是活體的價格，不是分切後的肉價。"};
+            Tab[] pt = new Tab[4];
+            for (int g = 0; g < 3; g++) {
+                int newest = pr.lastDay(g);
+                Tab t = pt[g] = new Tab(pn[g], ps[g] + (newest > 0 ? "・最新 " + Prices.md(newest) : "") + "・每天更新一次");
+                int rows = 0;
+                for (Prices.Item it : pr.items) {
+                    if (it.group != g) continue;
+                    float last = it.last(), prev = it.prev();
+                    int ld = it.lastDay();
+                    if (last <= 0f) {
+                        if (g == Prices.MEAT) t.add(it.name, pr.tried ? "暫時抓不到" : "讀取中…", "", FAINT).d.text = it.why;
+                        continue;
+                    }
+                    if (g != Prices.MEAT && ld < newest - 10) continue;          // 非產季：不列
+                    double df = prev > 0f ? last - prev : 0;
+                    String kind = it.variety.isEmpty() ? "" : it.variety + "・";
+                    Row r = t.add(it.name, kind + Prices.md(ld) + (ld < newest - 1 && g != Prices.MEAT ? "（最近一次交易）" : ""),
+                            nd(last, 1) + (prev > 0f && df != 0 ? "　" + (df > 0 ? "▲" : "▼") + nd(Math.abs(df), 1) : ""), prev > 0f ? tone(df) : SOFT);
+                    rows++;
+                    r.d.big = nd(last, 1);
+                    r.d.unit = it.unit;
+                    if (prev > 0f) {
+                        r.d.line = df > 0 ? "比前一個交易日貴 " + nd(df, 1) + " 元（" + sg(df / prev * 100.0, 1) + "%）"
+                                : df < 0 ? "比前一個交易日便宜 " + nd(-df, 1) + " 元（" + sg(df / prev * 100.0, 1) + "%）" : "跟前一個交易日一樣";
+                        r.d.lineCol = tone(df);
+                    }
+                    float[] h = it.span(it.day.length > 45 ? 90 : 30);
+                    if (h.length >= 2) {
+                        float lo = h[0], hi = h[0], sum = 0f;
+                        for (float x : h) {
+                            lo = Math.min(lo, x);
+                            hi = Math.max(hi, x);
+                            sum += x;
+                        }
+                        float avg = sum / h.length;
+                        r.d.graph = true;
+                        r.d.chart = h;
+                        r.d.base = avg;
+                        r.d.cap = Prices.md(it.firstDay(it.day.length > 45 ? 90 : 30)) + " 到 " + Prices.md(ld) + "・一個交易日一點・虛線是這段期間的平均";
+                        r.d.st("這段期間最高", nd(hi, 1) + " 元").st("最低", nd(lo, 1) + " 元").st("平均", nd(avg, 1) + " 元")
+                                .st("和平均比", sg((last - avg) / avg * 100.0, 0) + "%");
+                    } else {
+                        r.d.graph = true;
+                        r.d.cap = "走勢從今天開始累積，資料存在這台電視裡";
+                    }
+                    if (prev > 0f) r.d.st("前一個交易日", nd(prev, 1) + " 元");
+                    r.d.text = it.why + "\n\n" + pnote[g];
                 }
-                r.d.text = "批發市場的平均成交價，不是零售價；菜市場和超市通常會再貴一些。颱風或豪雨前後波動會比較大。";
+                if (rows == 0 && g != Prices.MEAT) t.add(pr.tried ? "暫時抓不到" : "讀取中…", "", "", FAINT);
+            }
+            // 原物料：國際期貨價，領先國內的飼料、麵粉、油、糖價格
+            {
+                Tab t = pt[3] = new Tab("原物料", "國際期貨・Yahoo Finance・延遲報價");
+                final Finance fin = l.geek().fin;
+                final String[][] cm = {
+                        {"ZS=F", "黃豆", "美分／英斗", "沙拉油、豆漿、豆腐的原料，也是飼料的主原料；它漲了幾個月後，雞蛋和豬肉會跟著漲。"},
+                        {"ZC=F", "玉米", "美分／英斗", "飼料的主原料，臺灣幾乎全靠進口；是肉和蛋的上游成本。"},
+                        {"ZW=F", "小麥", "美分／英斗", "麵粉、麵包、麵條的原料。"},
+                        {"SB=F", "糖", "美分／磅", "飲料和烘焙的原料。"},
+                        {"KC=F", "咖啡豆", "美分／磅", "阿拉比卡咖啡豆，咖啡價格的上游。"}};
+                for (String[] c : cm) {
+                    float[] h = fin.range(c[0], "3mo");
+                    if (h == null || h.length < 2) {
+                        t.add(c[1], "讀取中…", "", FAINT).d.text = c[3];
+                        continue;
+                    }
+                    float last = h[h.length - 1], prev = h[h.length - 2], lo = h[0], hi = h[0];
+                    for (float x : h) {
+                        lo = Math.min(lo, x);
+                        hi = Math.max(hi, x);
+                    }
+                    double df = last - prev, p3 = (last - h[0]) / h[0] * 100.0;
+                    Row r = t.add(c[1], c[2] + "・近三個月 " + sg(p3, 1) + "%", nd(last, 1) + "　" + sg(df / prev * 100.0, 1) + "%", tone(df));
+                    r.d.big = nd(last, 1);
+                    r.d.unit = c[2];
+                    r.d.line = "比前一個交易日 " + sg(df / prev * 100.0, 2) + "%・近三個月 " + sg(p3, 1) + "%";
+                    r.d.lineCol = tone(df);
+                    r.d.graph = true;
+                    r.d.chart = h;
+                    r.d.base = h[0];
+                    r.d.cap = "近三個月・一天一點・虛線是三個月前的價格";
+                    r.d.st("三個月最高", nd(hi, 1)).st("三個月最低", nd(lo, 1)).st("三個月前", nd(h[0], 1));
+                    r.d.text = c[3] + "\n\n這是美國期貨市場的報價，換算成臺灣的進口成本還要看匯率和運費。行情可能延遲，僅供參考，不構成投資建議。";
+                }
             }
             // 6. 水庫：你的縣市靠的那幾座排前面
             Tab t6 = new Tab("水庫", lf.resFrom.isEmpty() ? "水庫蓄水情形" : lf.resFrom + "・蓄水率＝有效蓄水量÷有效容量");
@@ -2709,7 +2785,7 @@ final class Screens {
                             : mine.length == 0 && pass == 1 ? home + l.conf.town + "主要靠" + (TownWater.other(home, l.conf.town).isEmpty() ? "河川、地下水或小型水庫" : TownWater.other(home, l.conf.town)) + "供水，這裡列的是全臺主要水庫。" : "";
                 }
             }
-            return new Tab[]{t1, t5, t2, t3, t6, t4};        // 跟資訊列卡片同順序：災防假、蔬果批發、油價、用電、水庫、統一發票
+            return new Tab[]{t1, pt[0], pt[1], pt[2], pt[3], t2, t3, t6, t4};        // 災防假、物價四頁（蔬菜、水果、蛋肉水產、原物料）、油價、用電、水庫、統一發票
         }
 
         // ---------------------------------------------------------- 畫

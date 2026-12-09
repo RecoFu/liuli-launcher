@@ -1392,7 +1392,11 @@ final class Launcher {
             if (panelScreen.type != m) panelScreen.tab = 0;
             panelScreen.type = m;
             // 生活通有縣市宣布災防假時，發票那張卡讓位：後面的卡往前遞補了一格
-            if (card >= 0) panelScreen.tab = card;
+            if (card >= 0) {
+                // 生活通：物價那張卡對到「蔬菜」，後面還有水果、蛋肉水產、原物料三個分頁；沒有災防假時那張卡不在
+                final int[] lifeTab = {0, 1, 5, 6, 7, 8};
+                panelScreen.tab = m != Geek.LIFE ? card : lifeTab[Math.min(5, barN == 6 || geek.lifeOff ? card : card + 1)];
+            }
             openFull(panelScreen);
         }
     }
