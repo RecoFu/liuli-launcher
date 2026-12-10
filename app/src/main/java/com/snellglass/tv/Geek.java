@@ -87,7 +87,10 @@ final class Geek {
     private Bitmap back;
     private Thread sampler, pinger;
 
-    final float[] hCpu = new float[N], hFps = new float[N], hPing = new float[N];
+    final float[] hCpu = new float[N], hFps = new float[N], hPing = new float[N], hDown = new float[N], hUp = new float[N], hSelf = new float[N];
+    /** 琉璃自己這個程序用掉的 CPU（佔全部核心的百分比）：這個數字任何電視都讀得到。 */
+    volatile float self;
+    private long selfCpu = -1, selfAt;
     private volatile int hn;
 
     /** 一條歷史線照時間排好的副本（舊到新），給詳細頁畫大圖。 */
@@ -106,6 +109,8 @@ final class Geek {
     private long rx = -1, tx, netAt;
     volatile float down, up;
     volatile float ping = -1f, gate = -1f, jitter;
+    /** 量過至少一次了：還沒量之前 ping 是 −1，不能當成斷線。 */
+    volatile boolean pinged;
     private volatile long offlineSince;
     private final float[] lastPing = new float[10];
     private int pingN;
@@ -210,7 +215,7 @@ final class Geek {
         while (true) {
             try {
                 Thread.sleep(2000);
-                if (!watched() || mode != GEEK) continue;
+                if (!watched() || (mode != GEEK && !probe)) continue;      // 技術宅的詳細頁開著時，資訊列不是這一類也要量
                 float p = connectMs("1.1.1.1", 443, 1500);
                 if (p >= 0f) {
                     lastPing[pingN++ % 10] = p;
@@ -221,6 +226,7 @@ final class Geek {
                     offlineSince = 0;
                 } else if (offlineSince == 0) offlineSince = SystemClock.elapsedRealtime();
                 ping = p;
+                pinged = true;
                 String gw = gateway();
                 gate = gw == null ? -1f : connectMs(gw, 53, 600);
             } catch (InterruptedException e) {
@@ -359,6 +365,13 @@ final class Geek {
         rx = r;
         tx = t;
         netAt = now;
+        long sc = android.os.Process.getElapsedCpuTime();
+        if (selfCpu >= 0 && now > selfAt) self = Math.max(0f, Math.min(100f, 100f * (sc - selfCpu) / (float) (now - selfAt) / Math.max(1, cores)));
+        selfCpu = sc;
+        selfAt = now;
+        hDown[hn % N] = down;
+        hUp[hn % N] = up;
+        hSelf[hn % N] = self;
         hCpu[hn % N] = cpu;
         hFps[hn % N] = fps;
         hPing[hn % N] = Math.max(0f, ping);

@@ -2086,7 +2086,7 @@ final class Launcher {
             panelT += dt;
             if (panelT >= (panelScreen.type == Geek.GEEK ? 1f : 5f)) {
                 panelT = 0f;
-                panelScreen.stale = true;
+                panelScreen.refresh(this);
             }
         }
         // 藝文頁開著：資料照設定的縣市抓；有新的一批、或配圖抓好了就重畫

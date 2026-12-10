@@ -1728,6 +1728,8 @@ final class Screens {
             /** 座標軸：yu＝縱軸單位（空的就用大字旁邊那個單位），xu＝橫軸是什麼，xl＝橫軸的刻度（每一點一個，或由左到右平均分布的幾個）。 */
             String yu = "", xu = "";
             String[] xl;
+            /** ≥0：橫軸是一小時一點，第一點是「今天 0 點起算的第幾個小時」。刻度落在整點的倍數上，跨日畫一條直的虛線。 */
+            int hr0 = -1;
 
             Det ax(String yu, String xu, String... xl) {
                 this.yu = yu;
@@ -1737,8 +1739,11 @@ final class Screens {
             }
 
             Det plot(float[] h, float lo, float hi, String cap) {
-                if (cap.contains("最近一分鐘")) ax("", "時間", "60 秒前", "45 秒前", "30 秒前", "15 秒前", "現在");
-                else if (cap.contains("0 點到 24 點")) ax("", "時", "0", "6", "12", "18", "24");
+                if (cap.contains("最近一分鐘")) ax("", "時間", "60 秒前", "50 秒前", "40 秒前", "30 秒前", "20 秒前", "10 秒前", "現在");
+                else if (cap.contains("0 點到 24 點")) {
+                    xu = "時";
+                    hr0 = 0;
+                }
                 graph = true;
                 chart = h;
                 this.lo = lo;
@@ -1786,7 +1791,44 @@ final class Screens {
             row = top = 0;
             java.util.Arrays.fill(pos, 0);
             note = "";
+            rebuild = true;
+            fresh = null;
             all();
+        }
+
+        // 每一類的全部分頁要重算幾十樣東西的走勢與字串：只在打開時算一次；之後定時更新的在背景執行緒算好再換上，
+        // 上下選項目、左右換分頁都用現成的，繪圖執行緒不會被卡住。
+        private volatile Tab[] fresh;
+        private volatile int freshType = -1;
+        private volatile boolean building;
+        private volatile boolean rebuild = true;
+        private int builtType = -1;
+
+        private Tab[] build(Launcher l, int ty) {
+            long t0 = SystemClock.uptimeMillis();
+            Tab[] t = ty == Geek.FINANCE ? finance(l) : ty == Geek.LIFE ? life(l) : ty == Geek.WEATHER ? weather(l) : geek(l);
+            long dt = SystemClock.uptimeMillis() - t0;
+            if (dt > 30) android.util.Log.w("SnellGlass", "panel build type " + ty + " " + dt + " ms");
+            return t;
+        }
+
+        /** 定時更新：在背景算新的一份，好了再請繪圖執行緒重畫。 */
+        void refresh(final Launcher l) {
+            if (building) return;
+            building = true;
+            final int ty = type;
+            new Thread(() -> {
+                try {
+                    Tab[] t = build(l, ty);
+                    freshType = ty;
+                    fresh = t;
+                    stale = true;
+                } catch (Throwable e) {
+                    android.util.Log.w("SnellGlass", "panel build", e);
+                } finally {
+                    building = false;
+                }
+            }, "panel-build").start();
         }
 
         private int count() {
@@ -1795,7 +1837,16 @@ final class Screens {
 
         @Override
         Object snap(Launcher l) {
-            tabs = type == Geek.FINANCE ? finance(l) : type == Geek.LIFE ? life(l) : type == Geek.WEATHER ? weather(l) : geek(l);
+            Tab[] nt = fresh;
+            if (nt != null && freshType == type) {
+                fresh = null;
+                tabs = nt;
+                builtType = type;
+            } else if (builtType != type || rebuild) {
+                tabs = build(l, type);
+                builtType = type;
+            }
+            rebuild = false;
             tab = Math.max(0, Math.min(tabs.length - 1, tab));
             row = Math.max(0, Math.min(Math.max(0, count() - 1), row));
             follow();
@@ -1848,6 +1899,7 @@ final class Screens {
                 tab = nt;
                 row = pos[tab];
                 top = 0;
+                if (!note.isEmpty()) rebuild = true;
                 note = "";
                 follow();
                 kickDir = dx;
@@ -2240,7 +2292,18 @@ final class Screens {
             r.d.unit = "%";
             r.d.plot(hc, 0f, 100f, "最近一分鐘");
             r.d.st("晶片", android.os.Build.HARDWARE).st("核心", g.cores + " 個").st("頻率", freq).st("溫度", temp);
-            if (g.cpuByFreq) r.d.text = "這台裝置不讓 App 讀取真正的使用率，這裡是用各核心目前頻率佔最高頻率的比例估的。";
+            if (g.cpuByFreq) {
+                r.label = "頻率負載";
+                r.d.title = "CPU 頻率負載（估計）";
+                r.d.text = "這台電視不讓 App 讀真正的 CPU 使用率。這裡是各核心目前頻率佔最高頻率的比例；晶片只有幾段頻率，所以數字只會在幾個值之間跳。真正量得到的是下一列「琉璃本身」。";
+            }
+            float[] hs = g.hist(g.hSelf);
+            Row rs0 = t1.add("琉璃本身", "琉璃這個 App 用掉的 CPU", nd(g.self, 1) + "%", g.self > 50f ? GOLD : SOFT);
+            rs0.d.title = "琉璃本身的 CPU 使用率";
+            rs0.d.big = nd(g.self, 1);
+            rs0.d.unit = "%";
+            rs0.d.plot(hs, Float.NaN, 0f, "佔全部核心的比例・最近一分鐘");
+            rs0.d.text = "這個數字是實際量到的，越低越好；畫面靜止時應該接近 0。";
             for (int k = 0; k < g.cores && k < g.core.length; k++) {
                 Row rk = t1.add("核心 " + (k + 1), "", Math.round(g.core[k]) + "%", g.core[k] > 85f ? GOLD : SOFT);
                 rk.d.big = String.valueOf(Math.round(g.core[k]));
@@ -2259,7 +2322,10 @@ final class Screens {
             Row b = t2.add("每格時間", "超過 25 毫秒就會覺得卡", nd(g.frameMs, 1) + " ms", g.frameMs > 25f ? GOLD : SOFT);
             b.d.big = nd(g.frameMs, 1);
             b.d.unit = "毫秒";
-            b.d.plot(hf, 0f, 62f, "畫面更新率・最近一分鐘");
+            float[] hm = new float[hf.length];
+            for (int i = 0; i < hm.length; i++) hm[i] = hf[i] > 0.5f ? Math.min(100f, 1000f / hf[i]) : 0f;
+            b.d.plot(hm, 0f, 50f, "每格時間・最近一分鐘・越低越順・虛線是 25 毫秒");
+            b.d.base = 25.0;
             if (g.bgDiv > 1) {
                 Row c2 = t2.add("背景動畫", "背景每 " + g.bgDiv + " 格才重算一次", g.fps / g.bgDiv + " fps", SOFT);
                 c2.d.big = String.valueOf(g.fps / g.bgDiv);
@@ -2288,10 +2354,12 @@ final class Screens {
             m2.d.hint = "確定：清理";
             m2.ok = () -> {
                 note = "清理中…";
+                rebuild = true;
                 stale = true;
                 new Thread(() -> {
                     long f = l.act.clean();
                     note = "多出 " + f + " MB";
+                    rebuild = true;
                     stale = true;
                 }, "clean").start();
             };
@@ -2305,7 +2373,7 @@ final class Screens {
             Tab t4 = new Tab("網路", "延遲是連到外部伺服器的來回時間");
             float[] hp = g.hist(g.hPing);
             String ip = l.act.ip();
-            Row n1 = t4.add("延遲", "", g.ping >= 0f ? Math.round(g.ping) + " ms" : "斷線", g.ping < 0f || g.ping > 80f ? GOLD : SOFT);
+            Row n1 = t4.add("延遲", "", g.ping >= 0f ? Math.round(g.ping) + " ms" : g.pinged ? "斷線" : "測量中…", g.pinged && (g.ping < 0f || g.ping > 80f) ? GOLD : SOFT);
             n1.d.big = g.ping >= 0f ? String.valueOf(Math.round(g.ping)) : "—";
             n1.d.unit = "毫秒";
             n1.d.plot(hp, 0f, 120f, "最近一分鐘");
@@ -2314,10 +2382,12 @@ final class Screens {
             Row n2 = t4.add("下載", "這台裝置目前的流量", nd(g.down, 1) + " Mbps", SOFT);
             n2.d.big = nd(g.down, 1);
             n2.d.unit = "Mbps";
+            n2.d.plot(g.hist(g.hDown), Float.NaN, 0f, "下載流量・最近一分鐘");
             n2.d.text = "這是裝置現在實際在傳的量，不是測速；沒有在看影片或下載時接近 0 是正常的。";
             Row n3 = t4.add("上傳", "這台裝置目前的流量", nd(g.up, 1) + " Mbps", SOFT);
             n3.d.big = nd(g.up, 1);
             n3.d.unit = "Mbps";
+            n3.d.plot(g.hist(g.hUp), Float.NaN, 0f, "上傳流量・最近一分鐘");
             n3.d.text = n2.d.text;
             Row n4 = t4.add("網路設定", ip, "", SOFT);
             n4.d.text = "打開系統的 Wi‑Fi 與網路設定。";
@@ -2475,8 +2545,10 @@ final class Screens {
                 r.d.big = String.valueOf(Math.round(s == 0 ? w.feels : w.hFeel[i]));
                 r.d.unit = "°C";
                 r.d.line = "實際 " + Math.round(s == 0 ? w.temp : w.hTemp[i]) + "°C・" + Weather.text(w.hCode[i]);
-                r.d.plot(java.util.Arrays.copyOfRange(w.hFeel, a, b), Float.NaN, 0f, "從現在起 " + (b - a) + " 小時的體感溫度");
-                r.d.ax("°C", "小時後", "0", String.valueOf((b - a) / 4), String.valueOf((b - a) / 2), String.valueOf((b - a) * 3 / 4), String.valueOf(b - a));
+                r.d.plot(java.util.Arrays.copyOfRange(w.hFeel, a, b), Float.NaN, 0f, "從現在起 " + (b - a) + " 小時的體感溫度・直的虛線是換日");
+                r.d.yu = "°C";
+                r.d.xu = "時";
+                r.d.hr0 = a;
                 r.d.st("濕度", w.hHum[i] + "%").st("風", Weather.windDir(w.hDir[i]) + " " + Math.round(w.hWind[i]) + " 公里／時");
                 r.d.st("降雨機率", w.hProb[i] + "%").st("紫外線", nd(w.hUv[i], 0));
             }
@@ -2895,7 +2967,7 @@ final class Screens {
         private static float[] axes(Canvas c, Ctx l, Det d, float x, float y, float w, float h, float lo, float hi, int n) {
             final float u = l.u;
             String yu = d.yu.isEmpty() ? d.unit : d.yu;
-            boolean hasX = d.xl != null && d.xl.length >= 2;
+            boolean hasX = d.hr0 >= 0 || (d.xl != null && d.xl.length >= 2);
             // 縱軸刻度
             int want = Math.max(2, Math.min(5, (int) ((h - 30f) / 30f)));
             double raw = (hi - lo) / want, mag = Math.pow(10, Math.floor(Math.log10(raw))), nrm = raw / mag;
@@ -2914,17 +2986,42 @@ final class Screens {
                 ct(c, l, tick(v, step), x0 - 5f, py - 6.5f, 9.5f, 0, FAINT, Paint.Align.RIGHT, 0f);
             }
             if (!yu.isEmpty()) ct(c, l, yu, x + 8f, y + 4f, 9.5f, 0, FAINT, Paint.Align.LEFT, 0f);
-            if (hasX) {
-                String[] xl = d.xl;
-                int max = Math.max(2, Math.min(8, (int) ((x1 - x0) / 62f))), k = Math.min(max, xl.length);
-                boolean per = xl.length == n && n > k;         // 每一點都有標：平均挑 k 個
-                for (int i = 0; i < k; i++) {
-                    int idx = Math.round(i * (xl.length - 1) / (float) (k - 1));
-                    float fx = per ? idx / (float) (n - 1) : xl.length <= max ? i / (float) (k - 1) : idx / (float) (xl.length - 1);
-                    float px = x0 + (x1 - x0) * fx;
+            if (hasX && d.hr0 >= 0) {
+                // 一小時一點：刻度落在 1、2、3、6、12 小時的倍數上，排得下就用密的
+                int max = Math.max(2, (int) ((x1 - x0) / 24f)), st = 24;
+                for (int s : new int[]{1, 2, 3, 6, 12}) if ((n - 1) / s + 1 <= max) {
+                    st = s;
+                    break;
+                }
+                for (int i = 0; i < n; i++) {
+                    int hh = d.hr0 + i;
+                    float px = x0 + (x1 - x0) * i / (float) (n - 1);
+                    if (hh % 24 == 0 && i > 0 && i < n - 1) {          // 換日
+                        PB.setColor(0x66FFFFFF);
+                        for (float py = y0; py < y1; py += 6f) c.drawLine(px * u, py * u, px * u, Math.min(y1, py + 3f) * u, PB);
+                    }
+                    if (hh % st != 0) continue;
                     PB.setColor(0x33FFFFFF);
                     c.drawLine(px * u, y1 * u, px * u, (y1 + 3f) * u, PB);
-                    ct(c, l, xl[idx], px, y1 + 5f, 9.5f, 0, FAINT, i == 0 ? Paint.Align.LEFT : i == k - 1 ? Paint.Align.RIGHT : Paint.Align.CENTER, 0f);
+                    ct(c, l, String.valueOf(hh % 24), px, y1 + 5f, 9.5f, 0, hh % 24 == 0 && i > 0 ? SOFT : FAINT, Paint.Align.CENTER, 0f);
+                }
+                if (!d.xu.isEmpty()) ct(c, l, d.xu, x + 8f, y1 + 5f, 9.5f, 0, FAINT, Paint.Align.LEFT, x0 - x - 12f);
+            } else if (hasX) {
+                // 一串標籤（每一點一個，或由左到右平均分布）：排不下就每隔固定幾個取一個，從最右邊（最新）往回數，間距才會一樣
+                String[] xl = d.xl;
+                float lw = 0f;
+                for (String s : xl) {
+                    float w1 = 0f;
+                    for (int i = 0; i < s.length(); i++) w1 += s.charAt(i) < 0x80 ? 5.6f : 9.5f;
+                    lw = Math.max(lw, w1);
+                }
+                int len = xl.length, max = Math.max(2, (int) ((x1 - x0) / (lw + 14f)));
+                int st = len <= max ? 1 : (int) Math.ceil((len - 1) / (float) (max - 1));
+                for (int idx = len - 1; idx >= 0; idx -= st) {
+                    float px = x0 + (x1 - x0) * idx / (float) (len - 1);
+                    PB.setColor(0x33FFFFFF);
+                    c.drawLine(px * u, y1 * u, px * u, (y1 + 3f) * u, PB);
+                    ct(c, l, xl[idx], px, y1 + 5f, 9.5f, 0, FAINT, idx == 0 ? Paint.Align.LEFT : idx == len - 1 ? Paint.Align.RIGHT : Paint.Align.CENTER, 0f);
                 }
                 if (!d.xu.isEmpty()) ct(c, l, d.xu, x + 8f, y1 + 5f, 9.5f, 0, FAINT, Paint.Align.LEFT, x0 - x - 12f);
             }
