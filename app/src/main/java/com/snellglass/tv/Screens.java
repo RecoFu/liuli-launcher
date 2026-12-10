@@ -1700,7 +1700,7 @@ final class Screens {
     static final class PanelScreen extends Full {
         int type, tab, row;
         private int top;
-        private final int[] pos = new int[8];
+        private final int[] pos = new int[16];
         private volatile String note = "";
         private Tab[] tabs = new Tab[0];
         private static final float AX = 200f, LX = 56f, LW = 344f, LY = 114f, RH = 46f, PX = 440f, PW = 464f, PY = 114f, PH = 388f;
